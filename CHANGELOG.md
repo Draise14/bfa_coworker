@@ -23,6 +23,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [ ] **Add Model Generator** locally, Ultrashape, Hunyuan, similar to here: https://github.com/ahujasid/blender-mcp
 - [x] **Add CC0 resource downloader** from Polyhaven, AmbientC00, Sketchfab, etc — Polyhaven tools implemented in v1.1.37.
 
+## [Unreleased - v1.1.45]
+
+Highlights, and a smarter Make Vertical. Coworker finds the best short pieces of a long talking
+edit, builds each as its own vertical scene, and Follow Subject finds faces, people and the pointer.
+Centre Crop no longer needs a compositor modifier, each part of a split can be panned and zoomed, Zoom To punches in on a corner, Make Chapters and Speed Up help tutorials, and small Local
+models get a lighter first message. This is a draft: real-model checks are still in progress
+(hand-test list: #652).
+Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
+
+### Added
+
+- **Highlights (#610 to #616, #656, #659, #660, #662, #674).** A **Highlights** panel in the Sequencer's Coworker tab. **Find Highlights...** (length 15 / 30 / 60 s, 3 to 10 picks, kind of video: Auto, Podcast or Interview, Tutorial, Talk or Lecture) reads the edit as numbered sentences; the model names ranges by sentence number, Coworker's code checks every range, the model scores them on six criteria and the total is added up in code with the weights of the kind of video. The criteria, weights and prompts are in `skills/video_highlights.md`.
+  - **Picks are kept on the scene** (title, length, reason). After a cut, **Check Picks** finds each pick again from its words: new frames, "changed, check it" or "no longer in the edit". **Preview** plays a pick and puts the preview range back; **Markers** (off by default) adds and removes only its own markers; **Dismiss**; **Stop**.
+  - **The scene reader (#611)** numbers the sentences of every speaking strip, counts two microphones on the same speech once, and names what it left out (muted, retimed and meta strips, clips without a transcript).
+  - **`ask_json` (#612)** sends a question with the answer's shape, checks the reply in our code and asks once more with the error named. Follow Subject uses it too (on Local its request now has thinking switched off).
+  - **Chat tools (#616):** `suggest_highlights` (a background job), `read_edit_sentences`, `propose_highlights` and `make_short`. External Agent and External Harness cannot be asked directly: the Find button hands them a ready message (Harness: the clipboard), and the agent's own picks go through the same checks.
+  - On Local, an agent check put 6 of 6 planted moments in the top five on the 9B and the 27B; Remote not run; picks not rated by hand.
+- **Make Short (#615, #666).** A button on a pick builds a scene `Short 01: <title>`: a copy of the long edit with its range set to the pick, borders in the pauses. Four switches: **Remove Silences** (inside the range), **Make Vertical**, **Auto Captions**, **Hook Title**. Preset output: MP4 (H.264, AAC) next to the .blend. One undo step; nothing is deleted.
+- **Follow Subject finds faces, people and the pointer (#592, #664).** **Find:** Faces and Screen, Faces Only, Screen Only (what moves on screen and the pointer are found from the pictures, with no model). **Layout:** Automatic, One Crop, Two Crops. Two subjects apart give a top and bottom split, the face on top. About 20 sample pictures per minute of shot, at most 120 per run. **Stop Follow Subject** in the Reframe menu. **Track All** is enabled (it builds the same split; Swap is not available for it).
+  - Tried on generated footage and once on a real video with the 27B vision model (5 of 5 checked frames).
+- **Frame Inside (#625, #668).** X, Y and Zoom (1 to 4) sliders and a **Key** button for the selected part of a split, and the `pan_x`, `pan_y` and `zoom` arguments of `reframe_strips`. Crop and scale, no modifier. Swap and Reset include the framing and its keys.
+- **Make Chapters (#542, #675).** **Make Chapters...** (Strip menu, Video panel, Text Editor's Wands box) makes a chapter list for a video's description (`0:00 Title`, first line `0:00`; the text "Chapters", also copied) and markers `CH1: Title`. The model answers with sentence numbers and titles, never times; our code checks them (first at 0:00, **Minimum Length** 10 s, **Auto** or a **Chapters** count). **Remove Chapters** removes only its own markers.
+- **Speed Up silences (#542, #675).** **Remove Silences** has **What to Do: Cut / Speed Up** and a speed of 2x, 4x or 8x; the tool `remove_silences` has `mode` and `speed`. The quiet pieces are retimed with the Sequencer's retiming, every track in step, sound keeps its pitch, captions trimmed in proportion, one undo step. A locked, scene, meta or already retimed strip refuses the whole edit.
+- **Zoom To a region (#542, #675).** **Strip > Reframe > Zoom To** (centre or a corner, 1.5x or 2x) and **Zoom To...** with **Punch In** (eases in, holds, eases out); the strip's own Crop and Transform; `reframe_strips` has `zoom_to` and `punch_in`. **Reset Framing** clears it.
+- **Level Voice (#697, #698).** **Level Voice...** (Strip menu, Video panel, after Remove Silences) raises the speech of a sound strip to a target (**Video sites** -14, **Podcast** -16, **Quiet** -20 LUFS) and evens out sentence against sentence with volume keys, at most **Largest Change** 12 dB; **Remove Levelling** takes exactly its keys off. The tool is `level_voice`. It is volume riding, not a compressor or limiter: a recording with loud peaks lands below the target (the dialog says so) and raising a quiet recording raises its room noise by the same amount. On a real 2-hour episode (agent runs), a 5-minute section went from -26.2 to -19.6 LUFS against -16, the spread of sentence loudness from 25.6 to 9.2 dB, no sample clipped; in a window on Bforartists the whole 2 hours read in 79 s and got 3,806 volume keys, applied in 0.33 s. Nobody has listened to it; agents saw it work in a window.
+- **Skills and tools on demand (#635, #311, #665).** The first message carries a short skill index (about 0.4K tokens); the new tool `load_skill(name)` returns a skill whole as a tool answer. Local sends shorter tool descriptions; on the 16K preset the scene's tool groups wait for `load_tools`.
+
+### Changed
+
+- **Make Vertical's Centre Crop uses the strip's own Crop and Transform (#632, #658).** No compositor modifier, so playback should no longer slow down (only scripted renders were measured after the change): in a scripted render on Blender 5.2.4 (background, CPU) about 4 to about 15 fps at 100 % and about 6 to about 45 fps at 50 %. Blur Fill keeps its modifier. An unkeyed Centre Crop modifier from 1.1.44 becomes the plain crop on the next Make Vertical run or Centre Crop; Follow Subject on a plain strip keys the strip's horizontal position.
+- **One tool-to-domain map (#651, #655).** The add-on reads `mcp/blmcp/tool_domains.py` by path (`vendor/blmcp` in the zip); the copy in `agent_controller.py` is gone.
+- **The wand panels follow one set of rules (#610, #657).** `_misc/wand_panel_rules.md` and a test; an icon on every Reframe and Make Vertical drop-down entry and on two headers; Reset Framing is last in the Reframe menu; the Text Editor's Wands box reads Make Captions..., Make Chapters..., Remove Silences, Remove Filler Words....
+- **Video tools, small findings (#541, #676).** Make Vertical says it frames every visible shot and, in Centre Crop, points to Strip > Reframe > Pan Left / Right / Up / Down; the Clean caption outline is opaque and wider; Auto Captions on a meta strip (or a strip inside one) says to use Strip > UnMeta Strip first.
+- **Local token numbers (#665).** By our own estimate the first request of a new Local chat goes from 11.7K to 11.0K tokens on 16K, 18.8K to 14.4K on 32K (material and lighting) and 29.8K to 21.4K on Remote. The "first message fails" threshold is 11.8K (was 18.4K). The biggest skills do not fit after a full tool list on 16K: the fit step (#544) then drops some tool groups for that request and says so.
+
+### Fixed
+
+- **The drag guard holds far more often (#669, #672).** A step that only waited, or a read from another chat, marked its changes "my own" and hid your drag from the guard, so the step ran in the middle of the drag. Only a step that really changes the scene does that now. An agent check held 19 of 20 drags (it was 0 of 20); one step still ran mid-drag and the refusal came after 10 to 11 s, not 8. A slider held still sends no update, so it still cannot be seen.
+- **A wand's Ask mode is for its request only (#670, #673).** Translate Captions, Explain This and the editor's spot question put the chat back on your mode as soon as the request is sent, also on an error or Stop.
+- **`render_vse_preview` renders a keyframed colour or opacity at the frame asked (#541, #676)** and no longer erases a preference change made while it ran. A failed `bpy.ops.sequencer.movie_strip_add` on Blender 5.x gets a hint on how to set the Sequencer scene.
+- **Long videos no longer read as silent (#692, #696).** Loudness is read cut-first, then converted, because Blender's sound library can answer "no sound" for a piece that starts a fraction of a sample in; an empty piece before the real end is read again in quarters and never counted as silence. Remove Silences leaves an unreadable stretch alone and says so; Make Short keeps a pick when Remove Silences would take most of it.
+- **A script that calls `exit()` no longer closes Blender (#680, #686).** `exit()`, `quit()`, `sys.exit()` and `raise SystemExit` return an ordinary tool error; `os._exit`, `os.abort` and `bpy.ops.wm.quit_blender` are refused before the script runs.
+- **`three_point_lighting_rig` no longer fails (#681, #689).** It failed on every call since it was added. An agent run found it; every tool's code template is now tested.
+- **A queued wand keeps the chat's mode; Restart starts a crashed Local server (#670, #678).** A server you stopped yourself stays off.
+- **The build stops instead of using the wrong Python (#683, #687)** and checks the zip's package tags (for people who build the add-on).
+- **On a Mac the Local server starts or says why not (#684, #690).** macOS gets llama.cpp b10268 (the pinned b10154 could not start on Apple Silicon with macOS 15 or older); Windows and Linux keep b10154. Nothing in it was run on a Mac.
+
+### Known issues
+
+- **Blender faults, reproduced without the add-on:** a crash when a node group is replaced while a slider field is in text editing (#671); the autosave crash (#638); sound read through `resample` then `limit` returns nothing for parts of a long sound (worked around in #696).
+- **Long videos (#693, #694, #695):** from a slow disk the first transcription can fail after a long read and keep nothing, and the window does not repaint while the sound is read; Find Highlights and Make Chapters show little progress; Auto Captions and Follow Subject inside a short work on the whole long clip; Translate refuses thousands of captions at once; every scene that holds a 2-hour clip costs 3 to 4.5 GB of memory; the first Make Short of a session freezes the window about 37 s; the picks list is copied into scene copies with wrong times; Ctrl+Z after the chat built a short also removes the picks; Make Chapters on Auto made 67 chapters for 2 hours; the hook title repeats the first caption.
+- **Mac (#684, #685):** the fix was not run on a Mac; Local does not use the Mac's graphics chip yet; the bundled packages are Windows ones, so on a Mac or Linux the first Start installs packages from the network; Macs older than macOS 13.3 cannot run the bundled build; on Linux, Vulkan still gives 0 graphics layers.
+- **Scripts and tools:** a script can still end Blender or discard the open file by routes the `exit()` fix does not cover (#688); names with quotes can break a few tools (#691).
+- **Small models:** the 9B does not load a skill unasked (#311); a small model may repeat a plan step that already worked (#682).
+- **The drag guard holds in 19 of 20 long drags** and cannot see a slider held still (#669).
+- **Stop cannot cancel a running render or bake (#419).**
+- **Speed Up (#542):** chapter markers and the chapter list are not moved by a later Cut or Speed Up; Cut, Edit by Transcript and Make Short refuse a sped piece.
+- **Carried over from 1.1.44:** Local checkpoints still re-read the conversation (#545); an unattended Local run crash is not confirmed fixed (#591).
+- **Small ones:** Restart pressed during a Start can start a second server (#678); the lighting tool's second call reports `Key_Light`, not `Key_Light.001` (#691); Level Voice's dialog is tall and its title lands over the top bar (#697).
+- **Level Voice (#697):** not listened to yet; see Added.
+- **Real-model checks are in progress (#652)** for Highlights, Follow Subject (faces and people).
+
 ## [v1.1.44] - 2026-11-27
 
 Video tools in the Sequencer and chats side by side. Coworker transcribes speech on your computer,

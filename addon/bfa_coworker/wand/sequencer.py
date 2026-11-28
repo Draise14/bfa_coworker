@@ -126,6 +126,7 @@ RATE = 8000           # Hz: the envelope's sample rate, plenty for speech loudne
 WINDOW_S = 0.01       # one loudness value per 10 ms
 CHUNK_S = 20.0        # seconds read at a time
 _ENVELOPES: dict[tuple, list[float]] = {}
+_UNREAD: dict[tuple, list[tuple]] = {}   # the stretches of a sound that could not be read (#692), same keys
 _ENVELOPE_LIMIT = 16
 _PREVIEW: dict[str, Any] = {"groups": []}
 
@@ -260,17 +261,68 @@ def _source(sound: Any) -> tuple[tuple, Any]:
     return key, factory
 
 
-def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[float], None]) -> list[float]:
-    """dB per WINDOW_S of *factory* between *start_s* and *end_s*, read CHUNK_S at a time."""
+UNREAD_DB = 0.0         # what a stretch that could not be read counts as: loud, never a silence (#692)
+
+
+def _resampled(factory: Any) -> Any:
+    mono = factory.rechannel(1)
+    try:
+        return mono.resample(RATE, False)
+    except TypeError:
+        return mono.resample(RATE)
+
+
+def _length_s(factory: Any) -> float:
+    """The length of the sound in seconds, from the sound itself (0.0 when it isn't known)."""
+    try:
+        rate = float(factory.specs[0])
+        length = float(factory.length)
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return 0.0
+    return length / rate if rate > 0 and length > 0 else 0.0
+
+
+def _read_again(factory: Any, start_s: float, end_s: float) -> Any:
+    """A piece the usual read returned empty (#692: audaspace's resampler gives nothing for a
+    ``limit`` with a fractional start past 2**27 samples at 48 kHz, 46:36): cut the piece first and
+    resample after, whole, then in quarters.  An empty answer when nothing works."""
+    pieces = [(start_s, end_s)]
+    quarter = (end_s - start_s) / 4.0
+    pieces_split = [(start_s + i * quarter, start_s + (i + 1) * quarter) for i in range(4)]
+    for plan in (pieces, pieces_split):
+        parts = []
+        for a, b in plan:
+            try:
+                part = _resampled(factory.limit(a, b)).data()
+            except Exception:  # pylint: disable=broad-exception-caught
+                return []
+            if len(part) == 0:
+                break
+            parts.append(part)
+        else:
+            if len(parts) == 1:
+                return parts[0]
+            try:
+                import numpy as np  # pylint: disable=import-error
+                return np.concatenate(parts)
+            except ImportError:
+                return [row for part in parts for row in part]
+    return []
+
+
+def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[float], None],
+              gaps: list | None = None) -> list[float]:
+    """dB per WINDOW_S of *factory* between *start_s* and *end_s*, read CHUNK_S at a time.
+
+    An empty read before the length of the sound is not its end (#692): the piece is read another
+    way, and when that fails too it counts as loud (:data:`UNREAD_DB`) and is added to *gaps* as
+    ``(start, end)`` seconds, so it is never taken for a silence."""
     try:
         import numpy as np  # pylint: disable=import-error
     except ImportError:
         np = None
-    mono = factory.rechannel(1)
-    try:
-        mono = mono.resample(RATE, False)
-    except TypeError:
-        mono = mono.resample(RATE)
+    mono = _resampled(factory)
+    known = _length_s(factory)
     window = int(round(RATE * WINDOW_S))
     out: list[float] = []
     carry: Any = []
@@ -278,6 +330,20 @@ def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[fl
     while t < end_s - 1e-6:
         stop = min(t + CHUNK_S, end_s)
         data = mono.limit(t, stop).data()
+        if len(data) == 0 and known > 0 and t < known - 0.5:
+            data = _read_again(factory, t, min(stop, known))
+            if len(data) == 0:                          # could not be read: loud, and say so
+                count = max(1, int(((stop - t) * RATE) // window))
+                out.extend([UNREAD_DB] * count)
+                carry = []
+                if gaps is not None:
+                    if gaps and abs(gaps[-1][1] - t) < 1e-6:
+                        gaps[-1] = (gaps[-1][0], stop)
+                    else:
+                        gaps.append((t, stop))
+                progress(stop - start_s)
+                t = stop
+                continue
         if np is not None:
             x = data[:, 0] if getattr(data, "ndim", 1) == 2 else data
             if len(carry):
@@ -375,15 +441,21 @@ def _analyse(scene: Any, sounds: list, context: Any = None,
                         wm.progress_update(int(1000 * min(1.0, (_base + seconds) / total)))
                         _status(context, "Remove Silences: reading “{:s}” ({:d}/{:d}), {:d}%".format(
                             _name, _i + 1, len(plans), int(100 * min(1.0, (_base + seconds) / total))))
+                gaps: list[tuple] = []
                 try:
-                    env = _envelope(factory, t0, t1, progress)
+                    env = _envelope(factory, t0, t1, progress, gaps)
                 except Exception as ex:  # pylint: disable=broad-exception-caught
                     problems.append("Can't read the sound of “{:s}”: {!s}".format(name, ex))
                     blocked.append((_left(sound), _right(sound)))
                     continue
                 if len(_ENVELOPES) >= _ENVELOPE_LIMIT:
+                    _UNREAD.pop(next(iter(_ENVELOPES)), None)
                     _ENVELOPES.pop(next(iter(_ENVELOPES)))
                 _ENVELOPES[key] = env
+                _UNREAD[key] = gaps
+            unread = _UNREAD.get(key, [])
+            if unread:
+                problems.append(_unread_note(sound.name, unread))
             done += max(0.0, t1 - t0)
             infos.append({"sound": sound, "env": env, "t0": t0, "t1": t1, "fps": fps,
                           "content_start": _content_start(sound), "offset": getattr(sound, "sound_offset", 0.0),
@@ -394,6 +466,19 @@ def _analyse(scene: Any, sounds: list, context: Any = None,
             _status(context, None)
     problems.extend(_retimed_notes(retimed))
     return infos, problems, blocked
+
+
+def _clock(seconds: float) -> str:
+    seconds = int(round(seconds))
+    return "{:d}:{:02d}:{:02d}".format(seconds // 3600, seconds // 60 % 60, seconds % 60) if seconds >= 3600         else "{:d}:{:02d}".format(seconds // 60, seconds % 60)
+
+
+def _unread_note(name: str, gaps: list[tuple]) -> str:
+    """The line for the stretches of a sound the reader could not get (#692): they are left alone."""
+    total = sum(b - a for a, b in gaps)
+    where = ", ".join("{:s} to {:s}".format(_clock(a), _clock(b)) for a, b in gaps[:3])
+    return "{:d} stretch{:s} of “{:s}” could not be read ({:s}{:s}, {:.0f} s in all): left alone, not cut".format(
+        len(gaps), "" if len(gaps) == 1 else "es", name, where, ", ..." if len(gaps) > 3 else "", total)
 
 
 def _retimed_notes(names: list[str]) -> list[str]:
@@ -747,7 +832,8 @@ def normal_mode(mode: Any) -> str:
 def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None, ripple: bool = True,
                     update_end: bool = True, context: Any = None, report_progress: bool = True,
                     frame_range: tuple[int, int] | None = None, mode: str = "CUT",
-                    speed: float = DEFAULT_SPEED) -> dict[str, Any]:
+                    speed: float = DEFAULT_SPEED, max_share: float | None = None,
+                    min_keep_s: float = 0.0) -> dict[str, Any]:
     """Remove the silences of *names* (or of the selected strips) from the whole edit (#539), or with
     *mode* ``"SPEED"`` play them *speed* times faster instead (#542: 2, 4 or 8; the gaps always close).
 
@@ -759,6 +845,9 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
     *frame_range* (#615): ``(first, end)``, end exclusive.  Only the silences inside these frames go
     (Make Short polishes a pick without touching the rest of the edit); a strip that can't follow a cut
     outside the range is not asked.
+
+    *max_share* (#692): with *frame_range*, the most of the range (0 to 1) that may go, and *min_keep_s* the
+    least that must stay; asking for more answers ``status`` ``too_much`` and changes nothing.
     """
     editor = scene.sequence_editor
     if editor is None:
@@ -785,13 +874,27 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
     notes = ["“{:s}” is quiet all the way through: not listened to".format(n) for n in quiet]
     base = {"problems": problems, "notes": notes, "listened": [s.name for s in sounds]}
     fast = normal_mode(mode) == "SPEED"
+    unread = [p for p in problems if "could not be read" in p]
+    tail = "; " + "; ".join(unread) if unread else ""
+    if cuts and frame_range is not None and (max_share is not None or min_keep_s > 0) and not fast:
+        span = max(1, int(frame_range[1]) - int(frame_range[0]))
+        gone = silences.removed_frames(cuts)
+        keeps = (span - gone) / _fps(scene)
+        if (max_share is not None and gone > max_share * span) or keeps < min(min_keep_s, span / _fps(scene)):
+            return dict(base, status="too_much", removed_frames=gone, range_frames=span, message=(
+                "Remove Silences would take {:.0f}% of the pick ({:s} of {:s}, {:s} would stay): not done{:s}".format(
+                    100.0 * gone / span, silences.format_duration(gone / _fps(scene)),
+                    silences.format_duration(span / _fps(scene)), silences.format_duration(keeps), tail)))
     if not cuts:
         return dict(base, status="nothing", message=(
             "Nothing is quiet enough to {:s} (below {:.0f} dB for {:.2f} s or more{:s}): try a higher threshold "
             "or a shorter minimum silence".format("speed up" if fast else "remove", settings[0], settings[1],
-                                                  ", in every sound at once" if len(sounds) > 1 else "")))
+                                                  ", in every sound at once" if len(sounds) > 1 else "") + tail))
     if fast:
-        return dict(base, **_sped(scene, cuts, speed, update_end))
+        sped = _sped(scene, cuts, speed, update_end)
+        if tail and sped.get("message"):
+            sped["message"] += tail
+        return dict(base, **sped)
     out = apply_cuts(scene, cuts, ripple, update_end, "Remove Silences")
     if out["status"] != "ok":
         return dict(base, **out)
@@ -804,7 +907,7 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
         message += "; {:d} caption{:s} too short to read went".format(len(dropped), "" if len(dropped) == 1 else "s")
     if out["scene_end_changed"]:
         message += "; the scene now ends at frame {:d}".format(scene.frame_end)
-    return dict(base, **dict(out, message=message))
+    return dict(base, **dict(out, message=message + tail))
 
 
 def apply_cuts(scene: Any, cuts: list[tuple], ripple: bool = True, update_end: bool = True,
@@ -1557,5 +1660,6 @@ def unregister() -> None:
             pass
     _REGISTERED.clear()
     _ENVELOPES.clear()
+    _UNREAD.clear()
     _PREVIEW["groups"] = []
     icons.free()

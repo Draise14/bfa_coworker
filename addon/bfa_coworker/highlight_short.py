@@ -82,7 +82,10 @@ def _silences(short: Any, first: int, last: int) -> tuple[str, int]:
     if not names:
         return sp.step_line("Remove Silences", "skipped", "no sound in the range"), 0
     out = _wand.remove_silences(short, sp.SILENCES, names, ripple=True, update_end=False, context=bpy.context,
-                                report_progress=True, frame_range=(first, last + 1))
+                                report_progress=True, frame_range=(first, last + 1),
+                                max_share=sp.SILENCES_MAX_SHARE, min_keep_s=sp.SILENCES_MIN_KEEP_S)
+    if out["status"] == "too_much":
+        return sp.step_line("Remove Silences", "skipped", out["message"]), 0
     if out["status"] == "ok":
         return sp.step_line("Remove Silences", "done", out["message"].replace(" from the edit", "")), int(out["frames_removed"])
     if out["status"] == "nothing":

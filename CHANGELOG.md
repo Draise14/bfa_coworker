@@ -47,6 +47,7 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **Make Chapters (#542, #675).** **Make Chapters...** (Strip menu, Video panel, Text Editor's Wands box) makes a chapter list for a video's description (`0:00 Title`, first line `0:00`; the text "Chapters", also copied) and markers `CH1: Title`. The model answers with sentence numbers and titles, never times; our code checks them (first at 0:00, **Minimum Length** 10 s, **Auto** or a **Chapters** count). **Remove Chapters** removes only its own markers.
 - **Speed Up silences (#542, #675).** **Remove Silences** has **What to Do: Cut / Speed Up** and a speed of 2x, 4x or 8x; the tool `remove_silences` has `mode` and `speed`. The quiet pieces are retimed with the Sequencer's retiming, every track in step, sound keeps its pitch, captions trimmed in proportion, one undo step. A locked, scene, meta or already retimed strip refuses the whole edit.
 - **Zoom To a region (#542, #675).** **Strip > Reframe > Zoom To** (centre or a corner, 1.5x or 2x) and **Zoom To...** with **Punch In** (eases in, holds, eases out); the strip's own Crop and Transform; `reframe_strips` has `zoom_to` and `punch_in`. **Reset Framing** clears it.
+- **Level Voice (#697, #698).** **Level Voice...** (Strip menu, Video panel, after Remove Silences) raises the speech of a sound strip to a target (**Video sites** -14, **Podcast** -16, **Quiet** -20 LUFS) and evens out sentence against sentence with volume keys, at most **Largest Change** 12 dB; **Remove Levelling** takes exactly its keys off. The tool is `level_voice`. It is volume riding, not a compressor or limiter: a recording with loud peaks lands below the target (the dialog says so) and raising a quiet recording raises its room noise by the same amount. On a real 2-hour episode, a 5-minute section went from -26.2 to -19.6 LUFS against -16, the spread of sentence loudness from 25.6 to 9.2 dB, no clipped sample; the whole 2 hours gets about 3,800 volume keys, applied in a third of a second after a 79 s sound read. Nobody has listened to it, and its dialog was never seen in a window.
 - **Skills and tools on demand (#635, #311, #665).** The first message carries a short skill index (about 0.4K tokens); the new tool `load_skill(name)` returns a skill whole as a tool answer. Local sends shorter tool descriptions; on the 16K preset the scene's tool groups wait for `load_tools`.
 
 ### Changed
@@ -63,14 +64,24 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **A wand's Ask mode is for its request only (#670, #673).** Translate Captions, Explain This and the editor's spot question put the chat back on your mode as soon as the request is sent, also on an error or Stop.
 - **`render_vse_preview` renders a keyframed colour or opacity at the frame asked (#541, #676)** and no longer erases a preference change made while it ran. A failed `bpy.ops.sequencer.movie_strip_add` on Blender 5.x gets a hint on how to set the Sequencer scene.
 
+- **Long videos no longer read as silent (#692, #696).** Loudness is read cut-first, then converted, because Blender's sound library can answer "no sound" for a piece that starts a fraction of a sample in; an empty piece before the real end is read again in quarters and never counted as silence. Remove Silences leaves an unreadable stretch alone and says so; Make Short keeps a pick when Remove Silences would take most of it.
+- **A script that calls `exit()` no longer closes Blender (#680, #686).** `exit()`, `quit()`, `sys.exit()` and `raise SystemExit` return an ordinary tool error; `os._exit`, `os.abort` and `bpy.ops.wm.quit_blender` are refused before the script runs.
+- **`three_point_lighting_rig` works (#681, #689).** It failed on every call since it was added. Every tool's code template is now tested.
+- **A queued wand keeps the chat's mode; Restart starts a crashed Local server (#670, #678).** A server you stopped yourself stays off.
+- **The build stops instead of using the wrong Python (#683, #687)** and checks the zip's package tags (for people who build the add-on).
+- **On a Mac the Local server starts or says why not (#684, #690).** macOS gets llama.cpp b10268 (the pinned b10154 could not start on Apple Silicon with macOS 15 or older); Windows and Linux keep b10154. Nothing in it was run on a Mac.
+
 ### Known issues
 
-- **Blender fault (#671):** Blender, Bforartists and Blender 5.4 alpha crash when a modifier's node group is replaced while one of its fields is in text editing; reproduced without any add-on; the report for Blender is a draft. A click on a slider followed by an agent step that replaces the node group can hit it.
-- **Crash on save in files with library overrides (#638):** still a fault in Blender itself.
-- **The drag guard cannot see a slider that is held still (#669):** a step can run while the button is down.
+- **Blender faults, reproduced without the add-on:** a crash when a node group is replaced while a slider field is in text editing (#671); the autosave crash (#638); sound read through `resample` then `limit` returns nothing for parts of a long sound (worked around in #696).
+- **Long videos (#693, #694, #695):** from a slow disk the first transcription can fail after a long read and keep nothing, and the window does not repaint while the sound is read; Find Highlights and Make Chapters show little progress; Auto Captions and Follow Subject inside a short work on the whole long clip; Translate refuses thousands of captions at once; every scene that holds a 2-hour clip costs 3 to 4.5 GB of memory.
+- **Mac (#684, #685):** the fix was not run on a Mac; Local does not use the Mac's graphics chip yet; the bundled packages are Windows ones, so on a Mac or Linux the first Start installs packages from the network.
+- **Scripts and tools:** a script can still discard the open file by loading another one (#688); names with quotes can break a few tools (#691).
+- **Small models:** the 9B does not load a skill unasked (#311); a small model may repeat a plan step that already worked (#682).
+- **The drag guard holds in 19 of 20 long drags** and cannot see a slider held still (#669).
 - **Stop cannot cancel a running render or bake (#419).**
-- **Restart does nothing after the Local server died on its own (#670):** press Start. A queued wand request sent with Send leaves the chat on Ask (#670).
 - **Speed Up (#542):** chapter markers and the chapter list are not moved by a later Cut or Speed Up; Cut, Edit by Transcript and Make Short refuse a sped piece.
+- **Level Voice (#697):** not listened to yet; see Added.
 - **Real-model checks are in progress (#652)** for Highlights, Follow Subject (faces and people) and skills on demand on Local.
 
 ## [v1.1.44] - 2026-11-27

@@ -31,7 +31,7 @@ Highlights, and a smarter Make Vertical:
 
 - **Highlights.** Find short pieces in a long talking edit, **Preview** them, and **Make Short** builds each as its own vertical scene with captions and a hook title. Also from the chat. Tried with stand-in models so far; real-model checks are in progress.
 - **Follow Subject** finds faces, people and the mouse pointer, **Track All** works, **Frame Inside** pans and zooms inside each part of a split, and a plain **Centre Crop** plays at full speed.
-- **For tutorials:** **Make Chapters** writes a chapter list, **Remove Silences** can speed the quiet parts up, and **Zoom To** punches in on a corner.
+- **For tutorials and talks:** **Make Chapters** writes a chapter list, **Remove Silences** can speed the quiet parts up, **Zoom To** punches in on a corner, and **Level Voice** evens out how loud each sentence is (not listened to yet).
 - **Local on small cards:** skills and tools load on demand, so the first message is lighter.
 - **Fixes:** the drag guard no longer switches itself off, and wands no longer leave the chat on Ask.
 

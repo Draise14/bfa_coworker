@@ -1,0 +1,418 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+# (Bforartists-maintained fork)
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""
+Level Voice (#697), the Blender side of the UI: the **Level Voice...** wand (the Sequencer's Video panel and Strip
+menu, next to Remove Silences), its dialog, and **Remove Levelling** (its own entry, last).  The plan is
+``wand/level_plan.py`` (bpy-free), what is read and written is ``wand/level.py``.
+
+It is a wand (``_misc/wand_panel_rules.md``): the options are in its dialog, in boxes with a header each, with two
+lines worked out before anything is applied ("Whole strip: +19 dB to reach Podcast (-16). Room noise comes up by the
+same." and "Sentence by sentence: 312 sentences evened out, 14 held at the limit, 4 limited by a peak."); one report
+line says what it did; one undo step.
+
+Reading a long sound takes a while, so the wand reads it in a small modal operator first
+(``bfacw.level_voice_read``: a piece of the sound at a time, the status bar shows the progress, Esc stops and
+nothing has changed), then opens the dialog.  A sound read before (Remove Silences, an earlier Level Voice) is in
+the cache and the dialog opens at once.  No engine and no model are needed.
+"""
+
+from __future__ import annotations
+
+__all__ = (
+    "BFACW_OT_level_remove",
+    "BFACW_OT_level_voice",
+    "BFACW_OT_level_voice_read",
+    "register",
+    "unregister",
+)
+
+import time
+from typing import Any
+
+import bpy  # pylint: disable=import-error
+from bpy.props import BoolProperty, EnumProperty, FloatProperty  # pylint: disable=import-error
+from bpy.types import Operator  # pylint: disable=import-error
+
+from .shared import icon as safe_icon
+from .wand import level, level_plan as lp
+from .wand import scene as _seq
+from .wand import sequencer as _wand
+from .wand.spec import agent_line
+
+TICK = 0.02
+SLICE_S = 0.1           # how long the reader works between two redraws
+SCOPES = (("SELECTED", "Selected Strips", "Level the selected sound strips (a selected movie brings its sound)",
+           "RESTRICT_SELECT_OFF", 0),
+          ("EDIT", "Whole Edit", "Level every sound strip of the edit", "SEQUENCE", 1))
+_TARGET_ICONS = {"VIDEO": "FILE_MOVIE", "PODCAST": "SPEAKER", "QUIET": "PLAY_SOUND"}
+_STATE: dict[str, Any] = {"prepared": None, "key": None, "computed": None, "settings": None, "quiet": False,
+                          "reading": False, "pending": 0.0}
+
+
+def _clear_state(*_args: Any) -> None:
+    """Forget what was read for the dialog (a file was loaded, an undo or redo happened: its strips may be gone)."""
+    _STATE.update(prepared=None, key=None, computed=None, settings=None, reading=False, pending=0.0)
+
+
+# -- what to level -------------------------------------------------------------------------------------
+
+def _scene(context: Any) -> Any:
+    return _wand._scene(context)  # pylint: disable=protected-access
+
+
+def _sounds(context: Any, scope: str) -> list:
+    """The sound strips of *scope* at the level the artist is looking at."""
+    scene = _scene(context)
+    editor = scene.sequence_editor
+    if editor is None:
+        return []
+    strips, _channels = _wand._level(editor)  # pylint: disable=protected-access
+    every = list(strips)
+    if scope == "EDIT":
+        return sorted((s for s in every if s.type == "SOUND"), key=_wand._left)  # pylint: disable=protected-access
+    return _wand._listen(every, [s for s in every if s.select])  # pylint: disable=protected-access
+
+
+def _default_scope(context: Any) -> str:
+    return "SELECTED" if _sounds(context, "SELECTED") else "EDIT"
+
+
+def _unread(context: Any, sounds: list) -> float:
+    """Seconds of sound that have to be read before the dialog (what no earlier read has in the cache)."""
+    plans = _wand._read_jobs(_scene(context), sounds)[0]  # pylint: disable=protected-access
+    return sum(max(0.0, p[4] - p[3]) for p in plans if not _wand._cached(p[1], True))  # pylint: disable=protected-access
+
+
+def _prepare(context: Any, scope: str, report_progress: bool = True) -> level.Prepared | None:
+    sounds = _sounds(context, scope)
+    if not sounds:
+        _STATE.update(prepared=None, key=None, computed=None, pending=0.0)
+        return None
+    key = (scope, tuple(s.name for s in sounds))
+    prepared = level.prepare(_scene(context), sounds, context, report_progress,
+                             channels=_wand._level(_scene(context).sequence_editor)[1])  # pylint: disable=protected-access
+    _STATE.update(prepared=prepared, key=key, computed=None, settings=None, pending=0.0)
+    return prepared
+
+
+def _computed(prepared: level.Prepared, settings: level.LevelSettings) -> dict[str, Any]:
+    """The plans for *settings*, kept until the settings or what was read change (a dialog redraws often)."""
+    if _STATE["computed"] is None or _STATE["settings"] != (id(prepared), settings):
+        _STATE["computed"] = level.compute(prepared, settings)
+        _STATE["settings"] = (id(prepared), settings)
+    return _STATE["computed"]
+
+
+def _scope_changed(self: Any, context: Any) -> None:
+    """Another "Which" in the dialog: what is already read is shown at once; what is not is not read here (no Esc
+    inside a dialog): the dialog says how long it will take and Level Voice reads it when pressed."""
+    if _STATE["quiet"]:
+        return
+    sounds = _sounds(context, self.scope)
+    seconds = _unread(context, sounds) if sounds else 0.0
+    if seconds > 0:
+        _STATE.update(prepared=None, key=None, computed=None, settings=None, pending=seconds)
+    else:
+        _prepare(context, self.scope)
+
+
+def _minutes(seconds: float) -> str:
+    return "{:.0f} min".format(seconds / 60.0) if seconds >= 90 else "{:.0f} s".format(max(1.0, seconds))
+
+
+def _target_items() -> list[tuple]:
+    return [(ident, "{:s} ({:.0f})".format(label, value), tip, _TARGET_ICONS[ident], n)
+            for n, (ident, label, value, tip) in enumerate(lp.TARGETS)]
+
+
+def _target_db(ident: str) -> float:
+    return next(v for i, _l, v, _t in lp.TARGETS if i == ident)
+
+
+# -- the dialog ------------------------------------------------------------------------------------------
+
+def _wrapped(layout: Any, text: str, width: int) -> None:
+    from .highlight_picks_ops import _wrapped as wrapped
+    wrapped(layout, text, width)
+
+
+def _draw_dialog(layout: Any, op: Any) -> None:
+    """The dialog: what to level, to what, how far, then two lines in plain words; Remove Levelling last."""
+    box = layout.box()
+    box.label(text="Which: the sound strips to level", icon=safe_icon("RESTRICT_SELECT_OFF"))
+    box.prop(op, "scope", expand=True)
+    box = layout.box()
+    box.label(text="Target: how loud the speech ends up", icon=safe_icon("SPEAKER"))
+    box.prop(op, "target", expand=True)
+    box.prop(op, "raise_whole")
+    box = layout.box()
+    box.label(text="How far: sentence against sentence", icon=safe_icon("SORTSIZE"))
+    box.prop(op, "strength")
+    box.prop(op, "max_change")
+    prepared = _STATE["prepared"]
+    box = layout.box()
+    if prepared is None:
+        if _STATE["pending"] > 0:
+            box.label(text="Not read yet", icon=safe_icon("TIME"))
+            _wrapped(box, "Press Level Voice to read {:s} of sound; the status bar shows the progress.".format(
+                _minutes(_STATE["pending"])), 52)
+        else:
+            box.label(text="Select a sound strip, or choose Whole Edit", icon=safe_icon("INFO"))
+        return
+    box.label(text="What will happen", icon=safe_icon("INFO"))
+    if prepared.items:
+        done = _computed(prepared, level.LevelSettings(_target_db(op.target), op.strength / 100.0, op.max_change,
+                                                       op.raise_whole))
+        for text in done["lines"]:
+            _wrapped(box, text, 52)
+        stats = done["stats"]
+        if stats["measured"] and stats["at_limit"] >= 0.2 * stats["measured"] and stats["at_limit"] >= 2:
+            _wrapped(box, "Many sentences are held at the limit: raise Largest Change to even them out more (the room "
+                          "noise of the quiet ones comes up with them).", 52)
+        if stats["measured"] and stats["limited_peak"] >= 0.2 * stats["measured"] and stats["limited_peak"] >= 2:
+            _wrapped(box, "Loud peaks stop many sentences short of the target (the Sequencer has no limiter): the "
+                          "strip will read lower than the target. Choose Quiet, or accept the lower level.", 52)
+        box.label(text="{:d} volume key{:s} on {:d} strip{:s}".format(
+            stats["keys"], "" if stats["keys"] == 1 else "s", len(prepared.items),
+            "" if len(prepared.items) == 1 else "s"), icon=safe_icon("KEYFRAME"))
+    for text in prepared.notes:
+        _wrapped(box, text, 52)
+    for _name, why in prepared.skipped[:4]:
+        _wrapped(box, why, 52)
+    if any(i["kind"] == "ours" for i in prepared.items):
+        layout.separator()
+        layout.operator("bfacw.level_remove", icon=safe_icon("X"))
+
+
+class BFACW_OT_level_voice(Operator):
+    """Level the voice: bring the strip's speech to a target loudness and even out sentence against sentence with volume keys on the sound strip"""
+    bl_idname = "bfacw.level_voice"
+    bl_label = "Level Voice"
+    bl_description = agent_line(
+        "Level the voice with volume keys on the sound strip: first the whole strip goes to a target loudness (its "
+        "room noise comes up by the same), then each sentence (from the transcript, else the phrases found in the "
+        "sound) is evened out around that, quiet ones up and loud ones down. The changes sit beside the words, a "
+        "pause takes the lower volume of the sentences next to it, and loud sounds dip to stay under full scale "
+        "(per strip: several strips together can still pass it). Not a compressor, no noise reduction. Level after "
+        "cutting: a cut copies the curve to every piece. Remove Levelling takes it off again.")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Which", description="Which sound strips to level", items=list(SCOPES), default="SELECTED",
+        update=_scope_changed)
+    target: EnumProperty(  # type: ignore[valid-type]
+        name="Target", description="How loud the speech of each strip ends up", items=_target_items(), default="PODCAST")
+    raise_whole: BoolProperty(  # type: ignore[valid-type]
+        name="Raise the whole strip to the target", default=True,
+        description="First move the whole strip to the target loudness (a quiet recording comes up, its room noise "
+                    "with it). Off: only even out the sentences around the strip's present loudness")
+    strength: FloatProperty(  # type: ignore[valid-type]
+        name="Strength", description="How far each sentence goes towards the strip's level (0 changes nothing, 100 all "
+                                     "the way)", default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE', precision=0)
+    max_change: FloatProperty(  # type: ignore[valid-type]
+        name="Largest Change", description="The most a sentence is moved up or down around the strip's level, so one "
+                                           "whispered aside does not drag the room noise far up",
+        default=lp.MAX_CHANGE_DB, min=0.0, max=30.0, precision=1)
+    read_done: BoolProperty(  # type: ignore[valid-type]
+        name="Read Done", default=False, options={'SKIP_SAVE', 'HIDDEN'},
+        description="The sound was read (or reading it failed): open the dialog without reading again")
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _seq.poll(cls, context)
+
+    def invoke(self, context: Any, _event: Any) -> set[str]:
+        if _STATE["reading"]:
+            self.report({'WARNING'}, "Level Voice is already reading a sound (Esc stops it)")
+            return {'CANCELLED'}
+        _STATE["quiet"] = True
+        try:
+            if not _sounds(context, self.scope):
+                self.scope = _default_scope(context)
+        finally:
+            _STATE["quiet"] = False
+        sounds = _sounds(context, self.scope)
+        if not sounds:
+            self.report({'WARNING'}, "Select one or more sound strips (or the movie strips that go with them), "
+                                     "or choose Whole Edit")
+            return {'CANCELLED'}
+        if not self.read_done and context.window is not None and _unread(context, sounds) > 0:
+            try:
+                started = 'RUNNING_MODAL' in bpy.ops.bfacw.level_voice_read('INVOKE_DEFAULT', scope=self.scope)
+            except RuntimeError:
+                started = False
+            if started:
+                return {'CANCELLED'}          # the reader opens this dialog again when it has read the sound
+        if _prepare(context, self.scope) is None:
+            return {'CANCELLED'}
+        return context.window_manager.invoke_props_dialog(self, width=420, title="Level Voice", confirm_text="Level Voice")
+
+    def draw(self, _context: Any) -> None:
+        self.layout.use_property_split = False
+        _draw_dialog(self.layout, self)
+
+    def execute(self, context: Any) -> set[str]:
+        scene = _scene(context)
+        if not _sounds(context, self.scope):
+            self.report({'WARNING'}, "Select one or more sound strips (or the movie strips that go with them), "
+                                     "or choose Whole Edit")
+            return {'CANCELLED'}
+        prepared = _prepare(context, self.scope)         # read again, from the cache: the strips may have changed since
+        if prepared is None or not prepared.items:
+            for _name, why in (prepared.skipped if prepared else ()):
+                self.report({'WARNING'}, why)
+            for text in (prepared.notes if prepared else ()):
+                self.report({'WARNING'}, text)
+            if prepared is None or not prepared.skipped:
+                self.report({'WARNING'}, "Nothing could be read to level")
+            return {'CANCELLED'}
+        settings = level.LevelSettings(_target_db(self.target), self.strength / 100.0, self.max_change, self.raise_whole)
+        done = level.compute(prepared, settings)
+        applied = level.apply(scene, done["plans"])
+        for text in prepared.notes:
+            self.report({'WARNING'}, text)
+        for _name, why in prepared.skipped:
+            self.report({'WARNING'}, why)
+        _clear_state()
+        self.report({'INFO'}, level.report_line(applied, done["stats"], prepared))
+        return {'FINISHED'} if applied["levelled"] or applied["unchanged"] else {'CANCELLED'}
+
+
+class BFACW_OT_level_voice_read(Operator):
+    """Read the sound for Level Voice a piece at a time (Esc stops), then open its dialog"""
+    bl_idname = "bfacw.level_voice_read"
+    bl_label = "Level Voice"
+    bl_description = agent_line(__doc__)
+    bl_options = {'INTERNAL'}
+
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Which", items=list(SCOPES), default="SELECTED", options={'SKIP_SAVE'})
+
+    _timer = None
+    _steps = None
+
+    def invoke(self, context: Any, _event: Any) -> set[str]:
+        if _STATE["reading"]:
+            self.report({'WARNING'}, "Level Voice is already reading a sound (Esc stops it)")
+            return {'CANCELLED'}
+        sounds = _sounds(context, self.scope)
+        if not sounds or context.window is None:
+            return {'CANCELLED'}
+        _STATE["reading"] = True
+        self._steps = _wand._warm_steps(_scene(context), sounds, True)  # pylint: disable=protected-access
+        wm = context.window_manager
+        wm.progress_begin(0, 1000)
+        self._timer = wm.event_timer_add(TICK, window=context.window)
+        wm.modal_handler_add(self)
+        _wand._status(context, "Level Voice: reading the sound (Esc stops)")  # pylint: disable=protected-access
+        return {'RUNNING_MODAL'}
+
+    def _end(self, context: Any) -> None:
+        wm = context.window_manager
+        if self._timer is not None:
+            wm.event_timer_remove(self._timer)
+            self._timer = None
+        wm.progress_end()
+        _wand._status(context, None)  # pylint: disable=protected-access
+        self._steps = None
+        _STATE["reading"] = False
+
+    def modal(self, context: Any, event: Any) -> set[str]:
+        if event.type == 'ESC':
+            self._end(context)
+            self.report({'INFO'}, "Level Voice stopped: nothing was changed")
+            return {'CANCELLED'}
+        if event.type != 'TIMER':
+            return {'PASS_THROUGH'}
+        started = time.monotonic()
+        while time.monotonic() - started < SLICE_S:
+            try:
+                done, total, name, number, count = next(self._steps)
+            except StopIteration:
+                self._end(context)
+                try:
+                    bpy.ops.bfacw.level_voice('INVOKE_DEFAULT', scope=self.scope, read_done=True)
+                except RuntimeError as ex:
+                    self.report({'ERROR'}, "Level Voice could not open its dialog: {!s}".format(ex))
+                    return {'CANCELLED'}
+                return {'FINISHED'}
+            share = min(1.0, done / total)
+            context.window_manager.progress_update(int(1000 * share))
+            _wand._status(context, "Level Voice: reading “{:s}” ({:d}/{:d}), {:d}% (Esc stops)".format(  # pylint: disable=protected-access
+                name, number, count, int(100 * share)))
+        return {'RUNNING_MODAL'}
+
+    def cancel(self, context: Any) -> None:
+        self._end(context)
+
+
+class BFACW_OT_level_remove(Operator):
+    """Take the volume curve Level Voice wrote off the selected sound strips and put their volume back (volume keys you made yourself stay)"""
+    bl_idname = "bfacw.level_remove"
+    bl_label = "Remove Levelling"
+    bl_description = agent_line(
+        "Take the volume curve Level Voice wrote off the selected sound strips (with nothing selected: every sound "
+        "strip that has one) and put their volume back as it was. Volume keys you made yourself stay.")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _seq.poll(cls, context)
+
+    def execute(self, context: Any) -> set[str]:
+        scene = _scene(context)
+        sounds = _sounds(context, "SELECTED") or _sounds(context, "EDIT")
+        done = [s.name for s in sounds if level.remove(scene, s)]
+        _clear_state()
+        if not done:
+            self.report({'INFO'}, "None of these strips has Level Voice's keys on it")
+            return {'CANCELLED'}
+        self.report({'INFO'}, "Took the levelling off {:s}; the volume is back as it was".format(
+            "“{:s}”".format(done[0]) if len(done) == 1 else "{:d} sound strips".format(len(done))))
+        return {'FINISHED'}
+
+
+# -- registration ----------------------------------------------------------------------------------------
+
+_CLASSES = (BFACW_OT_level_voice, BFACW_OT_level_voice_read, BFACW_OT_level_remove)
+_DONE: list[type] = []
+
+
+_HANDLERS = ("load_pre", "undo_post", "redo_post")
+
+
+def _persistent(fn: Any) -> Any:
+    try:
+        return bpy.app.handlers.persistent(fn)
+    except AttributeError:
+        return fn
+
+
+_clear_state = _persistent(_clear_state)
+
+
+def register() -> None:
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+        _DONE.append(cls)
+    for name in _HANDLERS:
+        handlers = getattr(bpy.app.handlers, name, None)
+        if handlers is not None and _clear_state not in handlers:
+            handlers.append(_clear_state)
+
+
+def unregister() -> None:
+    for name in _HANDLERS:
+        handlers = getattr(bpy.app.handlers, name, None)
+        while handlers is not None and _clear_state in handlers:
+            handlers.remove(_clear_state)
+    for cls in reversed(_DONE):
+        try:
+            bpy.utils.unregister_class(cls)
+        except RuntimeError:
+            pass
+    _DONE.clear()
+    _clear_state()

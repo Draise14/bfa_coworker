@@ -274,6 +274,9 @@ def _register() -> None:
     # Make Chapters (#542): the wand, its dialog, the markers and the text list.
     from . import chapters_ops
     chapters_ops.register()
+    # Level Voice (#697): the wand next to Remove Silences, its dialog and Remove Levelling.
+    from . import level_voice_ops
+    level_voice_ops.register()
     # Edit by Transcript (#498): Edit Transcript in the Video panel / Strip menu, the Text Editor's panel.
     from . import transcript_edit_ops
     transcript_edit_ops.register()
@@ -520,6 +523,8 @@ def unregister() -> None:
     # Unregister chat UI (the Coworker editor first: it builds on ui_chat's panels).
     from . import transcript_edit_ops
     transcript_edit_ops.unregister()
+    from . import level_voice_ops
+    level_voice_ops.unregister()
     from . import chapters_ops
     chapters_ops.unregister()
     from . import highlight_picks_ops

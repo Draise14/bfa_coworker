@@ -2002,6 +2002,84 @@ EXPECTED_TOOLS = [
         }
     },
     {
+        "name": "level_voice",
+        "description": "\n"
+"        Level the voice (Level Voice): volume keys on the sound strip. One undo step.\n"
+        "\n"
+"        First the whole strip goes to ``target`` loudness (it raises room noise by the same), then each sentence is\n"
+"        evened out around that by at most ``max_change`` dB. Changes sit beside the words, a pause takes the lower\n"
+"        gain of its neighbours, loud sounds dip to stay under full scale (per strip; several strips can still add up\n"
+"        past it). Not a compressor. Strips with their own volume keys or sped up by Speed Up are left alone\n"
+"        (``refused``). ``action=\"remove\"`` takes it off.\n"
+        "\n"
+"        Args:\n"
+"            strips: Sound or movie strips (empty: the selected ones, else every sound strip).\n"
+"            target: ``\"video\"`` (-14 dB), ``\"podcast\"`` (-16), ``\"quiet\"`` (-20) or a number of dB (-30..-6).\n"
+"            strength: 0..100, how far each sentence goes towards the strip's level.\n"
+"            max_change: Most a sentence moves around the strip's level (dB, 0..30).\n"
+"            raise_to_target: False: no whole-strip gain, only the sentences evened out.\n"
+"            action: ``\"level\"`` or ``\"remove\"``.\n"
+        "\n"
+"        Returns:\n"
+"            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,\n"
+"            ``loudness_before`` / ``loudness_planned`` (dB: min, p10, median, p90, max), ``held_at_limit``,\n"
+"            ``limited_by_peak``, ``dips``, ``source``, ``refused``, ``problems``.\n"
+"        ",
+        "inputSchema": {
+            "properties": {
+                "strips": {
+                    "anyOf": [
+                        {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": None,
+                    "title": "Strips"
+                },
+                "target": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "number"
+                        }
+                    ],
+                    "default": "podcast",
+                    "title": "Target"
+                },
+                "strength": {
+                    "default": 100.0,
+                    "title": "Strength",
+                    "type": "number"
+                },
+                "max_change": {
+                    "default": 12.0,
+                    "title": "Max Change",
+                    "type": "number"
+                },
+                "raise_to_target": {
+                    "default": True,
+                    "title": "Raise To Target",
+                    "type": "boolean"
+                },
+                "action": {
+                    "default": "level",
+                    "title": "Action",
+                    "type": "string"
+                }
+            },
+            "title": "level_voiceArguments",
+            "type": "object"
+        }
+    },
+    {
         "name": "list_asset_catalogs",
         "description": "\n"
 "        List the catalogs of asset libraries: their paths and UUIDs.\n"
@@ -2186,11 +2264,11 @@ EXPECTED_TOOLS = [
         "          wire_node_group)\n"
         "        - web: read a web page the user gives or asks for; the user is asked first (read_web_page)\n"
         "        - vse: Video Sequencer strips: list, read, move / trim, preview a frame, speech to text,\n"
-        "          remove silences, captions, edit by transcript, a vertical 9:16 version with editable\n"
+        "          remove silences, level the voice, captions, edit by transcript, a vertical 9:16 version with editable\n"
         "          framing, and Highlights: find pieces that stand alone, build each as a short\n"
         "          (get_vse_timeline_overview, get_vse_strips_summary, get_vse_strip_detail,\n"
         "          set_strip_frame_range, render_vse_preview, transcribe_strip, remove_silences,\n"
-        "          add_captions, get_transcript_text, apply_transcript_edit, reframe_vertical,\n"
+        "          level_voice, add_captions, get_transcript_text, apply_transcript_edit, reframe_vertical,\n"
         "          reframe_strips, read_edit_sentences, suggest_highlights, propose_highlights,\n"
         "          make_short, jump_to_tab_by_name, jump_to_tab_by_space_type)\n"
         "\n"

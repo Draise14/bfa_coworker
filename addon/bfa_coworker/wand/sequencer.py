@@ -53,6 +53,7 @@ __all__ = (
     "COWORKER_PT_sequencer_toolshelf",
     "CoworkerEntry",
     "NO_DIALOG",
+    "LAST",
     "MODES",
     "OTHERS",
     "PANEL",
@@ -127,6 +128,8 @@ WINDOW_S = 0.01       # one loudness value per 10 ms
 CHUNK_S = 20.0        # seconds read at a time
 _ENVELOPES: dict[tuple, list[float]] = {}
 _UNREAD: dict[tuple, list[tuple]] = {}   # the stretches of a sound that could not be read (#692), same keys
+_PEAKS: dict[tuple, list[float]] = {}    # the largest sample per window, same keys: only Level Voice reads them (#697)
+_MIX: dict[tuple, float] = {}            # dB the mono mix reads above the channels' own power (0 for a mono sound, 3 for the same sound on both channels)
 _ENVELOPE_LIMIT = 16
 _PREVIEW: dict[str, Any] = {"groups": []}
 
@@ -282,11 +285,13 @@ def _length_s(factory: Any) -> float:
     return length / rate if rate > 0 and length > 0 else 0.0
 
 
-def _piece(factory: Any, start_s: float, end_s: float) -> Any:
+def _piece(factory: Any, start_s: float, end_s: float, native: bool = False) -> Any:
     """The samples of *factory* between *start_s* and *end_s* at RATE, mono.  The piece is cut first and
     converted after: ``resample(...).limit(start, end)`` answers with no samples for many pieces when
-    *start* is not on a whole sample (#692; ``speech.py`` reads the same way)."""
-    return _resampled(factory.limit(start_s, end_s)).data()
+    *start* is not on a whole sample (#692; ``speech.py`` reads the same way).  *native*: the file's own
+    rate and channels, cut the same way (Level Voice's peaks, #697: what a mixdown clips on)."""
+    cut = factory.limit(start_s, end_s)
+    return cut.data() if native else _resampled(cut).data()
 
 
 def _piece_or_gaps(factory: Any, start_s: float, end_s: float, np: Any, gaps: list | None) -> Any:
@@ -312,24 +317,59 @@ def _piece_or_gaps(factory: Any, start_s: float, end_s: float, np: Any, gaps: li
     return np.concatenate(parts) if np is not None else [row for part in parts for row in part]
 
 
-def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[float], None],
-              gaps: list | None = None) -> list[float]:
-    """dB per WINDOW_S of *factory* between *start_s* and *end_s*, read CHUNK_S at a time.
+def _native_peaks(raw: Any, first: int, count: int, t: float, start_s: float, rate: float, np: Any) -> list[float]:
+    """The largest sample (any channel, absolute) of each of *count* envelope windows from window *first*,
+    in the piece *raw* (the file's own rate) that starts at second *t*; 1.0 (full scale) where *raw* has no
+    samples: what could not be read is never taken for quiet (#697)."""
+    if count <= 0:
+        return []
+    if np is not None:
+        a = np.abs(np.asarray(raw, dtype=np.float64)) if len(raw) else np.zeros(0)
+        if a.ndim == 2:
+            a = a.max(axis=1)
+        edges = np.rint((np.arange(first, first + count + 1) * WINDOW_S + start_s - t) * rate).astype(np.int64)
+        edges = np.clip(edges, 0, len(a))
+        a = a[:int(edges[-1])]
+        out = np.ones(count)
+        if len(a):
+            lo = edges[:-1]
+            valid = lo < len(a)
+            out[valid] = np.maximum.reduceat(a, lo[valid])
+        return [float(v) for v in out]
+    rows = [max(abs(float(v)) for v in row) if hasattr(row, "__iter__") else abs(float(row)) for row in raw]
+    out = []
+    for k in range(first, first + count):
+        lo = max(0, int(round((k * WINDOW_S + start_s - t) * rate)))
+        hi = min(len(rows), int(round(((k + 1) * WINDOW_S + start_s - t) * rate)))
+        out.append(max(rows[lo:hi]) if hi > lo and lo < len(rows) else 1.0)
+    return out
 
-    An empty read before the length of the sound is not its end (#692): it is read again in quarters,
-    and what still can't be read counts as loud (:data:`UNREAD_DB`) and is added to *gaps* as
-    ``(start, end)`` seconds, so it is never taken for a silence."""
+
+def _envelope_steps(factory: Any, start_s: float, end_s: float, gaps: list | None = None,
+                    peaks: list | None = None, mix: dict | None = None) -> Any:
+    """:func:`_envelope` as a generator: it yields the seconds read after each CHUNK_S piece and returns the
+    envelope (``StopIteration.value``), so a modal operator can read a long file between redraws and stop on Esc
+    (#697).  With *peaks* (a list), the largest sample of each window is appended too, read at the file's own
+    rate and channels (:func:`_piece` with *native*).  *mix* (a dict, with *peaks*): the power of the channels
+    mixed down to mono (``"mono"``) and of the channels on their own (``"channels"``), summed over the read, so
+    the loudness of the stereo mix can be told from the mono mix's (3 dB apart for the same sound on both
+    channels)."""
     try:
         import numpy as np  # pylint: disable=import-error
     except ImportError:
         np = None
     known = _length_s(factory)
+    try:
+        native_rate = float(factory.specs[0])
+    except (AttributeError, TypeError, ValueError, IndexError):
+        native_rate = 0.0
     window = int(round(RATE * WINDOW_S))
     out: list[float] = []
     carry: Any = []
     t = start_s
     while t < end_s - 1e-6:
         stop = min(t + CHUNK_S, end_s)
+        first = len(out)
         data = _piece(factory, t, stop)
         if len(data) == 0 and known > 0 and t < known - 0.5:
             data = _piece_or_gaps(factory, t, min(stop, known), np, gaps)
@@ -348,11 +388,42 @@ def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[fl
             whole = (len(x) // window) * window
             out.extend(silences.db(v) for v in silences.window_rms(x[:whole], window))
             carry = x[whole:]
-        progress(stop - start_s)
+        if peaks is not None:
+            raw: Any = []
+            if len(data) and native_rate > 0:
+                try:
+                    raw = _piece(factory, t, stop, native=True)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    raw = []
+            peaks.extend(_native_peaks(raw, first, len(out) - first, t, start_s, native_rate, np))
+            if mix is not None and np is not None and len(raw):
+                every = np.asarray(raw, dtype=np.float64)
+                if every.ndim == 2:
+                    mix["mono"] = mix.get("mono", 0.0) + float((every.sum(axis=1) ** 2).sum())
+                    mix["channels"] = mix.get("channels", 0.0) + float((every ** 2).sum())
+        yield stop - start_s
         if len(data) == 0:
             break
         t = stop
+    if peaks is not None:
+        del peaks[len(out):]
+        peaks.extend([1.0] * (len(out) - len(peaks)))
     return out
+
+
+def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[float], None],
+              gaps: list | None = None, peaks: list | None = None, mix: dict | None = None) -> list[float]:
+    """dB per WINDOW_S of *factory* between *start_s* and *end_s*, read CHUNK_S at a time.
+
+    An empty read before the length of the sound is not its end (#692): it is read again in quarters,
+    and what still can't be read counts as loud (:data:`UNREAD_DB`) and is added to *gaps* as
+    ``(start, end)`` seconds, so it is never taken for a silence.  *peaks*: see :func:`_envelope_steps`."""
+    steps = _envelope_steps(factory, start_s, end_s, gaps, peaks, mix)
+    while True:
+        try:
+            progress(next(steps))
+        except StopIteration as done:
+            return done.value
 
 
 def _retimed(strip: Any, factory: Any, fps: float) -> bool:
@@ -384,13 +455,11 @@ def _speed_changed(strip: Any, fps: float) -> bool:
     return True
 
 
-def _analyse(scene: Any, sounds: list, context: Any = None,
-             report_progress: bool = True) -> tuple[list[dict], list[str], list[tuple]]:
-    """Read each sound: ``[{"sound", "env", "t0", "t1", ...}]``, problems for the artist,
-    and the spans of the sounds that couldn't be read (never cut: their words are unknown)."""
+def _read_jobs(scene: Any, sounds: list) -> tuple[list[tuple], list[str], list[tuple], list[str]]:
+    """What to read: ``[(sound, cache key, factory, t0, t1)]``, the problems for the artist, the spans that
+    can't be read (``blocked``) and the names of the retimed sounds."""
     fps = _fps(scene)
-    wm = getattr(context, "window_manager", None) if report_progress else None
-    infos, problems, blocked = [], [], []
+    problems, blocked = [], []
     retimed: list[str] = []
     plans = []
     for sound in sounds:
@@ -415,6 +484,73 @@ def _analyse(scene: Any, sounds: list, context: Any = None,
         t0, t1 = silences.sound_window(_left(sound), _right(sound), _content_start(sound),
                                        getattr(sound, "sound_offset", 0.0), fps)
         plans.append((sound, key + (round(t0, 4), round(t1, 4)), factory, t0, t1))
+    return plans, problems, blocked, retimed
+
+
+def _mix_db(mix: dict | None) -> float:
+    """How far (dB) the mono mix of the channels reads above the power of the channels themselves."""
+    if not mix or mix.get("mono", 0.0) <= 0 or mix.get("channels", 0.0) <= 0:
+        return 0.0
+    return 10.0 * math.log10(mix["mono"] / mix["channels"])
+
+
+def _remember(key: tuple, env: list[float], gaps: list[tuple], peaks: list[float] | None,
+              mix: dict | None = None) -> None:
+    """Keep a read in the cache (at most _ENVELOPE_LIMIT sounds)."""
+    if key not in _ENVELOPES and len(_ENVELOPES) >= _ENVELOPE_LIMIT:
+        old = next(iter(_ENVELOPES))
+        _UNREAD.pop(old, None)
+        _PEAKS.pop(old, None)
+        _MIX.pop(old, None)
+        _ENVELOPES.pop(old)
+    _ENVELOPES[key] = env
+    _UNREAD[key] = gaps
+    if peaks is None:
+        _PEAKS.pop(key, None)
+        _MIX.pop(key, None)
+    else:
+        _PEAKS[key] = peaks
+        _MIX[key] = _mix_db(mix)
+
+
+def _cached(key: tuple, peaks: bool) -> bool:
+    return key in _ENVELOPES and (not peaks or key in _PEAKS)
+
+
+def _warm_steps(scene: Any, sounds: list, peaks: bool = True) -> Any:
+    """Read what :func:`_analyse` would read, a piece at a time, into the cache: a generator that yields
+    ``(seconds done, seconds in all, sound name, number, count)`` after each piece, so a modal operator can show
+    the progress and stop on Esc between pieces (#697).  Reads that fail are left for ``_analyse`` to name."""
+    plans = [p for p in _read_jobs(scene, sounds)[0] if not _cached(p[1], peaks)]
+    total = sum(max(0.0, p[4] - p[3]) for p in plans) or 1.0
+    done = 0.0
+    for index, (sound, key, factory, t0, t1) in enumerate(plans):
+        gaps: list[tuple] = []
+        pk: list[float] | None = [] if peaks else None
+        mix: dict = {}
+        steps = _envelope_steps(factory, t0, t1, gaps, pk, mix)
+        try:
+            while True:
+                try:
+                    seconds = next(steps)
+                except StopIteration as over:
+                    _remember(key, over.value, gaps, pk, mix)
+                    break
+                yield done + seconds, total, sound.name, index + 1, len(plans)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+        done += max(0.0, t1 - t0)
+
+
+def _analyse(scene: Any, sounds: list, context: Any = None, report_progress: bool = True,
+             peaks: bool = False, label: str = "Remove Silences") -> tuple[list[dict], list[str], list[tuple]]:
+    """Read each sound: ``[{"sound", "env", "t0", "t1", ...}]``, problems for the artist,
+    and the spans of the sounds that couldn't be read (never cut: their words are unknown).
+    *peaks* (Level Voice, #697): each info also has ``"peaks"``, the largest sample per window."""
+    fps = _fps(scene)
+    wm = getattr(context, "window_manager", None) if report_progress else None
+    infos: list[dict] = []
+    plans, problems, blocked, retimed = _read_jobs(scene, sounds)
     total = sum(max(0.0, p[4] - p[3]) for p in plans) or 1.0
     done = 0.0
     if wm is not None and plans:
@@ -422,33 +558,34 @@ def _analyse(scene: Any, sounds: list, context: Any = None,
     try:
         for index, (sound, key, factory, t0, t1) in enumerate(plans):
             env = _ENVELOPES.get(key)
-            if env is None:
+            if env is None or (peaks and key not in _PEAKS):
                 name = sound.name
 
                 def progress(seconds, _base=done, _name=name, _i=index):
                     if wm is not None:
                         wm.progress_update(int(1000 * min(1.0, (_base + seconds) / total)))
-                        _status(context, "Remove Silences: reading “{:s}” ({:d}/{:d}), {:d}%".format(
-                            _name, _i + 1, len(plans), int(100 * min(1.0, (_base + seconds) / total))))
+                        _status(context, "{:s}: reading “{:s}” ({:d}/{:d}), {:d}%".format(
+                            label, _name, _i + 1, len(plans), int(100 * min(1.0, (_base + seconds) / total))))
                 gaps: list[tuple] = []
+                pk: list[float] | None = [] if peaks else None
+                mix: dict = {}
                 try:
-                    env = _envelope(factory, t0, t1, progress, gaps)
+                    env = (_envelope(factory, t0, t1, progress, gaps, pk, mix) if peaks else
+                           _envelope(factory, t0, t1, progress, gaps))
                 except Exception as ex:  # pylint: disable=broad-exception-caught
                     problems.append("Can't read the sound of “{:s}”: {!s}".format(name, ex))
                     blocked.append((_left(sound), _right(sound)))
                     continue
-                if len(_ENVELOPES) >= _ENVELOPE_LIMIT:
-                    _UNREAD.pop(next(iter(_ENVELOPES)), None)
-                    _ENVELOPES.pop(next(iter(_ENVELOPES)))
-                _ENVELOPES[key] = env
-                _UNREAD[key] = gaps
+                _remember(key, env, gaps, pk, mix)
             unread = _UNREAD.get(key, [])
             if unread:
                 problems.append(_unread_note(sound.name, unread))
             done += max(0.0, t1 - t0)
             infos.append({"sound": sound, "env": env, "t0": t0, "t1": t1, "fps": fps,
                           "content_start": _content_start(sound), "offset": getattr(sound, "sound_offset", 0.0),
-                          "left": _left(sound), "right": _right(sound), "name": sound.name})
+                          "left": _left(sound), "right": _right(sound), "name": sound.name,
+                          "gaps": list(unread), "peaks": _PEAKS.get(key) if peaks else None,
+                          "mix_db": _MIX.get(key, 0.0) if peaks else 0.0})
     finally:
         if wm is not None and plans:
             wm.progress_end()
@@ -1508,13 +1645,19 @@ class CoworkerEntry:
 # their modules are registered (#376 Auto Captions, #333 Make Vertical, #498 Edit Transcript):
 # (operator, its class name in bpy.types, text, wand icon, Blender fallback icon).
 OTHERS = (
+    ("bfacw.level_voice", "BFACW_OT_level_voice", "Level Voice", "level_voice", "PLAY_SOUND"),
     ("bfacw.auto_captions", "BFACW_OT_auto_captions", "Auto Captions", "captions", "FONT_DATA"),
     ("bfacw.make_chapters", "BFACW_OT_make_chapters", "Make Chapters", "chapters", "MARKER_HLT"),
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
     ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit Transcript", "transcribe", "TEXT"),
 )
+# What takes something off comes last in the section, after the submenus (the wand panel rules, #610): Remove
+# Levelling (#697), in the same form as OTHERS.
+LAST = (
+    ("bfacw.level_remove", "BFACW_OT_level_remove", "Remove Levelling", "level_voice", "X"),
+)
 # Of those, the ones that open no dialog (no "..." in the Strip menu).
-NO_DIALOG = frozenset({"bfacw.open_transcript"})
+NO_DIALOG = frozenset({"bfacw.open_transcript", "bfacw.level_remove"})
 # Their submenus in the section: (menu, wand icon or "", Blender icon).
 SUBMENUS = (("BFACW_MT_captions", "captions", "FONT_DATA"), ("BFACW_MT_reframe", "", "VIEW_PAN"),
             ("BFACW_MT_reframe_layout", "reframe_split_half", "SPLIT_HORIZONTAL"))
@@ -1526,7 +1669,7 @@ def _registered(name: str) -> bool:
 
 def _entries() -> tuple:
     out = [CoworkerEntry(SPEC.bl_idname, SPEC.label, SPEC.icon, SPEC.fallback_icon)]
-    for idname, cls_name, text, icon, fallback in OTHERS:
+    for idname, cls_name, text, icon, fallback in OTHERS + LAST:
         if _registered(cls_name):
             out.append(CoworkerEntry(idname, text, icon, fallback))
     return tuple(out)
@@ -1620,6 +1763,12 @@ def _draw_strip_menu(self: Any, context: Any) -> None:
             else:
                 from ..shared import icon as safe_icon
                 layout.menu(menu_id, icon=safe_icon(fallback))
+    last = [row for row in LAST if _registered(row[1])]
+    if last:
+        layout.separator()
+        for idname, _cls_name, text, icon, fallback in last:
+            icons.operator(layout, idname, name=icon, fallback=fallback,
+                           text=text + ("" if idname in NO_DIALOG else "..."))
 
 
 _REGISTERED: list[type] = []
@@ -1656,5 +1805,7 @@ def unregister() -> None:
     _REGISTERED.clear()
     _ENVELOPES.clear()
     _UNREAD.clear()
+    _PEAKS.clear()
+    _MIX.clear()
     _PREVIEW["groups"] = []
     icons.free()

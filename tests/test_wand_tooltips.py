@@ -48,7 +48,9 @@ _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
              ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick")),
              # Make Chapters' dialog and Zoom To's menu (#542)
              ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),
-             ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to",)))
+             ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to",)),
+             # Level Voice's dialog (#697)
+             ("level_voice_ops.py", ("_draw_dialog",)))
 
 
 def _load_spec():
@@ -108,7 +110,7 @@ def _wand_drawn() -> set:
                     for arg in node.args[:2]:
                         if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and "." in arg.value:
                             ids.add(arg.value)
-            if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "OTHERS" for t in node.targets)
+            if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") in ("OTHERS", "LAST") for t in node.targets)
                     and path.name == "sequencer.py"):
                 ids.update(e.elts[0].value for e in node.value.elts)
     return ids

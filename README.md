@@ -25,22 +25,22 @@ build it, with every change one undo away. You choose the model:
 - **Safe by default.** Permissions (Strict / Permissive / Auto) ask before changes. Every turn is one undo step you can **Revert**. Local servers only answer your own programs.
 - **Actually useful.** 40+ tools to inspect scenes, run and check code, render previews, browse assets and Poly Haven, wire node groups and more, plus plans that tick off as Coworker works.
 
-## What's new in 1.1.45 (draft, not yet released)
+## What's new in 1.1.44
 
-Highlights, and a smarter Make Vertical:
+Video tools in the Sequencer, and chats side by side:
 
-- **Highlights.** Find short pieces in a long talking edit, **Preview** them, and **Make Short** builds each as its own vertical scene with captions and a hook title. Also from the chat. Tried with stand-in models so far; real-model checks are in progress.
-- **Follow Subject** finds faces, people and the mouse pointer, **Track All** works, **Frame Inside** pans and zooms inside each part of a split, and a plain **Centre Crop** plays at full speed.
-- **For tutorials and talks:** **Make Chapters** writes a chapter list, **Remove Silences** can speed the quiet parts up, **Zoom To** punches in on a corner, and **Level Voice** evens out how loud each sentence is (not listened to yet).
-- **Local on small cards:** skills and tools load on demand, so the first message is lighter.
-- **Fixes:** the drag guard no longer switches itself off, and wands no longer leave the chat on Ask.
-
-The current release is 1.1.44 (video tools, chats side by side, helper chats). See its [release notes](https://github.com/Draise14/bfa_coworker/releases/tag/v1.1.44) and the [CHANGELOG](CHANGELOG.md).
+- **Captions for any clip.** Transcribe speech on your own computer, then **Auto Captions** in four looks, with motion, easing, position and a channel per speaker. **SRT** in and out.
+- **Remove Silences**, **Edit by Transcript** (delete a line of text, the video follows) and **Make Vertical** with **Reframe layouts**: a 9:16 short in a few clicks, no agent needed.
+- **Chats side by side,** and **helper chats** that take parts of a job. Remote API and Claude Code work at the same time; Local takes turns by default.
+- **Node trees as code,** a safer agent (the co-work lock, steps that wait while you drag, one undo per turn) and a more reliable Local engine.
+- **New icons**, **Magic Wording**, and **Blender / Bforartists 5.2** as the minimum version.
 
 | | |
 |---|---|
 | ![Sidebar chat in the 3D View](docs/images/v1.1.40/sidebar_3d_view.png) | **The Coworker tab in every editor.** The same chat in each editor's sidebar, with Queue, Plan, History and Status. *Use Editor Context Only* keeps Coworker to what that editor shows. |
 | ![Approval card](docs/images/v1.1.40/permissions.png) | **Permissions and approvals.** A card asks before a tool runs: *Allow once*, *Allow this turn* or *Deny*. Switch between Strict, Permissive and Auto at any time. |
+
+See the [release notes](https://github.com/Draise14/bfa_coworker/releases/tag/v1.1.44) and the [CHANGELOG](CHANGELOG.md).
 
 ---
 

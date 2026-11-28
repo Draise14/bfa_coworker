@@ -83,79 +83,275 @@ def find_blender() -> str:
     return "blender"
 
 
-def _find_python_with_pip() -> str:
-    """Find a Python executable that has ``pip`` installed.
+# The Python of the oldest supported Blender (5.2 ships 3.13).  The zip is ALWAYS checked
+# against this, whichever Python installed the packages: a different Python (a 3.11 in
+# BLENDER_PYTHON, a future Blender with 3.14) stops the build unless --allow-other-python.
+DEFAULT_TARGET_PYTHON = (3, 13)
+# The ``pip --version`` check on Blender's Python timed out at 10 s on a cold disk and the
+# build then quietly used the system Python (#683).  Give it a minute, and one more try.
+PIP_CHECK_TIMEOUT = 60
+PIP_CHECK_ATTEMPTS = 2
 
-    Tries candidates in order:
-    0. Blender's bundled Python (discovered from BLENDER_BIN/bin/python or BLENDER_PYTHON env).
-    1. ``sys.executable`` (current Python).
-    2. ``python`` / ``python3`` from PATH (if different from current).
-    3. ``uv`` (can act without pip).
 
-    Exits with an error if nothing is found.
+class BuildPythonError(Exception):
+    """The Python the build needs cannot be used; the message says what and how to go on."""
+
+
+def _blender_python_candidates(blender_bin: str) -> list:
+    """Where Blender's bundled Python may live next to *blender_bin*."""
+    blender_dir = os.path.dirname(blender_bin)
+    names = ("python.exe", "python3.13", "python3", "python")
+    roots = [blender_dir]
+    if os.path.isdir(blender_dir):
+        roots += [os.path.join(blender_dir, entry) for entry in sorted(os.listdir(blender_dir))]
+    # macOS app bundle: Blender.app/Contents/MacOS/Blender, Python in Contents/Resources/<ver>/.
+    resources = os.path.join(os.path.dirname(blender_dir), "Resources")
+    if os.path.isdir(resources):
+        roots += [resources] + [os.path.join(resources, entry) for entry in sorted(os.listdir(resources))]
+    found = [os.path.join(root, "python", "bin", name) for root in roots for name in names]
+    return [c for c in found if os.path.isfile(c)]
+
+
+def _find_blender_python(environ=None):
+    """Blender's bundled Python: ``(path, warning)``.  *path* is ``""`` when not found.
+
+    ``BLENDER_PYTHON`` wins when it exists.  When it points at a file that does not exist,
+    the build does not stop on it if ``BLENDER_BIN`` leads to a Python: it falls through
+    to that one and returns a *warning* naming the stale path (which the caller prints).
     """
+    environ = os.environ if environ is None else environ
+    warning = ""
+    blender_py = environ.get("BLENDER_PYTHON")
+    if blender_py:
+        if os.path.isfile(blender_py):
+            return blender_py, ""
+        warning = ("BLENDER_PYTHON points to {:s}, which does not exist; unset it or fix it."
+                   .format(blender_py))
+    blender_bin = environ.get("BLENDER_BIN")
+    if blender_bin:
+        found = _blender_python_candidates(blender_bin)
+        if found:
+            return found[0], warning
+    return "", warning
 
-    candidates: list[str] = []
 
-    # 0. Blender's bundled Python – ALWAYS try first so C extensions match.
-    blender_py = os.environ.get("BLENDER_PYTHON")
-    if not blender_py:
-        blender_bin = os.environ.get("BLENDER_BIN")
-        if blender_bin:
-            blender_dir = os.path.dirname(blender_bin)
-            # Blender layout varies: blender.exe lives at e.g.
-            # {install}/blender.exe with Python at {install}/{version}/python/bin/python.exe
-            # or {install}/python/bin/python.exe.
-            candidates_py: list[str] = [
-                os.path.join(blender_dir, "python", "bin", "python.exe"),
-            ]
-            # Also check one level down (versioned folder like 5.2/python/...).
-            if os.path.isdir(blender_dir):
-                for entry in os.listdir(blender_dir):
-                    candidate = os.path.join(blender_dir, entry, "python", "bin", "python.exe")
-                    if os.path.isfile(candidate):
-                        candidates_py.append(candidate)
-            for c in candidates_py:
-                if os.path.isfile(c):
-                    blender_py = c
-                    break
-    if blender_py and os.path.isfile(blender_py):
-        candidates.append(blender_py)
-
-    candidates.append(sys.executable)
-
-    # Add system python from PATH if different.
-    for name in ("python", "python3"):
-        py = shutil.which(name)
-        if py and py not in candidates:
-            candidates.append(py)
-
-    for py in candidates:
+def _pip_check(py: str, run=subprocess.run, timeout: int = PIP_CHECK_TIMEOUT,
+               attempts: int = PIP_CHECK_ATTEMPTS):
+    """Ask *py* for ``pip --version``.  Returns ``(ok, why_not)``; retries once on a timeout."""
+    why = ""
+    for attempt in range(1, attempts + 1):
+        print("  Checking pip on {:s} (up to {:d} s, attempt {:d} of {:d})...".format(
+            py, timeout, attempt, attempts), flush=True)
         try:
-            result = subprocess.run(
-                [py, "-m", "pip", "--version"],
-                capture_output=True, text=True, timeout=10,
-            )
-            if result.returncode == 0:
-                print("  Using Python with pip: {:s}".format(py))
-                return py
-        except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+            result = run([py, "-m", "pip", "--version"], capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            why = "no answer within {:d} s (attempt {:d} of {:d})".format(timeout, attempt, attempts)
             continue
-
-    # Last resort: uv (can act as a pip replacement).
-    uv_path = shutil.which("uv")
-    if uv_path:
-        print("  Using uv as pip replacement: {:s}".format(uv_path))
-        return "uv"
-
-    print(
-        "ERROR: cannot find pip. Install pip or run: uv pip install --target deps/ "
-        '"mcp[cli]>=1.2.0,<2.0.0" pyyaml docutils'
-    )
-    sys.exit(2)
+        except (FileNotFoundError, OSError) as exc:
+            return False, "could not be started: {!s}".format(exc)
+        if result.returncode == 0:
+            return True, ""
+        why = "pip --version exited with code {:d}: {:s}".format(
+            result.returncode, (result.stderr or result.stdout or "").strip()[-200:])
+    return False, why
 
 
-def _bundle_deps_and_source() -> None:
+def _python_version(py: str, run=subprocess.run, timeout: int = PIP_CHECK_TIMEOUT):
+    """``(major, minor)`` of the interpreter *py*, or ``None``."""
+    try:
+        result = run([py, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                     capture_output=True, text=True, timeout=timeout)
+        major, minor = result.stdout.strip().split(".")
+        return int(major), int(minor)
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError):
+        return None
+
+
+def _select_python(environ=None, run=subprocess.run, allow_other: bool = False,
+                   other_candidates=None, which=shutil.which):
+    """Choose the Python that installs the bundled packages.
+
+    Returns ``(python, target_version, cross)``.  *python* is ``"uv"`` for uv; *target_version*
+    is always ``DEFAULT_TARGET_PYTHON``; *cross* says the installer is not Blender's own
+    Python for that version, so it must be told to fetch wheels for the target
+    (``_pip_target_args``).  Blender's Python is the only default (#458).  When it cannot be
+    found or used, or is another version than the target, the build stops
+    (``BuildPythonError``) unless *allow_other* names another interpreter on purpose; the
+    tag check after the build then decides.
+    """
+    target = DEFAULT_TARGET_PYTHON
+    blender_py, warning = _find_blender_python(environ)
+    if warning:
+        print("  WARNING: " + warning + (" Using the Blender next to BLENDER_BIN instead."
+                                        if blender_py else ""))
+    problem = ""
+    if blender_py:
+        ok, why = _pip_check(blender_py, run=run)
+        if ok:
+            version = _python_version(blender_py, run=run)
+            if version == target:
+                return blender_py, target, False
+            problem = ("Blender's Python ({:s}) is Python {:s}, not {:d}.{:d}, the version the "
+                       "zip must carry packages for.".format(
+                           blender_py, "{:d}.{:d}".format(*version) if version else "of unknown version", *target))
+        else:
+            problem = "Blender's Python ({:s}) cannot be used: {:s}.".format(blender_py, why)
+    else:
+        problem = ("Blender's Python was not found (set BLENDER_BIN to the Blender or "
+                   "Bforartists executable, or BLENDER_PYTHON to its python.exe).")
+        if warning:
+            problem = warning + " " + problem
+    if not allow_other:
+        raise BuildPythonError(
+            "ERROR: " + problem + "\n"
+            "  Nothing was built, so no zip with packages for the wrong Python can come out of this.\n"
+            "  To go on: run the build again (a cold disk is often just slow the first time), or\n"
+            "  point BLENDER_PYTHON at Blender's python.exe, or pass --allow-other-python to\n"
+            "  install the packages with another interpreter for Python {:d}.{:d} (the wheels are\n"
+            "  checked afterwards and the build fails if they do not fit).".format(*target))
+
+    print("  WARNING: " + problem)
+    print("  WARNING: --allow-other-python: using another interpreter; wheels are requested for "
+          "Python {:d}.{:d} and checked after the build.".format(*target))
+    # uv first: it evaluates environment markers for the target Python, pip does not.
+    if which("uv"):
+        return "uv", target, True
+    if other_candidates is None:
+        other_candidates = ([blender_py] if blender_py else []) + [sys.executable]
+        for name in ("python", "python3"):
+            py = which(name)
+            if py and py not in other_candidates:
+                other_candidates.append(py)
+    for py in other_candidates:
+        ok, _why = _pip_check(py, run=run)
+        if ok:
+            return py, target, True
+    raise BuildPythonError(
+        "ERROR: no other Python with pip (and no uv) was found either. Install pip or uv, "
+        "or fix Blender's Python and build without --allow-other-python. By hand: "
+        'uv pip install --target deps/ "mcp[cli]>=1.2.0,<2.0.0" pyyaml docutils')
+
+
+def _pip_target_args(python: str, target, cross: bool, platform: str = None, machine: str = None) -> list:
+    """Extra install arguments that make another interpreter fetch wheels for the target.
+
+    Note: pip with ``--python-version`` still evaluates environment markers (``sys_platform``,
+    ``python_version``) against the machine's own Python; uv evaluates them for the target.
+    """
+    if not cross:
+        return []
+    platform = platform or sys.platform
+    machine = (machine or _machine()).lower()
+    version = "{:d}.{:d}".format(*target)
+    if python == "uv":
+        args = ["--no-build", "--python-version", version]
+        if platform == "win32":
+            args += ["--python-platform",
+                     "aarch64-pc-windows-msvc" if machine == "arm64" else "x86_64-pc-windows-msvc"]
+        return args
+    args = ["--python-version", version, "--only-binary=:all:"]
+    if platform == "win32":
+        args += ["--platform", "win_arm64" if machine == "arm64" else "win_amd64"]
+    return args
+
+
+def _machine() -> str:
+    import platform
+    return platform.machine()
+
+
+# ---------------------------------------------------------------------------
+# Wheel tags inside the built zip (#683)
+# ---------------------------------------------------------------------------
+
+def _expected_platform_ok(plat: str, sys_platform: str = None, machine: str = None) -> bool:
+    """Is the platform part of a wheel tag one this OS and CPU can load?"""
+    sys_platform = sys_platform or sys.platform
+    machine = (machine or _machine()).lower()
+    arm = machine in ("arm64", "aarch64")
+    parts = plat.split(".")          # a tag may list several, e.g. manylinux1.manylinux2014
+    if sys_platform == "win32":
+        return all(p == ("win_arm64" if arm else "win_amd64") for p in parts)
+    if sys_platform == "darwin":
+        want = ("arm64", "universal2") if arm else ("x86_64", "universal2")
+        return all(p.startswith("macosx_") and p.rpartition("_")[2] in want for p in parts)
+    cpu = "aarch64" if arm else "x86_64"
+    return all(p.startswith(("manylinux", "musllinux", "linux_")) and cpu in p for p in parts)
+
+
+def check_zip_tags(zip_path: str, target=DEFAULT_TARGET_PYTHON, sys_platform: str = None,
+                   machine: str = None):
+    """Compare the wheel and binary tags inside a built zip with the target Python.
+
+    Fine: pure-Python wheels (``none-any``), ``abi3`` wheels for the target or older, wheels
+    and ``.pyd``/``.so`` files for exactly the target (``cp313``) on this platform,
+    ``pythoncomNNN.dll`` / ``pywintypesNNN.dll`` of the target.
+
+    Returns ``(summary, problems)``: *summary* maps each wheel tag to how many wheels carry
+    it; *problems* is a list of ``"file: what is wrong"`` lines (empty when all fit).
+    """
+    import re
+    import zipfile
+    cp = "cp{:d}{:d}".format(*target)
+    digits = "{:d}{:d}".format(*target)
+    summary: dict = {}
+    problems: list = []
+    with zipfile.ZipFile(zip_path) as z:
+        for name in z.namelist():
+            if name.endswith(".dist-info/WHEEL"):
+                for line in z.read(name).decode("utf-8", "replace").splitlines():
+                    if not line.startswith("Tag:"):
+                        continue
+                    tag = line[4:].strip()
+                    summary[tag] = summary.get(tag, 0) + 1
+                    py, _, rest = tag.partition("-")
+                    abi, _, plat = rest.partition("-")
+                    if abi == "none" and plat == "any":
+                        continue
+                    if not _expected_platform_ok(plat, sys_platform, machine):
+                        problems.append("{:s}: tag {:s} is for another platform".format(name, tag))
+                    elif abi == "abi3":
+                        m = re.fullmatch(r"cp(\d)(\d+)", py)
+                        if not m or (int(m.group(1)), int(m.group(2))) > tuple(target):
+                            problems.append("{:s}: tag {:s} needs a newer Python than {:s}".format(name, tag, cp))
+                    elif abi == "none":
+                        # Platform wheel without extension modules (py3-none-win_amd64): any
+                        # Python of that family loads it; cpXY-none needs XY not above the target.
+                        m = re.fullmatch(r"cp(\d)(\d+)", py)
+                        if m and (int(m.group(1)), int(m.group(2))) > tuple(target):
+                            problems.append("{:s}: tag {:s} needs a newer Python than {:s}".format(name, tag, cp))
+                    elif abi != cp:
+                        problems.append("{:s}: tag {:s} is not for {:s}".format(name, tag, cp))
+            # Windows: x.cp313-win_amd64.pyd; Linux / macOS: x.cpython-313-x86_64-linux-gnu.so.
+            m = re.search(r"\.(?:cp|cpython-)(\d+)[-.][\w.-]*\.(?:pyd|so)$", name)
+            if m and m.group(1) != digits:
+                problems.append("{:s}: binary built for Python {:s}, not {:s}".format(name, m.group(1), digits))
+            m = re.search(r"/(?:pythoncom|pywintypes)(\d+)\.dll$", name)
+            if m and m.group(1) != digits:
+                problems.append("{:s}: pywin32 library for Python {:s}, not {:s}".format(name, m.group(1), digits))
+    if not summary:
+        problems.append("no wheel metadata (*.dist-info/WHEEL) found: no bundled packages in this zip?")
+    return summary, problems
+
+
+def _report_tag_check(zip_path: str, python: str, target, sys_platform: str = None,
+                      machine: str = None) -> bool:
+    """Print the tag check for *zip_path*; True when it passes."""
+    summary, problems = check_zip_tags(zip_path, target, sys_platform, machine)
+    print("  Wheel tags in the zip: " + (", ".join(
+        "{:s} x{:d}".format(t, n) for t, n in sorted(summary.items())) or "none"))
+    print("  Target: Python {:d}.{:d} (cp{:d}{:d}), installed with {:s}".format(
+        target[0], target[1], target[0], target[1], python))
+    if problems:
+        print("ERROR: the zip carries packages for the wrong Python ({:d} problem(s)):".format(len(problems)))
+        for line in problems:
+            print("  - " + line)
+        return False
+    print("  Tag check passed.")
+    return True
+
+
+def _bundle_deps_and_source(allow_other_python: bool = False):
     """Install MCP dependencies and copy blmcp source into the addon's vendor directory.
 
     This replaces the old approach of copying the uv-managed .venv (which was
@@ -167,12 +363,19 @@ def _bundle_deps_and_source() -> None:
         ├── deps/          # pip-installed pure-Python packages (mcp, pyyaml, docutils)
         └── blmcp/         # blmcp source package (copied from mcp/blmcp/)
 
-    Uses sys.executable for pip install.  If the resulting compiled
-    extensions don't match Blender's Python version, the addon's
-    _ensure_vendor_deps() will auto-reinstall them at runtime.
+    Installs with Blender's Python.  If that cannot be used the build stops (#683);
+    ``allow_other_python`` lets another interpreter do it, asked for wheels of the target
+    Python.  Returns ``(python, target_version)`` for the tag check after the build.
     """
     print("=" * 60)
     print("Bundling MCP dependencies and source into extension...")
+
+    # Choose and check the Python FIRST: a refused build leaves vendor/ as it was (#683).
+    pip_python, target, cross = _select_python(allow_other=allow_other_python)
+    print("  Python for the packages: {:s} (target Python {:d}.{:d}{:s})".format(
+        pip_python, target[0], target[1],
+        ", installing for it from another interpreter" if cross else ", Blender's own"))
+    extra = _pip_target_args(pip_python, target, cross)
 
     # Clean old vendor/python_env/ if it exists.
     if os.path.isdir(VENDOR_VENV_DIR):
@@ -184,9 +387,6 @@ def _bundle_deps_and_source() -> None:
         shutil.rmtree(VENDOR_DEPS_DIR)
     if os.path.isdir(VENDOR_BLMCP_DIR):
         shutil.rmtree(VENDOR_BLMCP_DIR)
-
-    # Find a Python with pip.
-    pip_python = _find_python_with_pip()
 
     # Step 1: Install dependencies into vendor/deps/.
     os.makedirs(VENDOR_DEPS_DIR, exist_ok=True)
@@ -202,6 +402,7 @@ def _bundle_deps_and_source() -> None:
             "pyyaml",
             "docutils",
         ]
+        pip_cmd += extra
         if sys.platform == "win32":
             pip_cmd.append("pywin32")
     else:
@@ -213,6 +414,7 @@ def _bundle_deps_and_source() -> None:
             "pyyaml",
             "docutils",
         ]
+        pip_cmd += extra
         if sys.platform == "win32":
             pip_cmd.append("pywin32")
 
@@ -241,6 +443,7 @@ def _bundle_deps_and_source() -> None:
     print("  Copied blmcp package to {:s}".format(VENDOR_BLMCP_DIR))
 
     print("Bundled successfully!")
+    return pip_python, target
 
 
 def main() -> int:
@@ -254,6 +457,10 @@ def main() -> int:
     parser.add_argument("--repo-tag", default="",
                         help="Release tag (e.g. v1.1.38): also list the built zip in extensions/index.json "
                              "at that release's download URL (issue #86)")
+    parser.add_argument("--allow-other-python", action="store_true",
+                        help="If Blender's Python cannot be used, install the packages with another "
+                             "interpreter (asked for Python 3.13 wheels; the zip is checked afterwards). "
+                             "Without this flag the build stops instead (#683)")
     args = parser.parse_args()
 
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -265,9 +472,13 @@ def main() -> int:
     # Compiled packages (pydantic_core, rpds) must match Blender's Python, not this
     # script's: 1.1.42 shipped cp312 builds that Python 3.13 can't load (#458).  Use
     # the Blender this build found unless BLENDER_BIN / BLENDER_PYTHON say otherwise.
-    if not os.environ.get("BLENDER_BIN") and not os.environ.get("BLENDER_PYTHON") and os.path.isfile(args.blender):
+    if not os.environ.get("BLENDER_BIN") and os.path.isfile(args.blender):
         os.environ["BLENDER_BIN"] = args.blender
-    _bundle_deps_and_source()
+    try:
+        pip_python, target = _bundle_deps_and_source(args.allow_other_python)
+    except BuildPythonError as exc:
+        print(str(exc))
+        return 2
 
     # Step 1: Build.
     print("\n" + "=" * 60)
@@ -343,6 +554,15 @@ def main() -> int:
             os.remove(zip_path)
         os.rename(repacked_path, zip_path)
     print("Repacked: {:s} (top-level folder: {:s}/)".format(zip_path, ext_id))
+
+    # Step 1a (#683): the packages in the zip must be for the target Python.
+    if not _report_tag_check(zip_path, pip_python, target):
+        os.remove(zip_path)
+        print("  Removed {:s} so it cannot be mistaken for a release. Fix the Python and build again.".format(zip_path))
+        if os.path.normcase(os.path.abspath(args.output_dir)) == os.path.normcase(os.path.abspath(DIST_DIR)):
+            print("  The output folder is releases/: the tracked zip this overwrote can be restored with "
+                  "`git checkout -- releases/{:s}`.".format(os.path.basename(zip_path)))
+        return 3
 
     # Step 1b (issue #86): the Coworker Installer -- one download that adds
     # the update repository and installs this zip into it.

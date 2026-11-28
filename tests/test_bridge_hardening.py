@@ -117,7 +117,7 @@ class TestAdvisoryPreflight(unittest.TestCase):
         self.assertNotIn("context_active_object_thread", self.source)
 
     def test_notes_reach_the_response(self):
-        self.assertEqual(self.source.count('response["preflight_notes"] = list(preflight_notes)'), 2)
+        self.assertEqual(self.source.count('response["preflight_notes"] = list(preflight_notes)'), 3)
 
 
 class TestHdriWorld(unittest.TestCase):

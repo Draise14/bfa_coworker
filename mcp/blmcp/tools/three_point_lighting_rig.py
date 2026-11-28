@@ -44,8 +44,19 @@ def register(mcp: FastMCP) -> None:
         *distance* -- how far from the target the lights are placed.
         Colors are comma-separated RGB strings (e.g. "1.0, 0.95, 0.9").
         """
+        import math
+        for label, value in (("key_energy", key_energy), ("fill_energy", fill_energy),
+                             ("rim_energy", rim_energy), ("distance", distance)):
+            if not math.isfinite(value):
+                return {"status": "error", "message": "{:s} must be a number, got {!r}.".format(label, value)}
+        notes = []
+        colors = []
         try:
-            colors = [_parse_color(c) for c in (key_color, fill_color, rim_color)]
+            for label, text in (("key_color", key_color), ("fill_color", fill_color), ("rim_color", rim_color)):
+                color, scaled = _parse_color(label, text)
+                colors.append(color)
+                if scaled:
+                    notes.append("{:s} had values above 1, read as 0-255 and divided by 255.".format(label))
         except ValueError as ex:
             return {"status": "error", "message": str(ex)}
         code = _build_rig_code(
@@ -58,20 +69,35 @@ def register(mcp: FastMCP) -> None:
             rim_color=colors[2],
             dist=distance,
         )
-        return send_code(code, strict_json=True)
+        answer = send_code(code, strict_json=True)
+        if notes and isinstance(answer, dict):
+            answer["note"] = " ".join(notes)
+        return answer
 
 
-def _parse_color(text: str) -> str:
-    """``"1.0, 0.95, 0.9"`` -> ``"1.0, 0.95, 0.9"`` (three numbers), else ``ValueError``.
+def _parse_color(label: str, text: str) -> tuple[str, bool]:
+    """``"1.0, 0.95, 0.9"`` -> (``"1.0, 0.95, 0.9"``, scaled); else ``ValueError`` naming *label*.
 
-    The text is put into the code Blender runs, so only numbers get through."""
+    Takes 3 numbers, or 4 (the alpha is dropped), separated by commas and/or spaces, with
+    ``()`` or ``[]`` around.  When every value is above 1 and at most 255 they are 0-255
+    values: divided by 255 (``scaled``).  The text is put into the code Blender runs, so
+    only numbers get through."""
+    bad = ValueError("{:s} must be three numbers like 1.0, 0.9, 0.8 (got {!r}).".format(label, text))
+    cleaned = str(text)
+    for ch in "()[]":
+        cleaned = cleaned.replace(ch, " ")
     try:
-        parts = [float(p) for p in str(text).replace("(", "").replace(")", "").split(",")]
+        parts = [float(p) for p in cleaned.replace(",", " ").split()]
     except ValueError:
-        parts = []
+        raise bad from None
+    if len(parts) == 4:
+        parts = parts[:3]
     if len(parts) != 3 or any(p != p or p in (float("inf"), float("-inf")) for p in parts):
-        raise ValueError("A colour is three numbers like \"1.0, 0.95, 0.9\", got {!r}.".format(text))
-    return ", ".join(repr(p) for p in parts)
+        raise bad
+    scaled = all(1.0 < p <= 255.0 for p in parts)
+    if scaled:
+        parts = [p / 255.0 for p in parts]
+    return ", ".join(repr(p) for p in parts), scaled
 
 
 def _build_rig_code(
@@ -92,17 +118,26 @@ def _build_rig_code(
         # (#681: an undoubled dict here raised KeyError 'status' on every call).
         "result = {{'status': 'ok', 'lights': []}}\n"
         "\n"
-        "# Find target object\n"
+        "# Find target object: the named one, else the active one, else the scene's only one.\n"
+        "target = None\n"
+        "message = ''\n"
         "if {target!r}:\n"
         "    target = bpy.data.objects.get({target!r})\n"
-        "elif bpy.context.view_layer.objects.active:\n"
-        "    target = bpy.context.view_layer.objects.active\n"
+        "    if target is None:\n"
+        "        message = 'No object named ' + {target!r} + '. Pass target_object = an existing object name "
+        "(get_scene_digest lists them).'\n"
         "else:\n"
-        "    target = None\n"
+        "    target = bpy.context.view_layer.objects.active\n"
+        "    if target is None and len(bpy.context.scene.objects) == 1:\n"
+        "        target = bpy.context.scene.objects[0]\n"
+        "    if target is None:\n"
+        "        message = 'No target: pass target_object, or select an object first.'\n"
         "\n"
         "if target is None:\n"
-        "    result = {{'status': 'error', 'message': 'No target object found'}}\n"
+        "    result = {{'status': 'error', 'message': message}}\n"
         "else:\n"
+        "    center = target.matrix_world.translation\n"
+        "    angle = math.radians(45)\n"
         "    # Key light (45 degrees right, 45 degrees up)\n"
         "    key = bpy.data.lights.new(name='Key_Light', type='AREA')\n"
         "    key.energy = {key_energy:f}\n"
@@ -110,15 +145,13 @@ def _build_rig_code(
         "    key.color = (_kc[0], _kc[1], _kc[2])\n"
         "    key_obj = bpy.data.objects.new(name='Key_Light', object_data=key)\n"
         "    bpy.context.collection.objects.link(key_obj)\n"
-        "    angle = math.radians(45)\n"
         "    key_obj.location = (\n"
-        "        target.location.x + {dist:f} * math.cos(angle),\n"
-        "        target.location.y + {dist:f} * math.sin(angle),\n"
-        "        target.location.z + {dist:f} * 0.7,\n"
+        "        center.x + {dist:f} * math.cos(angle),\n"
+        "        center.y + {dist:f} * math.sin(angle),\n"
+        "        center.z + {dist:f} * 0.7,\n"
         "    )\n"
-        "    key_obj.constraints.new(type='TRACK_TO')\n"
-        "    key_obj.constraints['Track To'].target = target\n"
-        "    result['lights'].append('Key_Light')\n"
+        "    key_obj.constraints.new(type='TRACK_TO').target = target\n"
+        "    result['lights'].append(key_obj.name)\n"
         "\n"
         "    # Fill light (45 degrees left, 30 degrees up, softer)\n"
         "    fill = bpy.data.lights.new(name='Fill_Light', type='AREA')\n"
@@ -128,15 +161,14 @@ def _build_rig_code(
         "    fill_obj = bpy.data.objects.new(name='Fill_Light', object_data=fill)\n"
         "    bpy.context.collection.objects.link(fill_obj)\n"
         "    fill_obj.location = (\n"
-        "        target.location.x - {dist:f} * math.cos(angle),\n"
-        "        target.location.y + {dist:f} * math.sin(angle) * 0.5,\n"
-        "        target.location.z + {dist:f} * 0.5,\n"
+        "        center.x - {dist:f} * math.cos(angle),\n"
+        "        center.y + {dist:f} * math.sin(angle) * 0.5,\n"
+        "        center.z + {dist:f} * 0.5,\n"
         "    )\n"
-        "    fill_obj.constraints.new(type='TRACK_TO')\n"
-        "    fill_obj.constraints['Track To'].target = target\n"
-        "    result['lights'].append('Fill_Light')\n"
+        "    fill_obj.constraints.new(type='TRACK_TO').target = target\n"
+        "    result['lights'].append(fill_obj.name)\n"
         "\n"
-        "    # Rim light (behind and above, blueish/cool)\n"
+        "    # Rim light (behind and above)\n"
         "    rim = bpy.data.lights.new(name='Rim_Light', type='AREA')\n"
         "    rim.energy = {rim_energy:f}\n"
         "    _rc = [{rim_color}]\n"
@@ -144,15 +176,14 @@ def _build_rig_code(
         "    rim_obj = bpy.data.objects.new(name='Rim_Light', object_data=rim)\n"
         "    bpy.context.collection.objects.link(rim_obj)\n"
         "    rim_obj.location = (\n"
-        "        target.location.x,\n"
-        "        target.location.y - {dist:f} * 1.2,\n"
-        "        target.location.z + {dist:f} * 0.8,\n"
+        "        center.x,\n"
+        "        center.y - {dist:f} * 1.2,\n"
+        "        center.z + {dist:f} * 0.8,\n"
         "    )\n"
-        "    rim_obj.constraints.new(type='TRACK_TO')\n"
-        "    rim_obj.constraints['Track To'].target = target\n"
-        "    result['lights'].append('Rim_Light')\n"
+        "    rim_obj.constraints.new(type='TRACK_TO').target = target\n"
+        "    result['lights'].append(rim_obj.name)\n"
         "\n"
-        "    result['message'] = 'Created 3-point lighting rig: Key, Fill, Rim'\n"
+        "    result['message'] = 'Created 3-point lighting rig around ' + target.name + ': ' + ', '.join(result['lights'])\n"
     ).format(
         target=target,
         key_energy=key_energy, key_color=key_color,

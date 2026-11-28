@@ -43,8 +43,11 @@ def register(mcp: FastMCP) -> None:
             raise RuntimeError(str(response.get("message", "Unknown error")))
         result = response.get("result")
         if not isinstance(result, dict):
-            raise RuntimeError("Blender answered without a result.")
+            raise RuntimeError("Blender answered without a result; try again once, then tell the user the screenshot failed.")
         if result.get("status") != "ok":
             raise RuntimeError(str(result.get("message", "Unknown error")))
         fmt = str(result.get("mime", "image/png")).split("/", 1)[-1]
-        return Image(data=base64.b64decode(str(result.get("image_base64") or "")), format=fmt)
+        image_b64 = result.get("image_base64")
+        if not isinstance(image_b64, str) or not image_b64:
+            raise RuntimeError("Blender answered without an image.")
+        return Image(data=base64.b64decode(image_b64), format=fmt)

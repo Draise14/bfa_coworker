@@ -64,7 +64,12 @@ def run_blender_cli(
         '    print("{:s}" + json.dumps(_result, default=repr))\n'
         "except Exception as ex:\n"
         '    print("{:s}" + json.dumps(str(ex)))\n'
-    ).format(code, _RESULT_PREFIX, _ERROR_PREFIX)
+        # #680: ``exit()`` / ``sys.exit()`` / ``KeyboardInterrupt`` in the script are not an ``Exception``:
+        # answer them as an ordinary error too, not as "No result marker" after the process ended.
+        "except BaseException as ex:\n"
+        '    print("{:s}" + json.dumps("The script asked to quit (" + type(ex).__name__ + "); that is not '
+        'allowed: use return or an if instead."))\n'
+    ).format(code, _RESULT_PREFIX, _ERROR_PREFIX, _ERROR_PREFIX)
 
     try:
         proc = subprocess.run(

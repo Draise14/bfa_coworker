@@ -468,6 +468,74 @@ def _imports_module(code: str, module: str) -> bool:
     return False
 
 
+def _uncatchable_exit_calls(code: str) -> list[str]:
+    """Names of the calls in *code* that end Blender and cannot be caught (#680).
+
+    ``os._exit()`` and ``os.abort()`` end the process on the spot, and
+    ``bpy.ops.wm.quit_blender()`` starts the quit; no ``except`` can stop them, so the script is
+    refused before it runs.  (``exit()``, ``quit()``, ``sys.exit()`` and ``raise SystemExit`` can be
+    caught: see :func:`_run_model_code`.)  An AST walk that follows ``import os as o`` and
+    ``from os import _exit``; it does NOT see a call hidden behind ``getattr``, ``__import__``,
+    ``eval`` or a name built from strings.  A script that does not parse returns ``[]``: running
+    it reports the syntax error.
+    """
+    import ast
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    os_names: set[str] = {"os"}
+    bpy_names: set[str] = {"bpy"}
+    bare: dict[str, str] = {}        # local name -> what it is: ``from os import _exit as stop``
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    os_names.add(alias.asname or "os")
+                elif alias.name == "bpy":
+                    bpy_names.add(alias.asname or "bpy")
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                if alias.name in ("_exit", "abort"):
+                    bare[alias.asname or alias.name] = "os." + alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module == "bpy.ops.wm":
+            for alias in node.names:
+                if alias.name == "quit_blender":
+                    bare[alias.asname or alias.name] = "bpy.ops.wm.quit_blender"
+        elif isinstance(node, ast.ImportFrom) and node.module == "bpy":
+            for alias in node.names:
+                if alias.name == "ops":
+                    bpy_names.add(alias.asname or "ops")   # ``ops.wm.quit_blender()``
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in bare:
+            name = bare[func.id]
+        elif isinstance(func, ast.Attribute):
+            chain = [func.attr]
+            base = func.value
+            while isinstance(base, ast.Attribute):
+                chain.append(base.attr)
+                base = base.value
+            if not isinstance(base, ast.Name):
+                continue
+            chain.append(base.id)
+            chain.reverse()
+            if len(chain) == 2 and chain[0] in os_names and chain[1] in ("_exit", "abort"):
+                name = "os." + chain[1]
+            elif chain[-3:] == ["ops", "wm", "quit_blender"] and chain[0] in bpy_names:
+                name = "bpy.ops.wm.quit_blender"
+            else:
+                continue
+        else:
+            continue
+        if name not in found:
+            found.append(name)
+    return found
+
+
 # --- Main-thread execution guard -------------------------------------------
 # Blender's Python context counter (``py_call_level`` in bpy_interface.cc) is a
 # single global, and ``bpy_context_set`` / ``bpy_context_clear`` only balance on
@@ -519,6 +587,15 @@ def _preflight_check(code: str) -> list[tuple[str, str]]:
     total cost is <1ms.
     """
     issues: list[tuple[str, str]] = []
+
+    # 0. Calls that end Blender and cannot be caught (#680).
+    _quits = _uncatchable_exit_calls(code)
+    if _quits:
+        issues.append((
+            "ends_blender",
+            "{:s} ends Blender and cannot be caught, so this script was NOT run. Never quit, abort or "
+            "exit the program from a script: use return or an if instead.".format(", ".join(_quits)),
+        ))
 
     # 1. Missing bpy import -- most common first-time failure.
     uses_bpy = re.search(r"\bbpy\.", code) or "bpy.ops." in code
@@ -940,6 +1017,32 @@ def _stop_prefetch_for(code: str) -> int:
         return 0
 
 
+class _ScriptQuit(Exception):
+    """Model code tried to end the program (``exit()``, ``sys.exit()``, ``KeyboardInterrupt``...); #680."""
+
+
+def _run_model_code(code: str, namespace: dict[str, object]) -> None:
+    """``exec`` the model's *code*; anything that is not an ``Exception`` (``SystemExit`` from
+    ``exit()`` / ``quit()`` / ``sys.exit()``, ``KeyboardInterrupt``, ...) becomes a
+    :class:`_ScriptQuit`, so it comes back as an ordinary tool error and Blender keeps running (#680).
+    Only the script's own execution is wrapped: a Ctrl+C or quit that reaches Blender outside it is
+    untouched."""
+    try:
+        exec(code, namespace)       # pylint: disable=exec-used
+    except Exception:               # pylint: disable=broad-exception-caught
+        raise
+    except SystemExit:
+        raise _ScriptQuit(
+            "The script asked to quit; that is not allowed: use return or an if instead. "
+            "Blender keeps running."
+        ) from None
+    except BaseException as ex:     # pylint: disable=broad-exception-caught
+        raise _ScriptQuit(
+            "The script raised {:s}, which would end Blender; that is not allowed: use return or an "
+            "if instead. Blender keeps running.".format(type(ex).__name__)
+        ) from None
+
+
 def _execute_code(
         code: str,
         strict_json: bool,
@@ -1044,7 +1147,7 @@ def _execute_code(
                 if not is_toolcode:
                     _stop_prefetch_for(code)    # #558: before agent code removes or splits strips
                 try:
-                    exec(code, namespace)
+                    _run_model_code(code, namespace)
                 except Exception as _e:
                     _exec_error[0] = _e
             else:
@@ -1052,7 +1155,7 @@ def _execute_code(
                 # hangs.  Safe because it never enters Blender's C API.
                 def _run_code():
                     try:
-                        exec(code, namespace)
+                        _run_model_code(code, namespace)
                     except Exception as _e:
                         _exec_error[0] = _e
                 _exec_thread = threading.Thread(target=_run_code, daemon=True)
@@ -1087,6 +1190,14 @@ def _execute_code(
             # when materials are in an inconsistent state (e.g. rapid object
             # creation with scatter operations).  The update_tag() strategy
             # in _safe_depsgraph_sync already handles this safely.
+        except _ScriptQuit as _quit:
+            # #680: a failed script like any other (the loop undoes it the same way), with a short answer.
+            response = {"status": "error", "message": str(_quit)}
+            if captured.stdout:
+                response["stdout"] = captured.stdout
+            if captured.stderr:
+                response["stderr"] = captured.stderr
+            return _ExecResult(response)
         except Exception:  # pylint: disable=broad-exception-caught
             # Truncate traceback to last 3 frames + exception message.
             # Full tracebacks are verbose and eat context window space.

@@ -305,7 +305,8 @@ class TestReframeVerticalTool(unittest.TestCase):
         crop = ns["main"](ns["Params"](strips=[], mode="CROP", in_copy=True, resolution="1080x1920",
                                        reset=False)).message
         self.assertIn("Every visible shot was framed", crop)
-        self.assertIn("Strip > Reframe > Pan", crop)
+        self.assertIn("Pan actions of bpy.ops.bfacw.reframe", crop)
+        self.assertNotIn("pan that strip with reframe_strips", crop)
         named = ns["main"](ns["Params"](strips=["a"], mode="CROP", in_copy=True, resolution="1080x1920",
                                         reset=False)).message
         self.assertNotIn("Every visible shot was framed", named)

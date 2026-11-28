@@ -615,7 +615,7 @@ def _copy_scene(scene: Any) -> Any:
 SCOPE_NOTE = "Make Vertical frames every visible shot in the edit, not only the selected ones."
 # Centre Crop keeps the middle of the picture: a subject in a corner (a facecam) needs the pan (#541).
 CROP_HINT = ("Centre Crop keeps the middle of each shot. If the subject is off-centre (a facecam in a corner), "
-             "pan it with Strip > Reframe > Pan, or use Follow Subject.")
+             "pan it with Strip > Reframe > Pan Left / Right / Up / Down, or use Follow Subject.")
 
 
 def make_vertical(scene: Any, mode: str = "CROP", in_copy: bool = True, resolution: str = "1080x1920",
@@ -973,7 +973,7 @@ class BFACW_OT_make_vertical(Operator):
         layout.prop(self, "mode", expand=True)
         if self.mode == "CROP":
             layout.label(text="Centre Crop keeps the middle: pan off-centre subjects", icon='INFO')
-            layout.label(text="(Strip > Reframe > Pan) or tick Follow Subject.")
+            layout.label(text="(Strip > Reframe > Pan Left / Right ...) or tick Follow Subject.")
         layout.prop(self, "resolution")
         layout.prop(self, "in_copy")
         layout.prop(self, "reset")
@@ -1002,9 +1002,9 @@ class BFACW_OT_make_vertical(Operator):
             parts.append("{:d} part(s) of a split left alone".format(len(done["left_alone"])))
         if done.get("captions", {}).get("message"):
             parts.append(done["captions"]["message"])
-        self.report({'INFO'}, "Make Vertical: " + ", ".join(parts))
-        if done.get("hint") and not self.follow:
-            self.report({'INFO'}, done["hint"])
+        # the scope and (Centre Crop, no Follow Subject) the pan hint go in the same status line (#541)
+        extra = [done.get("scope", "")] + ([done["hint"]] if done.get("hint") and not self.follow else [])
+        self.report({'INFO'}, "Make Vertical: " + ", ".join(parts) + ". " + " ".join(x for x in extra if x))
         if self.follow and self.mode == "CROP":
             try:
                 self.report({'INFO'}, follow_made(done, self.follow_kind, self.subject_layout))

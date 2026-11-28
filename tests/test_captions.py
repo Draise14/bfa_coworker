@@ -576,6 +576,27 @@ class TestMetaStrip541(_OpsCase):
         self.assertEqual(str(ctx.exception), self.ops.META_MESSAGE)
         self.assertIn("meta strip", str(ctx.exception))
 
+    def test_the_tool_refuses_a_named_meta_a_selected_meta_and_an_inner_strip(self):
+        self.scene.sequence_editor.strips.append(_Strip("Meta", "META", 1, 1, 100, select=True))
+        for strips in (["Meta"], []):
+            r = self.ops.tool_add_captions(strips, "CLEAN", None, self.transcript)
+            self.assertEqual((r["status"], r["message"]), ("error", self.ops.META_MESSAGE))
+        inner = _Strip("Inner", "SOUND", 2, 1, 50, select=True)
+
+        class _EdInMeta(_Ed):           # a strip inside an opened meta: in strips_all only
+            @property
+            def strips_all(self):
+                return _Strips(list(self.strips) + [inner])
+        ed = _EdInMeta()
+        ed.strips.append(_Strip("Meta", "META", 1, 1, 100))
+        self.scene.sequence_editor = ed
+        r = self.ops.tool_add_captions(["Inner"], "CLEAN", None, self.transcript)
+        self.assertEqual((r["status"], r["message"]), ("error", self.ops.META_MESSAGE))
+
+    def test_the_message_names_the_real_menu_entry(self):
+        self.assertIn("Strip > UnMeta Strip", self.ops.META_MESSAGE)
+        self.assertNotIn("Tab", self.ops.META_MESSAGE)
+
     def test_nothing_selected_keeps_the_plain_message(self):
         with self.assertRaises(self.ops.CaptionsError) as ctx:
             self.ops.add_captions(self.scene, [], "CLEAN", None, self.transcript)

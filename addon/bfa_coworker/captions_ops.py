@@ -129,8 +129,8 @@ def tag_of(strip: Any) -> dict | None:
 
 # #541: captions are not made inside a meta strip (the safe choice: their timing and the channel they would take
 # inside the meta are not worked out).  Said plainly, with the way round.
-META_MESSAGE = ("Auto Captions does not work on a meta strip. Open it (Tab) and select the sound or movie strip "
-                "inside, or ungroup it (Strip > Ungroup), then caption those.")
+META_MESSAGE = ("Auto Captions does not work on a meta strip or on strips inside one. Ungroup the meta first "
+                "(select it, then Strip > UnMeta Strip), then caption the sound or movie strips.")
 
 
 def _media_strips(strips: Any) -> list:
@@ -2396,12 +2396,17 @@ def tool_add_captions(strips: Any = None, style: str = "CLEAN", language: str | 
             if missing:
                 raise CaptionsError("No strip named {:s}.".format(", ".join(repr(n) for n in missing)))
             found = [pool.get(n) for n in names]
+            top_names = {t.name for t in _top(ed)}
+            if any(s.type == 'META' or s.name not in top_names for s in found):
+                raise CaptionsError(META_MESSAGE)
             wrong = [s.name for s in found if s.type not in {'SOUND', 'MOVIE'}]
             if wrong:
                 raise CaptionsError("Only sound and movie strips can be captioned: {:s}.".format(", ".join(wrong)))
         else:
             found = [s for s in _media_strips(_top(ed)) if s.select]
             if not found:
+                if any(s.select and s.type == 'META' for s in _top(ed)):
+                    raise CaptionsError(META_MESSAGE)
                 raise CaptionsError("Name the sound or movie strips to caption (strips=[...]), or select them.")
         result = add_captions(scene, found, key, lang, transcript_path or "", replace_edited=bool(replace_edited),
                               animation=anim, position=pos, margin=margin_frac, speakers=per_speaker,
@@ -2712,7 +2717,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         ed = getattr(seq_scene(context), "sequence_editor", None)
         if ed is None or not any(s.select for s in _media_strips(_top(ed))):
             meta = ed is not None and any(s.select and s.type == 'META' for s in _top(ed))
-            cls.poll_message_set("Not inside a meta strip: open it (Tab) and select the sound or movie strip in it"
+            cls.poll_message_set("Not on a meta strip: select it, then Strip > UnMeta Strip, and caption the strips"
                                  if meta else "Select a sound or movie strip first")
             return False
         return True

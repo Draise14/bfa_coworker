@@ -231,7 +231,10 @@ def main(params: Params) -> Result | Callable[[], dict[str, object] | None]:
     # #541: a keyframed strip value (colour, opacity, transform) is read from the scene shown in a window at
     # the frame set there.  So for an animated scene the window shows it at *frame* while the render starts
     # (and, for a render in the background, until it is done); restore() puts the window and the frame back.
-    animated = getattr(getattr(scene, "animation_data", None), "action", None) is not None
+    anim = getattr(scene, "animation_data", None)
+    animated = anim is not None and (getattr(anim, "action", None) is not None
+                                     or len(getattr(anim, "drivers", None) or ()) > 0
+                                     or len(getattr(anim, "nla_tracks", None) or ()) > 0)
     win = getattr(bpy.context, "window", None)
     if animated and win is not None and getattr(win, "scene", None) is not None:
         own_frame = next((int(v) for o, a, v in saved if o is scene and a == "frame_current"), int(scene.frame_current))

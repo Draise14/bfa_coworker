@@ -24,6 +24,7 @@ __all__ = ()
 
 import importlib
 import json
+import math
 import sys
 import types
 import unittest
@@ -168,21 +169,29 @@ class TestApply(unittest.TestCase):
     def test_the_keys_are_on_the_volume_linear_and_times_the_strips_own_volume(self):
         out = self._apply()
         self.assertEqual(out["levelled"], ["voice"])
-        self.assertEqual(out["keys"], 3)
+        self.assertEqual(out["keys"], 5)                              # the 9 dB ramp is written in three steps
         curve = _curve(self.scene, self.strip)
         frames = [k.co[0] for k in curve.keyframe_points]
         values = [k.co[1] for k in curve.keyframe_points]
-        self.assertEqual(frames, [1.0 + 1.0 * FPS, 1.0 + 4.0 * FPS, 1.0 + 4.3 * FPS])
-        for value, gain in zip(values, (6.0, 6.0, -3.0)):
+        self.assertEqual([frames[0], frames[1], frames[-1]], [1.0 + 1.0 * FPS, 1.0 + 4.0 * FPS, 1.0 + 4.3 * FPS])
+        for value, gain in ((values[0], 6.0), (values[1], 6.0), (values[2], 3.0), (values[3], 0.0), (values[4], -3.0)):
             self.assertAlmostEqual(value, 0.5 * 10 ** (gain / 20), places=5)
         self.assertEqual({k.interpolation for k in curve.keyframe_points}, {"LINEAR"})
         self.assertEqual(curve.data_path, 'sequence_editor.strips_all["voice"].volume')
+
+    def test_a_ramp_is_written_in_steps_of_3_db(self):
+        out = self._apply([(0.0, 20.0), (1.0, 20.0), (1.3, 2.0)])
+        values = [k.co[1] for k in _curve(self.scene, self.strip).keyframe_points]
+        steps = [abs(20 * math.log10(b / a)) for a, b in zip(values, values[1:])]
+        self.assertLessEqual(max(steps), 3.0 + 1e-6)
+        self.assertEqual(out["keys"], len(values))
+        self.assertGreater(len(values), 6)
 
     def test_the_tag_keeps_the_old_volume_and_the_fingerprint(self):
         self._apply()
         tag = json.loads(self.strip.get(LV.TAG))
         self.assertEqual(tag["volume"], 0.5)
-        self.assertEqual(tag["keys"], 3)
+        self.assertEqual(tag["keys"], 5)
         self.assertEqual(LV.state(self.scene, self.strip), ("ours", ""))
 
     def test_a_volume_over_100_is_held_at_100(self):

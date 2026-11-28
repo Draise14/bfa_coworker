@@ -296,7 +296,7 @@ def compute(prepared: Prepared, settings: LevelSettings) -> dict[str, Any]:
             level_offset_db=item["offset_db"], raise_whole=settings.raise_whole)))
     rows = [r for _i, p in plans for r in p.sentences]
     stats = lp.stats_of(rows, settings.target_db, settings.strength)
-    stats["keys"] = sum(len(p.keys) for _i, p in plans)
+    stats["keys"] = sum(len(lp.expand_keys(p.keys)) for _i, p in plans)
     stats["dips"] = sum(int(p.stats.get("dips", 0)) for _i, p in plans)
     stats["strips"] = len(plans)
     stats["raise_whole"] = settings.raise_whole
@@ -332,9 +332,10 @@ def remove(scene: Any, strip: Any) -> bool:
 
 
 def _frames(keys: list[tuple[float, float]], frame0: float, fps: float, volume: float) -> list[tuple[float, float]]:
-    """The keys as ``(frame, volume)``, frames rounded to a thousandth and strictly increasing (the later key wins)."""
+    """The keys as ``(frame, volume)``: ramps cut into steps of 3 dB (``level_plan.expand_keys``: a volume is a factor and
+    Blender interpolates it linearly), frames rounded to a thousandth and strictly increasing (the later key wins)."""
     out: list[tuple[float, float]] = []
-    for t, gain in keys:
+    for t, gain in lp.expand_keys(keys):
         frame = round(frame0 + t * fps, 3)
         value = lp.db_to_volume(volume, gain, _MAX_VOLUME)
         if out and frame <= out[-1][0]:

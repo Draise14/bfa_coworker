@@ -16,6 +16,7 @@ Run with::
 
 __all__ = ()
 
+import bisect
 import importlib
 import math
 import sys
@@ -301,6 +302,17 @@ class TestLoudSoundsBetweenSentences(unittest.TestCase):
             if g0 != g1:
                 self.assertGreaterEqual(t1 - t0, LP.MIN_RAMP_S - 1e-6)
 
+    def test_a_dip_is_at_least_two_frames_wide_so_a_frame_by_frame_reading_cannot_miss_it(self):
+        env, peaks, sentences = self._with_event(event_len=0.01)
+        plan = LP.plan(sentences, env, peaks, target_db=-16.0)
+        low = [t for t, g in plan.keys if abs(g - 2.0) < 1e-6]
+        self.assertGreaterEqual(low[-1] - low[0], 2.0 / 24.0)             # the bottom lasts over two frames at 24 fps
+        for fps in (24.0, 30.0, 60.0):                                    # any frame-by-frame reading stays under the ceiling
+            for k in range(int(sentences[0][1] * fps), int(sentences[1][0] * fps)):
+                t = k / fps
+                w = min(int(t / W), len(peaks) - 1)
+                self.assertLessEqual(20 * math.log10(peaks[w]) + gain_at(plan.keys, t), LP.CEILING_DB + 0.02, (fps, t))
+
     def test_a_sound_that_fits_needs_no_dip(self):
         env, peaks, sentences = self._with_event(event_peak=-18.0)
         self.assertEqual(LP.plan(sentences, env, peaks, target_db=-16.0).stats["dips"], 0)
@@ -330,6 +342,43 @@ class TestLoudSoundsBetweenSentences(unittest.TestCase):
         self.assertEqual(LP.guard(keys, [1.0] * 700, W, -1.0), (keys, 0))
         self.assertEqual(LP.guard([(1.0, 6.0)], [], W, -1.0), ([(1.0, 6.0)], 0))
         self.assertEqual(LP.guard([], [1.0], W, -1.0), ([], 0))
+
+
+class TestExpandKeys(unittest.TestCase):
+    """A volume is a factor and Blender interpolates it linearly: a ramp is cut into small steps in dB."""
+
+    def test_a_ramp_is_cut_into_steps_of_3_db_and_keeps_its_ends(self):
+        out = LP.expand_keys([(1.0, 20.0), (2.0, 20.0), (2.3, 4.0), (5.0, 4.0)])
+        self.assertEqual(out[0], (1.0, 20.0))
+        self.assertEqual(out[-1], (5.0, 4.0))
+        ramp = [k for k in out if 2.0 <= k[0] <= 2.3]
+        self.assertEqual(len(ramp), 7)                              # 16 dB in steps of at most 3
+        for (t0, g0), (t1, g1) in zip(out, out[1:]):
+            self.assertLessEqual(abs(g1 - g0), 3.0 + 1e-9)
+            self.assertGreater(t1, t0)
+
+    def test_flat_stretches_and_small_steps_are_untouched(self):
+        keys = [(1.0, 5.0), (2.0, 5.0), (2.5, 7.0)]
+        self.assertEqual(LP.expand_keys(keys), keys)
+        self.assertEqual(LP.expand_keys([]), [])
+
+    def test_playing_the_factor_linearly_stays_within_a_fifth_of_a_dB_of_the_plan_and_never_below_it(self):
+        keys = LP.expand_keys([(0.0, 20.27), (0.3333, 4.56)])
+        times = [t for t, _g in keys]
+        worst = 0.0
+        for i in range(0, 334):
+            t = i / 1000.0
+            j = max(1, min(len(keys) - 1, bisect.bisect_right(times, t)))
+            (t0, g0), (t1, g1) = keys[j - 1], keys[j]
+            amp = 10 ** (g0 / 20) + (10 ** (g1 / 20) - 10 ** (g0 / 20)) * (t - t0) / (t1 - t0)
+            planned = 20.27 + (4.56 - 20.27) * t / 0.3333
+            error = 20 * math.log10(amp) - planned
+            worst = max(worst, abs(error))
+            self.assertGreaterEqual(error, -0.01)
+        self.assertLess(worst, 0.25)
+        plain = [(0.0, 10 ** (20.27 / 20)), (0.3333, 10 ** (4.56 / 20))]      # the unexpanded ramp: 3 dB high in the middle
+        mid = (plain[0][1] + plain[1][1]) / 2
+        self.assertGreater(20 * math.log10(mid) - (20.27 + 4.56) / 2, 3.0)
 
 
 class TestSpeakersAndGaps(unittest.TestCase):

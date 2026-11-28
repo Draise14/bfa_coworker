@@ -59,6 +59,7 @@ __all__ = (
     "RAMP_OFFSET_S",
     "TARGETS",
     "db_to_volume",
+    "expand_keys",
     "guard",
     "measure",
     "phrase_threshold",
@@ -91,6 +92,8 @@ MAX_CHANGE_DB = 12.0        # the most a sentence is moved around the strip's le
 CEILING_DB = -1.0           # the loudest sample stays under this (dB below full scale)
 HYSTERESIS_DB = 2.0
 MIN_RAMP_S = 0.15
+DIP_PAD_S = 0.05            # a dip is this much wider than the sound each side: Blender reads the curve once a frame, a dip
+#                             shorter than a frame or two could fall between two readings
 RAMP_OFFSET_S = 0.1         # a ramp starts this far from the sentence with the higher gain
 RAMP_DB_PER_S = 40.0        # a 12 dB change takes 0.3 s
 BLOCK_WINDOWS = 40          # 400 ms of 10 ms windows
@@ -121,6 +124,20 @@ def target_label(value: float) -> str:
 def db_to_volume(base: float, gain_db: float, ceiling: float = 100.0) -> float:
     """The strip volume that is *gain_db* louder than the volume *base* (a Sequencer strip's volume goes to 100)."""
     return max(0.0, min(ceiling, base * 10.0 ** (gain_db / 20.0)))
+
+
+def expand_keys(keys: Sequence[tuple[float, float]], max_step_db: float = 3.0) -> list[tuple[float, float]]:
+    """*keys* with every ramp cut into steps of at most *max_step_db*, evenly in time and in dB.  A strip's volume is
+    a factor, and Blender interpolates a factor linearly between keys: one key pair across a 16 dB ramp would play
+    3 dB louder than planned in the middle.  With steps of 3 dB it is within 0.2 dB of the plan (and never lower)."""
+    out: list[tuple[float, float]] = []
+    for key in keys:
+        if out and abs(key[1] - out[-1][1]) > max_step_db + 1e-9:
+            (t0, g0), (t1, g1) = out[-1], key
+            n = int(math.ceil(abs(g1 - g0) / max_step_db - 1e-9))
+            out.extend((t0 + (t1 - t0) * i / n, g0 + (g1 - g0) * i / n) for i in range(1, n))
+        out.append(key)
+    return out
 
 
 def _db(power: float) -> float:
@@ -351,10 +368,10 @@ def guard(keys: list[tuple[float, float]], peaks: Sequence[float], window_s: flo
             continue
         fits = max(0.0, ceiling_db - 20.0 * math.log10(peak))
         if events and t - events[-1][1] < 2.0 * ramp_s + window_s:
-            events[-1][1] = t + window_s / 2.0
+            events[-1][1] = t + window_s / 2.0 + DIP_PAD_S
             events[-1][2] = min(events[-1][2], fits)
         else:
-            events.append([t - window_s / 2.0, t + window_s / 2.0, fits])
+            events.append([t - window_s / 2.0 - DIP_PAD_S, t + window_s / 2.0 + DIP_PAD_S, fits])
     if not events:
         return keys, 0
     shape = []

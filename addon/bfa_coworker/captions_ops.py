@@ -77,6 +77,7 @@ from bpy.types import Menu, Operator, PropertyGroup  # pylint: disable=import-er
 from bpy_extras.io_utils import ExportHelper, ImportHelper  # pylint: disable=import-error
 
 from . import captions as cap
+from . import short_plan
 from .captions import CaptionsError
 from .shared import icon as safe_icon
 from .wand import scene as _seq
@@ -1513,6 +1514,11 @@ def add_captions(scene: Any, sources: list, style: str = "CLEAN", language: str 
         path = media_path(s)
         if path:
             items.append(_strip_item(ed, s, path))
+    if frame_range is None:
+        # #694: inside a short only its own frame range is captioned (the preview range is ignored)
+        limit = short_plan.tool_range(scene)          # only a short is limited; any other scene: the whole strips
+        if limit is not None:
+            frame_range = (limit[0], limit[1] + 1)
     if frame_range is not None:
         lo, hi = int(frame_range[0]), int(frame_range[1])
         items = [dict(it, left=max(it["left"], lo), right=min(it["right"], hi))

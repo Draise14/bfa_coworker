@@ -44,6 +44,7 @@ __all__ = (
     "pan_range",
     "plan_modifier",
     "sample_frames",
+    "shown_span",
     "smooth_track",
     "subject_to_offset",
     "track_to_offsets",
@@ -187,6 +188,15 @@ def plan_modifier(existing: dict[str, Any] | None, mode: str, src_w: float, src_
     if reset:
         return "reset", fresh
     return "kept", {k: fresh[k] for k in SIZE_INPUTS}
+
+
+def shown_span(left: int, right: int, scene_first: int | None, scene_last: int | None) -> tuple[int, int]:
+    """The part of a strip ``[left, right)`` that its scene shows: the strip's visible range cut to the scene's
+    frame range (*scene_first* to *scene_last*, both inclusive; ``None``: no limit).  Empty (``right <= left``)
+    when the strip lies outside the scene's range (#694: a short must not be analysed over the whole long edit)."""
+    lo = int(left) if scene_first is None else max(int(left), int(scene_first))
+    hi = int(right) if scene_last is None else min(int(right), int(scene_last) + 1)
+    return lo, max(lo, hi)
 
 
 def sample_frames(left: int, right: int, count: int) -> list[int]:

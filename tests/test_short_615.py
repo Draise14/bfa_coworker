@@ -283,9 +283,11 @@ class TestBuildFailureRemovesTheCopy(unittest.TestCase):
                                               copy_scene=lambda scene, name, tags: _FakeShort(name)),
             pkg + ".scene_reader_ops": SimpleNamespace(read=lambda scene: {"sentences": []}),
             pkg + ".wand.sequencer": SimpleNamespace(remove_silences=None),
-            pkg + ".wand": SimpleNamespace(sequencer=None),
+            pkg + ".wand.prefetch": SimpleNamespace(remove_strips=lambda strips, doomed: 0),
+            pkg + ".wand": SimpleNamespace(sequencer=None, prefetch=None),
         }
         stubs[pkg + ".wand"].sequencer = stubs[pkg + ".wand.sequencer"]
+        stubs[pkg + ".wand"].prefetch = stubs[pkg + ".wand.prefetch"]
         
         class _Scenes(list):
             remove = removed.append
@@ -326,6 +328,11 @@ class TestBuildFailureRemovesTheCopy(unittest.TestCase):
             sys.modules.pop(pkg + ".highlight_short", None)
 
 
+class _Listed(list):
+    def get(self, name, default=None):
+        return next((s for s in self if s.name == name), default)
+
+
 class _FakeShort:
     def __init__(self, name):
         self.name = name
@@ -334,8 +341,8 @@ class _FakeShort:
         self.use_preview_range = True
         self.frame_start = self.frame_end = self.frame_current = 0
         self.render = SimpleNamespace(fps=24, fps_base=1.0)
-        self.sequence_editor = SimpleNamespace(strips=[SimpleNamespace(type="SOUND", mute=False, right_handle=300,
-                                                                       left_handle=1, name="talk", channel=1)])
+        self.sequence_editor = SimpleNamespace(strips=_Listed([SimpleNamespace(type="SOUND", mute=False, right_handle=300,
+                                                                       left_handle=1, name="talk", channel=1)]))
 
     def __contains__(self, key):
         return key in self.props
@@ -357,10 +364,17 @@ class TestTheSourceKeepsTheIssue(unittest.TestCase):
         cls.src = (_ADDON / "highlight_short.py").read_text(encoding="utf-8")
         cls.ops = (_ADDON / "highlight_picks_ops.py").read_text(encoding="utf-8")
 
-    def test_the_short_is_a_scene_copy_with_its_range_set_and_nothing_is_deleted(self):
+    def test_the_short_is_a_scene_copy_with_its_range_set_and_only_its_own_strips_are_trimmed(self):
+        # #694 changed this: the short's own strips are cut to the pick plus a handle (the long edit is never touched,
+        # which build() still compares before and after).  The removal goes through the prefetch-safe helper, and no
+        # operator that works on the context's strips (delete, split) is used.
         self.assertIn("reframe.copy_scene(", self.src)
         self.assertIn("short.frame_start, short.frame_end", self.src)
-        for call in (".strips.remove(", "bpy.ops.sequencer.delete", "bpy.ops.sequencer.split"):
+        self.assertIn("_prefetch.remove_strips(ed.strips, [strip])", self.src)
+        self.assertIn("ed = short.sequence_editor", self.src)
+        self.assertNotIn(".strips.remove(", self.src)
+        self.assertIn("ops.edit_signature(scene) != before", self.src)
+        for call in ("bpy.ops.sequencer.delete", "bpy.ops.sequencer.split"):
             self.assertNotIn(call, self.src)
 
     def test_remove_silences_shows_progress_while_it_reads_the_sound(self):

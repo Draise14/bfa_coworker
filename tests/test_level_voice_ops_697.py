@@ -117,6 +117,18 @@ class TestDialog(unittest.TestCase):
         said = [c[2]["text"] for c in layout.named("wrapped")]
         self.assertTrue(any("raise Largest Change" in t for t in said), said)
 
+    def test_a_hint_when_peaks_stop_many_sentences_short_of_the_target(self):
+        scene = self.scene
+        strip = T.Strip(scene, "peaky")
+        infos = [T._info(strip, [-34.0] * 500 + [-80.0] * 100 + [-22.0] * 500, [0.9] * 1100)]
+        with mock.patch.object(LV.seq, "_analyse", return_value=(infos, [], [])):
+            OPS._STATE["prepared"] = LV.prepare(scene, [strip], None, False, sentences=[T._sentence(0.0, 5.0), T._sentence(6.0, 11.0)],
+                                                media_key=lambda s: "k")
+        layout = Layout()
+        OPS._draw_dialog(layout, Op())
+        said = [c[2]["text"] for c in layout.named("wrapped")]
+        self.assertTrue(any("Loud peaks stop many sentences short" in t for t in said), said)
+
     def test_the_preview_follows_the_options(self):
         _strips, prepared = _prepared(self.scene, 1)
         OPS._STATE["prepared"] = prepared

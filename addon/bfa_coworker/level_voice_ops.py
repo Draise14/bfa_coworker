@@ -172,6 +172,9 @@ def _draw_dialog(layout: Any, op: Any) -> None:
         if stats["measured"] and stats["at_limit"] >= 0.2 * stats["measured"] and stats["at_limit"] >= 2:
             _wrapped(box, "Many sentences are held at the limit: raise Largest Change to even them out more (the room "
                           "noise of the quiet ones comes up with them).", 52)
+        if stats["measured"] and stats["limited_peak"] >= 0.2 * stats["measured"] and stats["limited_peak"] >= 2:
+            _wrapped(box, "Loud peaks stop many sentences short of the target (the Sequencer has no limiter): the "
+                          "strip will read lower than the target. Choose Quiet, or accept the lower level.", 52)
         box.label(text="{:d} volume key{:s} on {:d} strip{:s}".format(
             stats["keys"], "" if stats["keys"] == 1 else "s", len(prepared.items),
             "" if len(prepared.items) == 1 else "s"), icon=safe_icon("KEYFRAME"))

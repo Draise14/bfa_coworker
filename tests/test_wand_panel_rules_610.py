@@ -140,7 +140,7 @@ class LevelVoice(unittest.TestCase):
         self.assertEqual(len(buttons), 1)
         self.assertIn("level_remove", ast.unparse(buttons[0]))
         props = [c for c in calls if getattr(c.func, "attr", "") == "prop"]
-        self.assertEqual({ast.unparse(c.args[1]) for c in props}, {"'scope'", "'target'", "'strength'", "'max_boost'"})
+        self.assertEqual({ast.unparse(c.args[1]) for c in props}, {"'scope'", "'target'", "'raise_whole'", "'strength'", "'max_change'"})
         self.assertGreater((buttons[0].lineno, buttons[0].col_offset), (props[-1].lineno, props[-1].col_offset))
 
     def test_the_target_entries_carry_a_tooltip_and_an_icon(self) -> None:

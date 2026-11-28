@@ -126,9 +126,13 @@ def _ask_under_test(chat_send, ready=True, state=None):
     props = types.SimpleNamespace(chat_mode="AGENT")
     ops = types.SimpleNamespace(chat_send=lambda **kw: chat_send(props, kw))
     state = {"normal": "", "syncing": ""} if state is None else state
+    chat = (_ADDON / "ui_chat.py").read_text(encoding="utf-8")
+    a = chat.index("def send_in_mode(")
     ns = {"bpy": types.SimpleNamespace(ops=types.SimpleNamespace(bfacw=ops)),
           "chat_ready": lambda: ready, "_editor_kind": lambda _c: "",
-          "_agent_mode_state": lambda: state, "Any": object}
+          "_AGENT_MODE": state, "Any": object}
+    exec(compile(chat[a:chat.index("\n\n\n", a)], "ui_chat.py", "exec"), ns)   # noqa: S102
+    ns["_send_in_mode"] = ns["send_in_mode"]
     exec(compile(src[start:end], "ui_context_menus.py", "exec"), ns)   # noqa: S102
     context = types.SimpleNamespace(window_manager=types.SimpleNamespace(bfacw_chat_props=props))
     return ns["_ask"], context, props
@@ -252,6 +256,10 @@ def _load_menus(chat_mode, sent):
     mod(pkg + ".wand.spec", needs_agent_line=lambda doc, _t: doc)
     mod(pkg + ".ui_chat", SIDEBAR_TYPES=(), _EDITOR_NAMES={}, _AGENT_MODE={"normal": "", "syncing": ""},
         _editor_thread=None, _acp=None)
+    _chat_src = (_ADDON / "ui_chat.py").read_text(encoding="utf-8")
+    _i = _chat_src.index("def send_in_mode(")
+    exec(compile(_chat_src[_i:_chat_src.index("\n\n\n", _i)], "ui_chat.py", "exec"),   # noqa: S102
+         mods[pkg + ".ui_chat"].__dict__)
     mod(pkg + ".agent_controller", THREADS=None, _agent_state=types.SimpleNamespace(mcp_server_running=True))
     mod(pkg + ".threads", pick=lambda *a, **k: types.SimpleNamespace(id="t1"))
     mod(pkg + ".chat_attachments", capture_screen_rect=lambda *a, **k: "")

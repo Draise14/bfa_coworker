@@ -4046,7 +4046,8 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
     def description(cls, _context, _properties) -> str:
         return _magic.agent_label(cls.bl_description)
 
-    # Restart (#564) brings the Local server back only if it ran before; Start always loads it.
+    # Restart (#564) brings the Local server back if it ran before or crashed (#670); one stopped
+    # on purpose stays off. Start always loads it.
     with_local_model: BoolProperty(default=True, options={'HIDDEN', 'SKIP_SAVE'})  # type: ignore[valid-type]
 
     def execute(self, context: bpy.types.Context) -> set[str]:
@@ -4281,10 +4282,11 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
         llm_manager.set_config(llm_cfg)
 
         if llm_cfg.mode == "local" and not self.with_local_model and not llm_manager.get_state().is_running:
-            # Restart (#564) brings back what ran: the Local server was off, so it stays off.
+            # Restart (#564): a Local server that was stopped on purpose stays off (a crashed one is
+            # started by Restart itself, #670).
             _restore_chat_history()
             props.chat_status = _restart_state["local_note"] or (
-                "Local model off: it was not running before Restart. Press Start Coworker to load it")
+                "Local model off: it was not running before Restart. Press Stop and Start Coworker to load it")
             _redraw_areas(context)
             return {"FINISHED"}
 
@@ -4491,14 +4493,20 @@ _restart_state = {"local_was_running": False, "local_note": ""}
 
 def _local_restart_blocker(prefs) -> str:
     """Why Restart can't start a Local server that is off (#670), with what to press; "" if it can.
-    (A model that is not on disk is not a blocker: the start asks to confirm its download.)"""
+    Runs before anything is stopped."""
     state = llm_manager.get_state()
     if state.download_active:
-        return "Local model off: a model download is running. Wait for it, then press Start Coworker"
+        return "Local model off: a model download is running. Wait for it, then press Stop and Start Coworker"
     cfg = llm_manager.get_config()
     path = getattr(prefs, "existing_model_path", "")
     if not (path and os.path.isfile(path)) and not cfg.model_filename:
-        return "Local model off: no model is chosen. Choose one in the preferences, then press Start Coworker"
+        return ("Local model off: no model is chosen. Choose one in the preferences, "
+                "then press Stop and Start Coworker")
+    # Not on disk: the start would ask to confirm the download in a dialog, which a timer
+    # (Restart's second half) cannot open. Stay off and say what to press.
+    ready, _info = llm_manager.check_local_model_ready(path if path and os.path.isfile(path) else None)
+    if not ready:
+        return "Local model off: the model is not downloaded yet. Press Stop and Start Coworker to download it"
     return ""
 
 
@@ -4535,9 +4543,12 @@ class BFACW_OT_agent_restart(Operator):  # type: ignore[misc]
         _restart_state["local_was_running"] = _local_server_running()
         _restart_state["local_note"] = ""
         prefs = context.preferences.addons[__package__].preferences
-        if not _restart_state["local_was_running"] and prefs.operating_mode == "LOCAL_LLM":
-            # The server died on its own (#670): Restart starts it, like Start does, unless
-            # there is a real reason not to (the reason is shown instead).
+        proc = llm_manager.get_llama_process()
+        died = proc is not None and proc.poll() is not None and not llm_manager.stopped_by_user(proc)
+        if died and prefs.operating_mode == "LOCAL_LLM":
+            # The server crashed (#670; a stop or a failed start leaves no process, a crash
+            # leaves the exited one): Restart starts it, like Start does, unless there is a
+            # real reason not to (the reason is shown instead). One stopped on purpose stays off.
             _sync_prefs_to_config(prefs)
             reason = _local_restart_blocker(prefs)
             if reason:

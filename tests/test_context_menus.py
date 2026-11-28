@@ -132,6 +132,7 @@ def _ask_under_test(chat_send, ready=True, state=None):
           "chat_ready": lambda: ready, "_editor_kind": lambda _c: "",
           "_AGENT_MODE": state, "Any": object}
     exec(compile(chat[a:chat.index("\n\n\n", a)], "ui_chat.py", "exec"), ns)   # noqa: S102
+    ns["_send_in_mode"] = ns["send_in_mode"]
     exec(compile(src[start:end], "ui_context_menus.py", "exec"), ns)   # noqa: S102
     context = types.SimpleNamespace(window_manager=types.SimpleNamespace(bfacw_chat_props=props))
     return ns["_ask"], context, props

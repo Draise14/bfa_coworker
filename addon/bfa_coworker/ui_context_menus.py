@@ -130,9 +130,10 @@ def _editor_kind(context: Any) -> str:
     return kind if kind in SIDEBAR_TYPES else ""
 
 
-def send_in_mode(props: Any, mode: str, send: Any) -> None:
-    from .ui_chat import send_in_mode as _send_in_mode
-    _send_in_mode(props, mode, send)
+def _send_in_mode(props: Any, mode: str, send: Any) -> None:
+    """ui_chat's ``send_in_mode`` (imported late: ui_chat imports this module)."""
+    from .ui_chat import send_in_mode as _real
+    _real(props, mode, send)
 
 
 def _ask(context: Any, text: str, mode: str, thread_id: str = "") -> bool:
@@ -151,7 +152,7 @@ def _ask(context: Any, text: str, mode: str, thread_id: str = "") -> bool:
     else:
         def send() -> None:
             bpy.ops.bfacw.chat_send(editor=_editor_kind(context), text=text)
-    send_in_mode(props, mode, send)
+    _send_in_mode(props, mode, send)
     return True
 
 

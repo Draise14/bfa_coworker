@@ -17,20 +17,21 @@ from pathlib import Path
 _ADDON = Path(__file__).resolve().parents[1] / "addon" / "bfa_coworker"
 
 
-def _operator(items, chat_send, state=None):
+def _operator(items, chat_send, state=None, external=False):
     src = (_ADDON / "ui_chat.py").read_text(encoding="utf-8")
     a = src.index("def send_in_mode(")
     b = src.index("class BFACW_OT_queue_item(")
     c = src.index("\n\nclass BFACW_OT_queue_clear(")
     props = types.SimpleNamespace(chat_mode="PLAN", chat_input="")
     queue = types.SimpleNamespace(remove=lambda i: items.pop(i) if i < len(items) else None)
+    acp = types.SimpleNamespace(remove_queued=queue.remove)
     ac = types.SimpleNamespace(thread_queue=lambda _t: queue)
     bpy = types.SimpleNamespace(types=types.SimpleNamespace(Context=object), ops=types.SimpleNamespace(bfacw=types.SimpleNamespace(
         chat_send=lambda: chat_send(props))))
     state = {"normal": "", "syncing": ""} if state is None else state
     ns = {"bpy": bpy, "Operator": object, "EnumProperty": lambda **kw: None,
-          "IntProperty": lambda **kw: None, "agent_controller": ac, "_acp": None,
-          "_AGENT_MODE": state, "_is_external_agent": lambda _c: False,
+          "IntProperty": lambda **kw: None, "agent_controller": ac, "_acp": acp if external else None,
+          "_AGENT_MODE": state, "_is_external_agent": lambda _c: external,
           "_ui_thread": lambda _c: None, "_redraw_areas": lambda _c: None}
     exec(compile(src[a:src.index("\n\n\n", a)] + "\n\n\n" + src[b:c], "ui_chat.py", "exec"), ns)  # noqa: S102
     op = ns["BFACW_OT_queue_item"]()
@@ -45,6 +46,14 @@ class TestQueueSendKeepsTheChatsMode(unittest.TestCase):
         seen = []
         items = [{"message": "translate", "chat_mode": "ASK"}]
         op, ctx, props = _operator(items, lambda p: seen.append((p.chat_mode, p.chat_input)))
+        self.assertEqual(op.execute(ctx), {"FINISHED"})
+        self.assertEqual(seen, [("ASK", "translate")])
+        self.assertEqual(props.chat_mode, "PLAN")
+
+    def test_the_external_agent_branch_restores_the_mode_too(self):
+        seen = []
+        items = [types.SimpleNamespace(text="translate", chat_mode="ASK")]
+        op, ctx, props = _operator(items, lambda p: seen.append((p.chat_mode, p.chat_input)), external=True)
         self.assertEqual(op.execute(ctx), {"FINISHED"})
         self.assertEqual(seen, [("ASK", "translate")])
         self.assertEqual(props.chat_mode, "PLAN")

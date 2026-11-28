@@ -43,6 +43,7 @@ _BUTTON_SCOPES = (
     ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "_draw_dialog")),       # #614
     ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),                          # #542 Make Chapters
     ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to",)),                               # #542 Zoom To
+    ("level_voice_ops.py", ("_draw_dialog",)),                                        # #697 Level Voice
 )
 # Panels whose labels that are plain text (not a formatted message) are section headers.
 _HEADER_SCOPES = (
@@ -51,6 +52,7 @@ _HEADER_SCOPES = (
     ("highlight_picks_ops.py", ("_draw_dialog",)),                                  # #614
     ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),                        # #542
     ("reframe_zoom.py", ("BFACW_OT_reframe_zoom_to",)),                             # #542 the dialog's boxes
+    ("level_voice_ops.py", ("_draw_dialog",)),                                      # #697
 )
 
 
@@ -108,6 +110,45 @@ class Headers(unittest.TestCase):
                     self.assertTrue(_has_icon(label), "{:s} line {:d}: a header without an icon".format(
                         relative, label.lineno))
         self.assertGreaterEqual(seen, 3)
+
+
+class LevelVoice(unittest.TestCase):
+    """#697: Level Voice's entries and dialog follow the rules."""
+
+    def test_remove_levelling_is_the_last_entry_of_the_section_and_has_no_dots(self) -> None:
+        tree = _tree("wand/sequencer.py")
+        values = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("OTHERS", "LAST", "NO_DIALOG"):
+                values[node.targets[0].id] = node.value
+        self.assertEqual(ast.literal_eval(values["OTHERS"])[0][0], "bfacw.level_voice")     # next to Remove Silences
+        last = ast.literal_eval(values["LAST"])
+        self.assertEqual([row[0] for row in last], ["bfacw.level_remove"])
+        self.assertTrue(all(row[3] and row[4] for row in last), "an icon and its fallback")
+        self.assertIn("bfacw.level_remove", ast.unparse(values["NO_DIALOG"]))                # no dialog: no "..."
+        self.assertNotIn("bfacw.level_voice\"", ast.unparse(values["NO_DIALOG"]))
+        draw = next(n for n in tree.body if getattr(n, "name", "") == "_draw_strip_menu")
+        names = [n.id for n in ast.walk(draw) if isinstance(n, ast.Name)]
+        self.assertLess(names.index("OTHERS"), names.index("SUBMENUS"))
+        self.assertLess(names.index("SUBMENUS"), names.index("LAST"), "what removes comes after the submenus")
+
+    def test_the_dialog_remove_button_comes_after_the_options(self) -> None:
+        node = next(n for n in _tree("level_voice_ops.py").body if getattr(n, "name", "") == "_draw_dialog")
+        calls = [n for n in ast.walk(node) if isinstance(n, ast.Call)]
+        calls.sort(key=lambda n: (n.lineno, n.col_offset))
+        buttons = [c for c in calls if getattr(c.func, "attr", "") == "operator"]
+        self.assertEqual(len(buttons), 1)
+        self.assertIn("level_remove", ast.unparse(buttons[0]))
+        props = [c for c in calls if getattr(c.func, "attr", "") == "prop"]
+        self.assertEqual({ast.unparse(c.args[1]) for c in props}, {"'scope'", "'target'", "'strength'", "'max_boost'"})
+        self.assertGreater((buttons[0].lineno, buttons[0].col_offset), (props[-1].lineno, props[-1].col_offset))
+
+    def test_the_target_entries_carry_a_tooltip_and_an_icon(self) -> None:
+        source = (_ADDON / "level_voice_ops.py").read_text(encoding="utf-8")
+        self.assertIn("_TARGET_ICONS", source)
+        for ident in ("VIDEO", "PODCAST", "QUIET"):
+            self.assertIn('"{:s}":'.format(ident), source)
+        self.assertIn("SCOPES = ((", source)
 
 
 class DropDowns(unittest.TestCase):

@@ -63,6 +63,13 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   `seconds_removed` is then the time saved. The sped pieces are retimed strips: a second call leaves them alone, and
   a tool that reads the edit's words skips them (they were quiet). Needs a Blender window (the retiming tools run in
   a Sequencer area).
+- `level_voice(strips, target="podcast", strength=100, max_boost=12, action="level")` — Even out the voice: a volume
+  curve on the sound strip, quiet sentences up, loud ones down, towards `target` ("video" -14 dB, "podcast" -16,
+  "quiet" -20, or a number); one undo step. Each sentence (the transcript's, else phrases found in the sound) gets
+  its own gain, with ramps in the pauses; pauses are not boosted; a boost never clips. Volume riding, not a
+  compressor. Level after the cuts (Remove Silences, Speed Up): a cut copies the whole curve to every piece. A strip with
+  volume keys of its own, or sped up by Speed Up, is left alone: `refused` says why.
+  `action="remove"` takes the curve off and puts the volume back. Answers with the loudness before and planned.
 - `add_captions(strips, style="CLEAN", animation="STYLE", position="BOTTOM", margin=0, speakers=False,
   speaker_labels=False, speaker_settings=None, case="STYLE", font=None, bold=None, italic=None, size=1.0,
   text_color=None, highlight_color=None, animate=None, line_animation=None, word_animation=None,

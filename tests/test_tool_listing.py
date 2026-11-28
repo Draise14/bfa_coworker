@@ -2002,6 +2002,70 @@ EXPECTED_TOOLS = [
         }
     },
     {
+        "name": "level_voice",
+        "description": "\n"
+"        Even out the voice (Level Voice): a volume curve on the sound strip, quiet sentences up, loud ones down. One undo step.\n"
+        "\n"
+"        Each sentence (the transcript's; else phrases found in the sound) goes towards ``target``; ramps sit in\n"
+"        the pauses, pauses are not boosted, a boost never clips. Volume riding: no compressor, no noise reduction.\n"
+"        A strip with volume keys of its own or sped up by Speed Up is left alone (``refused``).\n"
+"        ``action=\"remove\"`` takes the curve off and restores the volume.\n"
+        "\n"
+"        Args:\n"
+"            strips: Sound or movie strips (empty: the selected ones, else every sound strip).\n"
+"            target: ``\"video\"`` (-14 dB), ``\"podcast\"`` (-16) or ``\"quiet\"`` (-20), or a number of dB (-30..-6).\n"
+"            strength: 0..100, how far each sentence goes towards the target.\n"
+"            max_boost: Most a sentence is turned up (dB, 0..30).\n"
+"            action: ``\"level\"`` or ``\"remove\"``.\n"
+        "\n"
+"        Returns:\n"
+"            ``status`` (ok / refused / error), ``message``, ``levelled``, ``keys``, ``sentences``,\n"
+"            ``loudness_before`` / ``loudness_planned`` (dB: min, p10, median, p90, max), ``largest_boost``,\n"
+"            ``limited_by_peak``, ``held_by_boost_limit``, ``source``, ``refused``, ``problems``.\n"
+"        ",
+        "inputSchema": {
+            "properties": {
+                "strips": {
+                    "anyOf": [
+                        {
+                            "items": {
+                                "type": "string"
+                            },
+                            "type": "array"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": None,
+                    "title": "Strips"
+                },
+                "target": {
+                    "default": "podcast",
+                    "title": "Target",
+                    "type": "string"
+                },
+                "strength": {
+                    "default": 100.0,
+                    "title": "Strength",
+                    "type": "number"
+                },
+                "max_boost": {
+                    "default": 12.0,
+                    "title": "Max Boost",
+                    "type": "number"
+                },
+                "action": {
+                    "default": "level",
+                    "title": "Action",
+                    "type": "string"
+                }
+            },
+            "title": "level_voiceArguments",
+            "type": "object"
+        }
+    },
+    {
         "name": "list_asset_catalogs",
         "description": "\n"
 "        List the catalogs of asset libraries: their paths and UUIDs.\n"
@@ -2186,11 +2250,11 @@ EXPECTED_TOOLS = [
         "          wire_node_group)\n"
         "        - web: read a web page the user gives or asks for; the user is asked first (read_web_page)\n"
         "        - vse: Video Sequencer strips: list, read, move / trim, preview a frame, speech to text,\n"
-        "          remove silences, captions, edit by transcript, a vertical 9:16 version with editable\n"
+        "          remove silences, level the voice, captions, edit by transcript, a vertical 9:16 version with editable\n"
         "          framing, and Highlights: find pieces that stand alone, build each as a short\n"
         "          (get_vse_timeline_overview, get_vse_strips_summary, get_vse_strip_detail,\n"
         "          set_strip_frame_range, render_vse_preview, transcribe_strip, remove_silences,\n"
-        "          add_captions, get_transcript_text, apply_transcript_edit, reframe_vertical,\n"
+        "          level_voice, add_captions, get_transcript_text, apply_transcript_edit, reframe_vertical,\n"
         "          reframe_strips, read_edit_sentences, suggest_highlights, propose_highlights,\n"
         "          make_short, jump_to_tab_by_name, jump_to_tab_by_space_type)\n"
         "\n"

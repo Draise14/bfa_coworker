@@ -78,6 +78,9 @@ WAND_OPERATORS = (
     "bfacw.make_chapters_watch",
     "bfacw.chapters_remove",
     "bfacw.reframe_zoom_to",
+    "bfacw.level_voice",
+    "bfacw.level_voice_read",
+    "bfacw.level_remove",
 )
 
 

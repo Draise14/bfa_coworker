@@ -31,6 +31,7 @@ __all__ = (
     "SILENCES_MAX_SHARE",
     "SILENCES_MIN_KEEP_S",
     "TAIL_SECONDS",
+    "TOO_MUCH",
     "TAG_FROM",
     "TAG_WORDS",
     "borders",
@@ -65,6 +66,7 @@ SILENCES = (-40.0, 0.3, 0.1, 0.2)
 # A short never loses more than this share of its pick to Remove Silences, and keeps at least this many seconds (#692).
 SILENCES_MAX_SHARE = 0.6
 SILENCES_MIN_KEEP_S = 3.0
+TOO_MUCH = "skipped, it would take"     # the start of the step line when the guard fires: shown as a warning
 _NUMBERED = re.compile(r"^Short (\d+): ")
 
 

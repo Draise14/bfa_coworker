@@ -282,46 +282,47 @@ def _length_s(factory: Any) -> float:
     return length / rate if rate > 0 and length > 0 else 0.0
 
 
-def _read_again(factory: Any, start_s: float, end_s: float) -> Any:
-    """A piece the usual read returned empty (#692: audaspace's resampler gives nothing for a
-    ``limit`` with a fractional start past 2**27 samples at 48 kHz, 46:36): cut the piece first and
-    resample after, whole, then in quarters.  An empty answer when nothing works."""
-    pieces = [(start_s, end_s)]
-    quarter = (end_s - start_s) / 4.0
-    pieces_split = [(start_s + i * quarter, start_s + (i + 1) * quarter) for i in range(4)]
-    for plan in (pieces, pieces_split):
-        parts = []
-        for a, b in plan:
-            try:
-                part = _resampled(factory.limit(a, b)).data()
-            except Exception:  # pylint: disable=broad-exception-caught
-                return []
-            if len(part) == 0:
-                break
-            parts.append(part)
-        else:
-            if len(parts) == 1:
-                return parts[0]
-            try:
-                import numpy as np  # pylint: disable=import-error
-                return np.concatenate(parts)
-            except ImportError:
-                return [row for part in parts for row in part]
-    return []
+def _piece(factory: Any, start_s: float, end_s: float) -> Any:
+    """The samples of *factory* between *start_s* and *end_s* at RATE, mono.  The piece is cut first and
+    converted after: ``resample(...).limit(start, end)`` answers with no samples for many pieces when
+    *start* is not on a whole sample (#692; ``speech.py`` reads the same way)."""
+    return _resampled(factory.limit(start_s, end_s)).data()
+
+
+def _piece_or_gaps(factory: Any, start_s: float, end_s: float, np: Any, gaps: list | None) -> Any:
+    """A piece that came back empty before the end of the sound: read again in quarters.  A quarter that
+    stays empty is filled with full-scale samples (loud, never a silence) and added to *gaps*."""
+    step = (end_s - start_s) / 4.0
+    parts = []
+    for i in range(4):
+        a, b = start_s + i * step, (start_s + (i + 1) * step if i < 3 else end_s)
+        try:
+            part = _piece(factory, a, b)
+        except Exception:  # pylint: disable=broad-exception-caught
+            part = []
+        if len(part) == 0:
+            count = max(1, int(round((b - a) * RATE)))
+            part = np.ones((count, 1)) if np is not None else [(1.0,)] * count
+            if gaps is not None:
+                if gaps and abs(gaps[-1][1] - a) < 1e-6:
+                    gaps[-1] = (gaps[-1][0], b)
+                else:
+                    gaps.append((a, b))
+        parts.append(part)
+    return np.concatenate(parts) if np is not None else [row for part in parts for row in part]
 
 
 def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[float], None],
               gaps: list | None = None) -> list[float]:
     """dB per WINDOW_S of *factory* between *start_s* and *end_s*, read CHUNK_S at a time.
 
-    An empty read before the length of the sound is not its end (#692): the piece is read another
-    way, and when that fails too it counts as loud (:data:`UNREAD_DB`) and is added to *gaps* as
+    An empty read before the length of the sound is not its end (#692): it is read again in quarters,
+    and what still can't be read counts as loud (:data:`UNREAD_DB`) and is added to *gaps* as
     ``(start, end)`` seconds, so it is never taken for a silence."""
     try:
         import numpy as np  # pylint: disable=import-error
     except ImportError:
         np = None
-    mono = _resampled(factory)
     known = _length_s(factory)
     window = int(round(RATE * WINDOW_S))
     out: list[float] = []
@@ -329,21 +330,9 @@ def _envelope(factory: Any, start_s: float, end_s: float, progress: Callable[[fl
     t = start_s
     while t < end_s - 1e-6:
         stop = min(t + CHUNK_S, end_s)
-        data = mono.limit(t, stop).data()
+        data = _piece(factory, t, stop)
         if len(data) == 0 and known > 0 and t < known - 0.5:
-            data = _read_again(factory, t, min(stop, known))
-            if len(data) == 0:                          # could not be read: loud, and say so
-                count = max(1, int(((stop - t) * RATE) // window))
-                out.extend([UNREAD_DB] * count)
-                carry = []
-                if gaps is not None:
-                    if gaps and abs(gaps[-1][1] - t) < 1e-6:
-                        gaps[-1] = (gaps[-1][0], stop)
-                    else:
-                        gaps.append((t, stop))
-                progress(stop - start_s)
-                t = stop
-                continue
+            data = _piece_or_gaps(factory, t, min(stop, known), np, gaps)
         if np is not None:
             x = data[:, 0] if getattr(data, "ndim", 1) == 2 else data
             if len(carry):
@@ -473,12 +462,16 @@ def _clock(seconds: float) -> str:
     return "{:d}:{:02d}:{:02d}".format(seconds // 3600, seconds // 60 % 60, seconds % 60) if seconds >= 3600         else "{:d}:{:02d}".format(seconds // 60, seconds % 60)
 
 
+_UNREAD_MARK = "could not be read"
+
+
 def _unread_note(name: str, gaps: list[tuple]) -> str:
     """The line for the stretches of a sound the reader could not get (#692): they are left alone."""
     total = sum(b - a for a, b in gaps)
     where = ", ".join("{:s} to {:s}".format(_clock(a), _clock(b)) for a, b in gaps[:3])
-    return "{:d} stretch{:s} of “{:s}” could not be read ({:s}{:s}, {:.0f} s in all): left alone, not cut".format(
-        len(gaps), "" if len(gaps) == 1 else "es", name, where, ", ..." if len(gaps) > 3 else "", total)
+    return ("{:d} stretch{:s} of the sound file of “{:s}” {:s} (at {:s}{:s} of the file, {:.0f} s in all): "
+            "left alone, not cut").format(len(gaps), "" if len(gaps) == 1 else "es", name, _UNREAD_MARK, where,
+                                          ", ..." if len(gaps) > 3 else "", total)
 
 
 def _retimed_notes(names: list[str]) -> list[str]:
@@ -874,17 +867,19 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
     notes = ["“{:s}” is quiet all the way through: not listened to".format(n) for n in quiet]
     base = {"problems": problems, "notes": notes, "listened": [s.name for s in sounds]}
     fast = normal_mode(mode) == "SPEED"
-    unread = [p for p in problems if "could not be read" in p]
+    unread = [p for p in problems if _UNREAD_MARK in p]
+    problems = [p for p in problems if _UNREAD_MARK not in p]      # said once: in the message
+    base["problems"] = problems
     tail = "; " + "; ".join(unread) if unread else ""
     if cuts and frame_range is not None and (max_share is not None or min_keep_s > 0) and not fast:
         span = max(1, int(frame_range[1]) - int(frame_range[0]))
         gone = silences.removed_frames(cuts)
         keeps = (span - gone) / _fps(scene)
         if (max_share is not None and gone > max_share * span) or keeps < min(min_keep_s, span / _fps(scene)):
-            return dict(base, status="too_much", removed_frames=gone, range_frames=span, message=(
-                "Remove Silences would take {:.0f}% of the pick ({:s} of {:s}, {:s} would stay): not done{:s}".format(
+            return dict(base, status="too_much", removed_frames=gone, range_frames=span, unread=tail, message=(
+                "it would take {:.0f}% of the pick ({:s} of {:s})".format(
                     100.0 * gone / span, silences.format_duration(gone / _fps(scene)),
-                    silences.format_duration(span / _fps(scene)), silences.format_duration(keeps), tail)))
+                    silences.format_duration(span / _fps(scene)))))
     if not cuts:
         return dict(base, status="nothing", message=(
             "Nothing is quiet enough to {:s} (below {:.0f} dB for {:.2f} s or more{:s}): try a higher threshold "

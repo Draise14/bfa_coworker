@@ -85,7 +85,11 @@ def _silences(short: Any, first: int, last: int) -> tuple[str, int]:
                                 report_progress=True, frame_range=(first, last + 1),
                                 max_share=sp.SILENCES_MAX_SHARE, min_keep_s=sp.SILENCES_MIN_KEEP_S)
     if out["status"] == "too_much":
-        return sp.step_line("Remove Silences", "skipped", out["message"]), 0
+        # A pick shorter than SILENCES_MIN_KEEP_S refuses every cut (less than that would stay).  make_short shows
+        # this line as a warning (sp.TOO_MUCH): the artist should know the polish did not happen.
+        return sp.step_line("Remove Silences", "skipped", "{:s}: the short keeps the whole pick. If people speak there, "
+                            "their sound may be below {:.0f} dB: try Remove Silences by hand with a lower threshold.{:s}".format(
+                                out["message"], sp.SILENCES[0], out.get("unread", ""))), 0
     if out["status"] == "ok":
         return sp.step_line("Remove Silences", "done", out["message"].replace(" from the edit", "")), int(out["frames_removed"])
     if out["status"] == "nothing":
@@ -259,7 +263,7 @@ def make_short(op: Any, scene: Any, pick: dict[str, Any]) -> set[str]:
         op.report({'ERROR'}, "Make Short stopped: {!s}".format(ex))
         return {'CANCELLED'}
     for line in got["lines"]:
-        if "failed" in line or line.startswith("Warning"):
+        if "failed" in line or line.startswith("Warning") or sp.TOO_MUCH in line:
             op.report({'WARNING'}, line)
         else:
             op.report({'INFO'}, line)

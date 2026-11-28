@@ -63,13 +63,14 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   `seconds_removed` is then the time saved. The sped pieces are retimed strips: a second call leaves them alone, and
   a tool that reads the edit's words skips them (they were quiet). Needs a Blender window (the retiming tools run in
   a Sequencer area).
-- `level_voice(strips, target="podcast", strength=100, max_boost=12, action="level")` — Even out the voice: a volume
-  curve on the sound strip, quiet sentences up, loud ones down, towards `target` ("video" -14 dB, "podcast" -16,
-  "quiet" -20, or a number); one undo step. Each sentence (the transcript's, else phrases found in the sound) gets
-  its own gain, with ramps in the pauses; pauses are not boosted; a boost never clips. Volume riding, not a
-  compressor. Level after the cuts (Remove Silences, Speed Up): a cut copies the whole curve to every piece. A strip with
-  volume keys of its own, or sped up by Speed Up, is left alone: `refused` says why.
-  `action="remove"` takes the curve off and puts the volume back. Answers with the loudness before and planned.
+- `level_voice(strips, target="podcast", strength=100, max_change=12, raise_to_target=True, action="level")` — Level
+  the voice with volume keys on the sound strip; one undo step. First the whole strip goes to `target` loudness ("video"
+  -14, "podcast" -16, "quiet" -20, or a number of dB; `raise_to_target=False` skips this), which lifts its room noise by
+  the same; then each sentence (the transcript's, else phrases found in the sound) is evened out around that level by at
+  most `max_change` dB. Changes sit beside the words, a pause takes the lower gain of its neighbours, and loud sounds dip
+  to stay under full scale (per strip: several strips together can still pass it). Not a compressor. Level after the
+  cuts: a cut copies the whole curve to every piece. A strip with volume keys of its own, or sped up by Speed Up, is
+  left alone: `refused` says why. `action="remove"` takes the curve off and puts the volume back.
 - `add_captions(strips, style="CLEAN", animation="STYLE", position="BOTTOM", margin=0, speakers=False,
   speaker_labels=False, speaker_settings=None, case="STYLE", font=None, bold=None, italic=None, size=1.0,
   text_color=None, highlight_color=None, animate=None, line_animation=None, word_animation=None,

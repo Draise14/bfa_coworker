@@ -5,9 +5,9 @@
 """
 Level Voice's plan (#697), ``wand/level_plan.py``: made-up envelopes only, no Blender.
 
-A quiet sentence, a loud one, a peak that limits the boost, a long pause, a short pause, two speakers, no
-transcript, an unreadable stretch, strength 0 and 100, the merge hysteresis, a sentence that is no speech, the
-strip's own volume, the text of the preview line, and that the same input gives the same keys.
+The whole-strip gain (the standard's gated loudness of the speech), the riding around it, the limit, the peak
+protection, a pause taking the lower gain, ramps beside the words, touching sentences, the dead band, a quiet
+recording (thresholds relative), no transcript, an unreadable stretch, two speakers, the preview lines.
 
 Run with::
 
@@ -68,146 +68,119 @@ def gain_at(keys, t):
     return keys[-1][1]
 
 
-class TestOneSentence(unittest.TestCase):
+class TestWholeStrip(unittest.TestCase):
 
-    def test_a_quiet_sentence_comes_up_to_the_target(self):
+    def test_one_sentence_goes_to_the_target(self):
         plan, _ = run([(1.0, 2.0, -26.0, -12.0)], target_db=-16.0)
         row = plan.sentences[0]
         self.assertAlmostEqual(row["level"], -26.0, places=3)
+        self.assertAlmostEqual(plan.stats["overall"], 10.0, places=3)
         self.assertAlmostEqual(row["gain"], 10.0, places=3)
-        self.assertEqual(row["why"], "")
 
-    def test_a_loud_sentence_goes_down(self):
-        plan, _ = run([(1.0, 2.0, -8.0, -2.0)], target_db=-16.0)
-        self.assertAlmostEqual(plan.sentences[0]["gain"], -8.0, places=3)
+    def test_the_strips_level_is_the_gated_mean_of_its_sentences(self):
+        # -20 and -30 dB: mean power -22.6 dB; the -30 block is inside the 10 dB gate and counts
+        plan, _ = run([(1.0, 2.0, -20.0, -30.0), (1.0, 2.0, -30.0, -40.0)], target_db=-16.0)
+        self.assertAlmostEqual(plan.stats["strip_level"], -22.596, places=2)
+        self.assertAlmostEqual(plan.stats["overall"], 6.596, places=2)
 
-    def test_the_boost_is_capped_and_says_so(self):
-        plan, _ = run([(1.0, 2.0, -40.0, -25.0)], target_db=-16.0)
-        self.assertAlmostEqual(plan.sentences[0]["gain"], 12.0, places=3)
-        self.assertEqual(plan.sentences[0]["why"], "boost")
-        self.assertEqual(plan.stats["limited_boost"], 1)
-        wider, _ = run([(1.0, 2.0, -40.0, -25.0)], target_db=-16.0, max_boost_db=20.0)
-        self.assertAlmostEqual(wider.sentences[0]["gain"], 20.0, places=3)
+    def test_a_very_quiet_sentence_is_outside_the_relative_gate_of_the_strip_but_still_measured(self):
+        plan, _ = run([(1.0, 2.0, -20.0, -30.0), (1.0, 2.0, -45.0, -50.0)], target_db=-16.0)
+        self.assertAlmostEqual(plan.stats["strip_level"], -20.0, places=2)      # the -45 dB sentence is under the gate
+        self.assertAlmostEqual(plan.sentences[1]["level"], -45.0, places=2)    # but it has a level of its own
 
-    def test_the_cut_is_capped(self):
-        plan, _ = run([(1.0, 2.0, 0.0, -0.5)], target_db=-16.0, max_cut_db=6.0)
-        self.assertAlmostEqual(plan.sentences[0]["gain"], -6.0, places=3)
-        self.assertEqual(plan.sentences[0]["why"], "cut")
+    def test_the_whole_strip_gain_is_not_held_by_a_boost_limit(self):
+        plan, _ = run([(1.0, 2.0, -45.0, -30.0)], target_db=-16.0, max_change_db=12.0)
+        self.assertAlmostEqual(plan.sentences[0]["gain"], 29.0, places=2)      # +29 dB: only the peak could hold it
 
-    def test_a_peak_limits_the_boost(self):
-        # +10 dB wanted, but the loudest sample is at -6 dBFS: only 5 dB up to the -1 dB ceiling
-        plan, _ = run([(1.0, 2.0, -26.0, -6.0)], target_db=-16.0)
+    def test_the_peak_holds_the_whole_strip_gain(self):
+        plan, _ = run([(1.0, 2.0, -26.0, -6.0)], target_db=-16.0)             # +10 wanted, only 5 dB to -1 dBFS
         self.assertAlmostEqual(plan.sentences[0]["gain"], 5.0, places=3)
         self.assertEqual(plan.sentences[0]["why"], "peak")
         self.assertEqual(plan.stats["limited_peak"], 1)
-        self.assertLessEqual(plan.sentences[0]["peak"] + plan.sentences[0]["gain"], LP.CEILING_DB + 1e-6)
 
-    def test_a_peak_never_turns_a_sentence_down_that_needed_no_cut(self):
-        plan, _ = run([(1.0, 2.0, -26.0, -0.2)], target_db=-16.0)        # already over the ceiling: left as it is
+    def test_a_peak_over_the_ceiling_is_never_cut_below_0_db(self):
+        plan, _ = run([(1.0, 2.0, -26.0, -0.2)], target_db=-16.0)
         self.assertAlmostEqual(plan.sentences[0]["gain"], 0.0, places=3)
 
-    def test_strength_zero_changes_nothing_and_writes_no_keys(self):
-        plan, _ = run([(1.0, 2.0, -26.0, -12.0), (1.0, 2.0, -10.0, -4.0)], strength=0.0)
-        self.assertEqual([s["gain"] for s in plan.sentences], [0.0, 0.0])
-        self.assertEqual(plan.keys, [])
-
-    def test_strength_100_reaches_the_target_and_50_half_way(self):
-        full, _ = run([(1.0, 2.0, -28.0, -14.0)], target_db=-16.0, strength=1.0)
-        half, _ = run([(1.0, 2.0, -28.0, -14.0)], target_db=-16.0, strength=0.5)
-        self.assertAlmostEqual(full.sentences[0]["gain"], 12.0, places=3)
-        self.assertAlmostEqual(half.sentences[0]["gain"], 6.0, places=3)
+    def test_with_the_switch_off_the_strip_keeps_its_loudness(self):
+        plan, _ = run([(1.0, 2.0, -20.0, -12.0), (1.0, 2.0, -30.0, -12.0)], target_db=-16.0, raise_whole=False)
+        self.assertEqual(plan.stats["overall"], 0.0)
+        self.assertAlmostEqual(plan.sentences[0]["gain"] + plan.sentences[0]["level"],
+                               plan.sentences[1]["gain"] + plan.sentences[1]["level"], places=2)       # evened out
+        self.assertAlmostEqual(plan.sentences[0]["gain"] + plan.sentences[0]["level"], plan.stats["strip_level"], places=2)
 
     def test_the_strips_own_volume_counts(self):
-        # a strip already played 6 dB up: its sentences are 6 dB louder than the file, so 6 dB less is needed
         plan, _ = run([(1.0, 2.0, -26.0, -14.0)], target_db=-16.0, base_db=6.0)
         self.assertAlmostEqual(plan.sentences[0]["level"], -20.0, places=3)
         self.assertAlmostEqual(plan.sentences[0]["gain"], 4.0, places=3)
 
     def test_the_channel_offset_moves_the_loudness_not_the_peak(self):
-        # the mono mix of a voice on both channels reads 3 dB high: the caller passes -3 and the peak stays
         plan, _ = run([(1.0, 2.0, -26.0, -12.0)], target_db=-16.0, level_offset_db=-3.0)
         self.assertAlmostEqual(plan.sentences[0]["level"], -29.0, places=3)
         self.assertAlmostEqual(plan.sentences[0]["peak"], -12.0, places=3)
         self.assertAlmostEqual(plan.sentences[0]["gain"], 11.0, places=3)
 
-    def test_loudness_ignores_the_gaps_between_words(self):
-        env = [-20.0] * 50 + [-60.0] * 20 + [-20.0] * 50       # two words and a breath between them
+    def test_measure_keeps_the_gaps_between_words_in_the_power(self):
+        env = [-20.0] * 50 + [-60.0] * 20 + [-20.0] * 50          # two words and a breath between them
         level, _peak = LP.measure(env, None, 0.0, 1.2, W)
-        self.assertAlmostEqual(level, -20.0, places=2)
+        self.assertLess(level, -20.0)
+        self.assertGreater(level, -24.0)
+
+    def test_measure_on_a_flat_level_is_that_level(self):
+        level, peak = LP.measure([-23.0] * 300, [0.1] * 300, 0.0, 3.0, W)
+        self.assertAlmostEqual(level, -23.0, places=3)
+        self.assertAlmostEqual(peak, -20.0, places=3)
+        self.assertEqual(LP.measure([-90.0] * 300, None, 0.0, 3.0, W), (None, None))
+
+
+class TestRiding(unittest.TestCase):
+
+    def test_sentences_are_moved_around_the_strips_level(self):
+        plan, _ = run([(1.0, 2.0, -20.0, -30.0), (1.0, 2.0, -30.0, -40.0)], target_db=-16.0)
+        for row in plan.sentences:                                  # both end at the target
+            self.assertAlmostEqual(row["level"] + row["gain"], -16.0, places=2)
+
+    def test_the_riding_is_held_to_the_limit_and_says_so(self):
+        plan, _ = run([(1.0, 4.0, -20.0, -30.0), (1.0, 2.0, -42.0, -50.0)], target_db=-16.0, max_change_db=6.0)
+        quiet = plan.sentences[1]
+        self.assertEqual(quiet["why"], "limit")
+        self.assertAlmostEqual(quiet["gain"], plan.stats["overall"] + 6.0, places=2)
+        self.assertEqual(plan.stats["at_limit"], 1)
+        wider, _ = run([(1.0, 4.0, -20.0, -30.0), (1.0, 2.0, -42.0, -50.0)], target_db=-16.0, max_change_db=30.0)
+        self.assertEqual(wider.stats["at_limit"], 0)
+        self.assertAlmostEqual(wider.sentences[1]["level"] + wider.sentences[1]["gain"], -16.0, places=2)
+
+    def test_strength_zero_is_only_the_whole_strip_gain(self):
+        plan, _ = run([(1.0, 2.0, -20.0, -12.0), (1.0, 2.0, -30.0, -22.0)], target_db=-16.0, strength=0.0)
+        gains = {round(r["gain"], 3) for r in plan.sentences}
+        self.assertEqual(len(gains), 1)
+        self.assertAlmostEqual(gains.pop(), plan.stats["overall"], places=3)
+        self.assertEqual(len(plan.keys), 1)                         # one steady gain: one key
+
+    def test_strength_zero_without_the_switch_changes_nothing(self):
+        plan, _ = run([(1.0, 2.0, -26.0, -12.0), (1.0, 2.0, -10.0, -4.0)], strength=0.0, raise_whole=False)
+        self.assertEqual([s["gain"] for s in plan.sentences], [0.0, 0.0])
+        self.assertEqual(plan.keys, [])
+
+    def test_strength_100_reaches_the_level_and_50_half_way(self):
+        parts = [(1.0, 2.0, -20.0, -30.0), (1.0, 2.0, -30.0, -40.0)]
+        full, _ = run(parts, strength=1.0, target_db=-16.0)
+        half, _ = run(parts, strength=0.5, target_db=-16.0)
+        spread = lambda p: abs((p.sentences[0]["level"] + p.sentences[0]["gain"]) - (p.sentences[1]["level"] + p.sentences[1]["gain"]))
+        self.assertAlmostEqual(spread(full), 0.0, places=2)
+        self.assertAlmostEqual(spread(half), 5.0, places=2)
 
     def test_a_stray_word_in_the_room_is_left_alone(self):
         plan, _ = run([(1.0, 2.0, -26.0, -12.0), (1.0, 0.5, -78.0, -60.0)])
         self.assertEqual(plan.sentences[1]["kind"], "quiet")
-        self.assertEqual(plan.stats["quiet"], 1)
-        self.assertAlmostEqual(plan.sentences[1]["gain"], plan.sentences[0]["gain"], places=3)   # holds the neighbour's gain
+        self.assertAlmostEqual(plan.sentences[1]["gain"], plan.sentences[0]["gain"], places=3)
 
-
-class TestTheCurve(unittest.TestCase):
-
-    def test_two_keys_at_a_change_and_the_ramp_sits_in_the_pause(self):
-        plan, s = run([(1.0, 2.0, -30.0, -16.0), (3.0, 2.0, -22.0, -10.0)], target_db=-16.0)
-        self.assertEqual(len(plan.keys), 3)
-        (t0, g0), (t1, g1), (t2, g2) = plan.keys
-        self.assertAlmostEqual(t0, s[0][0])
-        self.assertAlmostEqual(g0, 12.0, places=3)                 # +14 wanted, capped at +12
-        self.assertGreaterEqual(t1, s[0][1])                       # the ramp starts after the first sentence
-        self.assertLessEqual(t2, s[1][0])                          # and ends before the second
-        self.assertAlmostEqual(g1, 12.0, places=3)
-        self.assertAlmostEqual(g2, 6.0, places=3)
-        self.assertAlmostEqual((t1 + t2) / 2, (s[0][1] + s[1][0]) / 2, places=3)    # centred in the pause
-
-    def test_a_long_pause_ramps_over_the_minimum_time_not_the_whole_pause(self):
-        plan, s = run([(0.5, 1.0, -30.0, -20.0), (10.0, 1.0, -20.0, -10.0)])
-        t1, t2 = plan.keys[1][0], plan.keys[2][0]
-        self.assertAlmostEqual(t2 - t1, abs(plan.keys[2][1] - plan.keys[1][1]) / LP.RAMP_DB_PER_S, places=3)
-        self.assertGreaterEqual(t2 - t1, LP.MIN_RAMP_S - 1e-9)
-
-    def test_the_pause_holds_the_gain_of_the_sentence_beside_it(self):
-        plan, s = run([(0.5, 1.0, -30.0, -20.0), (10.0, 1.0, -20.0, -10.0)])
-        self.assertAlmostEqual(gain_at(plan.keys, s[0][1] + 2.0), plan.sentences[0]["gain"], places=3)
-        self.assertAlmostEqual(gain_at(plan.keys, s[1][0] - 2.0), plan.sentences[1]["gain"], places=3)
-        self.assertAlmostEqual(gain_at(plan.keys, 0.0), plan.sentences[0]["gain"], places=3)       # before the first
-        self.assertAlmostEqual(gain_at(plan.keys, s[1][1] + 30.0), plan.sentences[1]["gain"], places=3)   # after the last
-
-    def test_a_short_pause_is_ramped_across(self):
-        plan, s = run([(0.5, 1.0, -30.0, -20.0), (0.08, 1.0, -20.0, -10.0)])
-        t1, t2 = plan.keys[1][0], plan.keys[2][0]
-        self.assertAlmostEqual(t1, s[0][1], places=3)
-        self.assertAlmostEqual(t2, s[1][0], places=3)
-        for t, _g in plan.keys:                                    # never inside a sentence's speech
-            self.assertTrue(all(not (a + 1e-6 < t < b - 1e-6) for a, b in s), t)
-
-    def test_no_key_is_inside_a_sentence(self):
-        parts = [(0.4 + 0.1 * i, 1.0 + 0.2 * i, -34.0 + 3 * (i % 5), -14.0) for i in range(30)]
-        plan, s = run(parts)
-        self.assertGreater(len(plan.keys), 10)
-        for t, _g in plan.keys[1:]:
-            self.assertTrue(all(not (a + 1e-6 < t < b - 1e-6) for a, b in s), t)
-        times = [t for t, _g in plan.keys]
-        self.assertEqual(times, sorted(times))
-
-    def test_sentences_within_a_dB_share_one_gain_and_no_keys_between_them(self):
-        parts = [(0.5, 1.0, -26.0, -12.0), (0.5, 1.0, -26.4, -12.0), (0.5, 1.0, -25.7, -12.0), (0.5, 1.0, -26.2, -12.0)]
-        plan, _ = run(parts)
-        self.assertEqual(len(plan.keys), 1)                        # one gain all through
-        self.assertEqual(len({round(r["gain"], 6) for r in plan.sentences}), 1)
-
-    def test_a_drift_does_not_chain_into_one_group(self):
-        # 0.6 dB steps: a chain would hide a 3 dB walk; the group is held to 1 dB from first to last
-        parts = [(0.5, 1.0, -20.0 - 0.6 * i, -12.0) for i in range(6)]
-        plan, _ = run(parts)
-        self.assertGreater(len(plan.keys), 3)
-        gains = [r["gain"] for r in plan.sentences]
-        self.assertEqual(gains, sorted(gains))                # the walk is followed, step by step
-        self.assertGreaterEqual(len(set(round(g, 6) for g in gains)), 3)
-        self.assertLess(plan.sentences[0]["gain"], plan.sentences[-1]["gain"] - 2.0)      # and the drift is followed
-
-    def test_a_group_keeps_every_member_under_its_peak_limit(self):
-        parts = [(0.5, 1.0, -26.0, -12.0), (0.5, 1.0, -26.5, -10.8)]     # the second may only come up 9.8 dB, the first wants 10
-        plan, _ = run(parts, target_db=-16.0)
-        self.assertEqual(len(plan.keys), 1)
-        for row in plan.sentences:
-            self.assertLessEqual(row["peak"] + row["gain"], LP.CEILING_DB + 1e-6)
+    def test_what_is_left_alone_is_relative_to_the_strip(self):
+        # -69 dB is above the standard's -70 dB gate, but 44 dB under a strip at -25: not speech
+        plan, _ = run([(1.0, 3.0, -25.0, -12.0), (1.0, 1.0, -69.0, -55.0)])
+        self.assertEqual(plan.sentences[1]["kind"], "quiet")
+        quiet_strip, _ = run([(1.0, 3.0, -60.0, -45.0), (1.0, 1.0, -69.0, -55.0)])      # on a quiet recording it is speech
+        self.assertEqual(quiet_strip.sentences[1]["kind"], "level")
 
     def test_the_same_input_gives_the_same_keys(self):
         parts = [(0.4, 1.3, -31.0, -14.0), (1.9, 0.7, -22.0, -9.0), (0.2, 2.2, -27.0, -13.0)]
@@ -215,6 +188,80 @@ class TestTheCurve(unittest.TestCase):
         b, _ = run(parts)
         self.assertEqual(a.keys, b.keys)
         self.assertEqual(a.stats, b.stats)
+
+
+class TestTheCurve(unittest.TestCase):
+
+    def test_a_pause_takes_the_lower_gain_and_the_ramp_sits_beside_the_louder_sentence(self):
+        # the first sentence is the one that goes up the most (quiet): high gain; the second needs less
+        plan, s = run([(1.0, 2.0, -34.0, -22.0), (4.0, 2.0, -22.0, -10.0), (4.0, 2.0, -22.0, -10.0)], target_db=-16.0,
+                      max_change_db=12.0)
+        g0, g1 = plan.sentences[0]["gain"], plan.sentences[1]["gain"]
+        self.assertGreater(g0, g1 + 2.0)
+        mid = (s[0][1] + s[1][0]) / 2
+        self.assertAlmostEqual(gain_at(plan.keys, mid), g1, places=2)                       # the lower, in the pause
+        self.assertAlmostEqual(gain_at(plan.keys, s[0][1] + 0.05), g0, places=2)            # the higher holds past its words
+        ramp = [k for k in plan.keys if s[0][1] < k[0] < s[1][0]]
+        self.assertAlmostEqual(ramp[0][0], s[0][1] + LP.RAMP_OFFSET_S, places=3)            # ~0.1 s off the words, not mid-pause
+
+    def test_when_the_next_sentence_is_the_louder_the_ramp_ends_before_it(self):
+        plan, s = run([(1.0, 2.0, -22.0, -10.0), (4.0, 2.0, -34.0, -22.0), (4.0, 2.0, -34.0, -22.0)], target_db=-16.0)
+        g0, g1 = plan.sentences[0]["gain"], plan.sentences[1]["gain"]
+        self.assertLess(g0 + 2.0, g1)
+        self.assertAlmostEqual(gain_at(plan.keys, (s[0][1] + s[1][0]) / 2), g0, places=2)
+        ramp = [k for k in plan.keys if s[0][1] < k[0] < s[1][0]]
+        self.assertAlmostEqual(ramp[-1][0], s[1][0] - LP.RAMP_OFFSET_S, places=3)
+
+    def test_ramps_never_click_and_are_never_inside_words(self):
+        parts = [(0.4 + 0.1 * i, 1.0 + 0.2 * i, -34.0 + 3 * (i % 5), -14.0) for i in range(30)]
+        plan, s = run(parts)
+        self.assertGreater(len(plan.keys), 10)
+        times = [t for t, _g in plan.keys]
+        self.assertEqual(times, sorted(times))
+        for (t0, g0), (t1, g1) in zip(plan.keys, plan.keys[1:]):
+            if g0 != g1 and t1 - t0 < LP.MIN_RAMP_S - 1e-6:       # only across a pause shorter than the ramp
+                self.assertTrue(any(a <= t0 + 1e-6 and t1 - 1e-6 <= b for a, b in zip([x[1] for x in s], [x[0] for x in s[1:]])))
+        for t, _g in plan.keys[1:]:
+            self.assertTrue(all(not (a + 1e-6 < t < b - 1e-6) for a, b in s), t)
+
+    def test_a_short_pause_is_ramped_across(self):
+        plan, s = run([(0.5, 1.0, -34.0, -22.0), (0.3, 1.0, -20.0, -10.0)])
+        t1, t2 = plan.keys[1][0], plan.keys[2][0]
+        self.assertGreaterEqual(t1, s[0][1] - 1e-6)
+        self.assertLessEqual(t2, s[1][0] + 1e-6)
+
+    def test_touching_sentences_share_one_gain_even_15_dB_apart(self):
+        plan, s = run([(1.0, 1.0, -30.0, -20.0), (0.05, 1.0, -15.0, -5.0), (3.0, 1.0, -22.0, -12.0)], target_db=-16.0)
+        self.assertEqual(plan.sentences[0]["gain"], plan.sentences[1]["gain"])
+        self.assertGreater(abs(plan.sentences[0]["want"] - plan.sentences[1]["want"]), 10.0)
+        for t, _g in plan.keys:                                    # no key in the touching boundary
+            self.assertFalse(s[0][1] - 0.01 < t < s[1][0] + 0.01 and t != plan.keys[0][0], t)
+
+    def test_gains_within_the_dead_band_share_one_gain_and_no_keys_between_them(self):
+        parts = [(0.5, 1.0, -26.0, -12.0), (0.5, 1.0, -27.2, -12.0), (0.5, 1.0, -25.2, -12.0), (0.5, 1.0, -26.6, -12.0)]
+        plan, _ = run(parts)
+        self.assertEqual(len(plan.keys), 1)
+        self.assertEqual(len({round(r["gain"], 6) for r in plan.sentences}), 1)
+        self.assertEqual(LP.HYSTERESIS_DB, 2.0)
+
+    def test_a_drift_is_followed_step_by_step(self):
+        parts = [(0.5, 1.0, -20.0 - 1.1 * i, -12.0) for i in range(6)]
+        plan, _ = run(parts)
+        gains = [r["gain"] for r in plan.sentences]
+        self.assertEqual(gains, sorted(gains))
+        self.assertGreaterEqual(len(set(round(g, 6) for g in gains)), 3)
+
+    def test_a_group_keeps_every_member_under_its_peak_limit(self):
+        parts = [(0.5, 1.0, -26.0, -12.0), (0.5, 1.0, -26.5, -10.8)]
+        plan, _ = run(parts, target_db=-16.0)
+        self.assertEqual(len(plan.keys), 1)
+        for row in plan.sentences:
+            self.assertLessEqual(row["peak"] + row["gain"], LP.CEILING_DB + 1e-6)
+
+    def test_lead_in_and_tail_hold_the_gain_of_the_sentence_beside_them(self):
+        plan, s = run([(5.0, 1.0, -30.0, -20.0), (4.0, 1.0, -22.0, -10.0)])
+        self.assertAlmostEqual(gain_at(plan.keys, 0.0), plan.sentences[0]["gain"], places=3)
+        self.assertAlmostEqual(gain_at(plan.keys, s[1][1] + 30.0), plan.sentences[1]["gain"], places=3)
 
     def test_a_curve_that_changes_nothing_has_no_keys(self):
         plan, _ = run([(1.0, 2.0, -16.0, -6.0), (1.0, 2.0, -16.2, -6.0)], target_db=-16.0)
@@ -236,13 +283,12 @@ class TestLoudSoundsBetweenSentences(unittest.TestCase):
         env, peaks, sentences = self._with_event()
         plan = LP.plan(sentences, env, peaks, target_db=-16.0)
         self.assertEqual(plan.stats["dips"], 1)
-        for k, peak in enumerate(peaks):                            # no window passes the ceiling, anywhere
+        for k, peak in enumerate(peaks):
             gain = gain_at(plan.keys, (k + 0.5) * W)
             self.assertLessEqual(20 * math.log10(peak) + gain, LP.CEILING_DB + 0.02, k)
-        t = sentences[0][1] + 1.6
-        self.assertAlmostEqual(gain_at(plan.keys, t), 2.0, places=1)         # -3 dBFS up to -1: 2 dB fit
-        self.assertAlmostEqual(gain_at(plan.keys, sentences[0][1] + 0.5), 12.0, places=1)    # before the dip: as planned
-        self.assertAlmostEqual(gain_at(plan.keys, sentences[1][0] + 0.5), 12.0, places=1)    # after it: as planned
+        self.assertAlmostEqual(gain_at(plan.keys, sentences[0][1] + 1.6), 2.0, places=1)
+        self.assertAlmostEqual(gain_at(plan.keys, sentences[0][1] + 0.5), 12.0, places=1)
+        self.assertAlmostEqual(gain_at(plan.keys, sentences[1][0] + 0.5), 12.0, places=1)
 
     def test_the_dip_is_ramped_not_a_step(self):
         env, peaks, sentences = self._with_event()
@@ -250,16 +296,14 @@ class TestLoudSoundsBetweenSentences(unittest.TestCase):
         times = [t for t, _g in plan.keys]
         self.assertEqual(times, sorted(times))
         self.assertEqual(len(set(round(t, 6) for t in times)), len(times))
-        gains = sorted({round(g, 3) for _t, g in plan.keys})
-        self.assertEqual(gains, [2.0, 12.0])                          # plateau and dip: the ramps run between their keys
+        self.assertEqual(sorted({round(g, 3) for _t, g in plan.keys}), [2.0, 12.0])
         for (t0, g0), (t1, g1) in zip(plan.keys, plan.keys[1:]):
             if g0 != g1:
-                self.assertGreaterEqual(t1 - t0, LP.MIN_RAMP_S - 1e-6)    # never a click
+                self.assertGreaterEqual(t1 - t0, LP.MIN_RAMP_S - 1e-6)
 
     def test_a_sound_that_fits_needs_no_dip(self):
         env, peaks, sentences = self._with_event(event_peak=-18.0)
-        plan = LP.plan(sentences, env, peaks, target_db=-16.0)
-        self.assertEqual(plan.stats["dips"], 0)
+        self.assertEqual(LP.plan(sentences, env, peaks, target_db=-16.0).stats["dips"], 0)
 
     def test_a_sound_already_over_the_ceiling_is_not_cut_below_0_db(self):
         env, peaks, sentences = self._with_event(event_peak=-0.3)
@@ -267,18 +311,19 @@ class TestLoudSoundsBetweenSentences(unittest.TestCase):
         self.assertAlmostEqual(gain_at(plan.keys, sentences[0][1] + 1.6), 0.0, places=2)
 
     def test_the_strips_own_volume_counts_for_the_dip_too(self):
-        env, peaks, sentences = self._with_event(event_peak=-9.0)         # at volume x2 (+6 dB) it is at -3 dBFS
+        env, peaks, sentences = self._with_event(event_peak=-9.0)
         plan = LP.plan(sentences, env, peaks, target_db=-16.0, base_db=6.0)
         self.assertAlmostEqual(gain_at(plan.keys, sentences[0][1] + 1.6), 2.0, places=1)
 
-    def test_a_peak_just_outside_the_words_still_limits_the_sentence(self):
-        # the transcript's times are not exact: a loud start 0.05 s before the first word counts
+    def test_a_click_just_outside_the_words_is_a_short_dip_not_a_cap_on_the_sentence(self):
         env, peaks, sentences = talk((1.0, 2.0, -28.0, -20.0))
         k = int(round(sentences[0][0] / W)) - 5
         peaks[k] = 10 ** (-6.0 / 20)
         plan = LP.plan(sentences, env, peaks, target_db=-16.0)
-        self.assertAlmostEqual(plan.sentences[0]["gain"], 5.0, places=2)
-        self.assertEqual(plan.sentences[0]["why"], "peak")
+        self.assertAlmostEqual(plan.sentences[0]["gain"], 12.0, places=2)      # the sentence keeps its gain
+        self.assertEqual(plan.sentences[0]["why"], "")
+        self.assertEqual(plan.stats["dips"], 1)
+        self.assertLessEqual(-6.0 + gain_at(plan.keys, (k + 0.5) * W), LP.CEILING_DB + 0.02)
 
     def test_guard_leaves_keys_alone_without_a_boost_or_without_peaks(self):
         keys = [(1.0, -3.0), (5.0, -6.0)]
@@ -286,22 +331,16 @@ class TestLoudSoundsBetweenSentences(unittest.TestCase):
         self.assertEqual(LP.guard([(1.0, 6.0)], [], W, -1.0), ([(1.0, 6.0)], 0))
         self.assertEqual(LP.guard([], [1.0], W, -1.0), ([], 0))
 
-    def test_the_preview_line_mentions_the_dips(self):
-        env, peaks, sentences = self._with_event()
-        plan = LP.plan(sentences, env, peaks, target_db=-16.0)
-        self.assertIn("1 loud sound between sentences kept under full scale", LP.preview_line(plan.stats))
-
 
 class TestSpeakersAndGaps(unittest.TestCase):
 
-    def test_two_speakers_end_at_the_same_level(self):
+    def test_two_speakers_each_get_their_own_whole_strip_gain_and_end_at_the_target(self):
         host, hs = run([(1.0, 2.0, -24.0, -10.0), (1.0, 2.0, -25.0, -10.0)], target_db=-16.0)
-        guest, gs = run([(1.0, 2.0, -28.0, -18.0), (1.0, 2.0, -27.0, -18.0)], target_db=-16.0)
+        guest, gs = run([(1.0, 2.0, -38.0, -22.0), (1.0, 2.0, -37.0, -22.0)], target_db=-16.0)
+        self.assertGreater(guest.stats["overall"], host.stats["overall"] + 10.0)
         for plan in (host, guest):
             for row in plan.sentences:
                 self.assertLess(abs(row["level"] + row["gain"] - (-16.0)), 1.1)
-        spread = [r["level"] + r["gain"] for r in host.sentences + guest.sentences]
-        self.assertLess(max(spread) - min(spread), 1.1)
 
     def test_an_unreadable_stretch_gets_no_change(self):
         env, peaks, sentences = talk((1.0, 2.0, -26.0, -12.0), (1.0, 2.0, -26.0, -12.0), (1.0, 2.0, -26.0, -12.0))
@@ -315,24 +354,34 @@ class TestSpeakersAndGaps(unittest.TestCase):
 
     def test_sentences_outside_the_envelope_are_dropped_not_guessed(self):
         env, peaks, sentences = talk((1.0, 2.0, -26.0, -12.0))
-        plan = LP.plan(sentences + [(500.0, 502.0)], env, peaks)
-        self.assertEqual(len(plan.sentences), 1)
+        self.assertEqual(len(LP.plan(sentences + [(500.0, 502.0)], env, peaks).sentences), 1)
 
     def test_no_peaks_means_no_peak_limit(self):
         env, _peaks, sentences = talk((1.0, 2.0, -26.0, -2.0))
-        plan = LP.plan(sentences, env, None)
-        self.assertAlmostEqual(plan.sentences[0]["gain"], 10.0, places=3)
+        self.assertAlmostEqual(LP.plan(sentences, env, None).sentences[0]["gain"], 10.0, places=3)
+
+    def test_nothing_to_measure_changes_nothing(self):
+        plan = LP.plan([], [-30.0] * 100, None)
+        self.assertEqual((plan.keys, plan.sentences), ([], []))
+        self.assertEqual(plan.stats["overall"], 0.0)
 
 
 class TestWithoutATranscript(unittest.TestCase):
 
     def test_phrases_are_the_stretches_between_pauses(self):
         env, _peaks, sentences = talk((0.5, 2.0, -25.0, -10.0), (1.0, 1.5, -30.0, -10.0), (0.6, 0.0001, -90.0, -90.0))
-        found = LP.phrases(env, W, threshold_db=-40.0, min_pause_s=0.4)
+        found = LP.phrases(env, W, min_pause_s=0.4)
         self.assertEqual(len(found), 2)
         for (a, b), (s, e) in zip(found, sentences):
             self.assertAlmostEqual(a, s, delta=0.02)
             self.assertAlmostEqual(b, e, delta=0.02)
+
+    def test_the_threshold_follows_the_recording_not_a_fixed_number(self):
+        quiet = [-85.0] * 100 + [-52.0] * 200 + [-85.0] * 100 + [-52.0] * 200 + [-85.0] * 100
+        self.assertEqual(len(LP.phrases(quiet, W)), 2)                      # speech at -52 dB, found
+        self.assertEqual(LP.phrases(quiet, W, threshold_db=-40.0), [])      # a fixed -40 dB would hear nothing
+        self.assertAlmostEqual(LP.phrase_threshold([-60.0] * 100 + [-25.0] * 100), -50.0, places=1)
+        self.assertEqual(LP.phrase_threshold([]), -40.0)
 
     def test_a_short_pause_does_not_split_a_phrase(self):
         env, _p, _s = talk((0.5, 2.0, -25.0, -10.0), (0.2, 2.0, -25.0, -10.0))
@@ -341,13 +390,12 @@ class TestWithoutATranscript(unittest.TestCase):
     def test_a_blip_is_not_a_phrase_and_all_quiet_is_none(self):
         env, _p, _s = talk((2.0, 0.05, -25.0, -10.0), (2.0, 0.0001, -90.0, -90.0))
         self.assertEqual(LP.phrases(env, W, -40.0, 0.4), [])
-        self.assertEqual(LP.phrases([-80.0] * 500, W), [])
+        self.assertEqual(LP.phrases([-80.0] * 500, W, -40.0), [])
         self.assertEqual(LP.phrases([], W), [])
 
     def test_the_phrases_can_be_levelled(self):
         env, peaks, _s = talk((0.5, 2.0, -30.0, -16.0), (1.0, 2.0, -20.0, -8.0))
-        found = LP.phrases(env, W)
-        plan = LP.plan(found, env, peaks, target_db=-16.0)
+        plan = LP.plan(LP.phrases(env, W), env, peaks, target_db=-16.0)
         self.assertEqual(len(plan.sentences), 2)
         self.assertGreater(plan.sentences[0]["gain"], plan.sentences[1]["gain"])
 
@@ -360,29 +408,38 @@ class TestTargetsAndText(unittest.TestCase):
         self.assertEqual(LP.target_for("video sites"), -14.0)
         self.assertEqual(LP.target_for("Quiet (-20)"), -20.0)
         self.assertIsNone(LP.target_for("loud"))
+        self.assertEqual(LP.target_label(-16.0), "Podcast (-16)")
+        self.assertEqual(LP.target_label(-18.0), "-18 dB")
 
     def test_volume_from_gain(self):
         self.assertAlmostEqual(LP.db_to_volume(1.0, 6.0206), 2.0, places=3)
         self.assertAlmostEqual(LP.db_to_volume(0.5, 0.0), 0.5)
-        self.assertEqual(LP.db_to_volume(50.0, 40.0), 100.0)        # a Sequencer strip's volume stops at 100
+        self.assertEqual(LP.db_to_volume(50.0, 40.0), 100.0)
         self.assertEqual(LP.db_to_volume(0.0, 10.0), 0.0)
 
-    def test_the_preview_line(self):
-        parts = [(0.5, 2.0, -31.0 + 0.5 * (i % 3) * 6, -14.0 if i % 4 else -8.0) for i in range(12)]
-        plan, _ = run(parts, target_db=-16.0)
-        line = LP.preview_line(plan.stats)
-        self.assertIn("12 sentences", line)
-        self.assertIn("mostly from", line)
-        self.assertIn("levelled to -16 dB", line)
-        self.assertIn("largest boost +", line)
-        self.assertIn("limited by a peak", line)
-        self.assertIn("1 phrase", LP.preview_line({"sentences": 1, "measured": 1, "target": -16.0, "largest_boost": 3.0,
-                                                   "largest_cut": 0.0}, "phrase"))
-        self.assertEqual(LP.preview_line({"sentences": 0}), "No speech found to level")
+    def test_the_two_preview_lines(self):
+        parts = [(0.5, 2.0, -40.0 + 4 * (i % 3), -50.0) for i in range(12)]
+        plan, _ = run(parts, target_db=-16.0, max_change_db=3.0)
+        whole, riding = LP.preview_lines(plan.stats, "Podcast (-16)")
+        self.assertTrue(whole.startswith("Whole strip: +"), whole)
+        self.assertIn("to reach Podcast (-16). Room noise comes up by the same.", whole)
+        self.assertTrue(riding.startswith("Sentence by sentence: 12 sentences evened out"), riding)
+        self.assertIn("held at the limit", riding)
+        one = LP.preview_lines({"sentences": 1, "strength": 1.0, "overall": 19.4, "raise_whole": True}, "Podcast (-16)", "phrase")
+        self.assertEqual(one[0], "Whole strip: +19 dB to reach Podcast (-16). Room noise comes up by the same.")
+        self.assertIn("1 phrase evened out", one[1])
+        many = LP.preview_lines({"sentences": 4, "strength": 1.0, "overall": 19.0, "raise_whole": True}, "Quiet (-20)",
+                                overall=[19.0, 5.0])
+        self.assertIn("+5 to +19 dB", many[0])
+        off = LP.preview_lines({"sentences": 4, "strength": 1.0, "raise_whole": False}, "Quiet (-20)")
+        self.assertIn("left as it is", off[0])
+        self.assertEqual(LP.preview_lines({"sentences": 0, "raise_whole": True}, "x")[1], "No speech found to level.")
+        self.assertIn("already at", LP.preview_lines({"sentences": 3, "strength": 1.0, "overall": 0.2, "raise_whole": True}, "x")[0])
+        self.assertIn("goes down", LP.preview_lines({"sentences": 3, "strength": 1.0, "overall": -6.0, "raise_whole": True}, "x")[0])
 
     def test_the_stats_say_before_and_after(self):
         parts = [(0.5, 2.0, -40.0 + 4 * i, -20.0 + 2 * i) for i in range(8)]
-        plan, _ = run(parts, target_db=-16.0)
+        plan, _ = run(parts, target_db=-16.0, max_change_db=30.0)
         before, after = plan.stats["before"], plan.stats["after"]
         self.assertLess(after["p90"] - after["p10"], before["p90"] - before["p10"])
 

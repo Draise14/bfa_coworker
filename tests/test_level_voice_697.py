@@ -266,6 +266,35 @@ class TestRemove(unittest.TestCase):
         self.assertEqual(self.scene.bag.fcurves, [])
 
 
+class TestTheScenesOwnSlot(unittest.TestCase):
+
+    def test_only_the_channel_bag_of_the_scenes_slot_is_searched(self):
+        scene = Scene()
+        strip = Strip(scene, "voice")
+        other = types.SimpleNamespace(fcurves=Curves())
+        mistaken = Curve(strip.path_from_id("volume"))                 # the same path, in a bag of another slot
+        other.fcurves.append(mistaken)
+        scene.animation_data.action.layers[0].strips[0].channelbags.append(other)
+        scene.animation_data.action_slot = object()
+        helper = types.SimpleNamespace(action_get_channelbag_for_slot=lambda action, slot: scene.bag)
+        pkg = types.ModuleType("bpy_extras")
+        pkg.anim_utils = helper
+        with mock.patch.dict(sys.modules, {"bpy_extras": pkg, "bpy_extras.anim_utils": helper}):
+            self.assertEqual(LV.curve_of(scene, strip), (None, None))
+            strip.keyframe_insert("volume", frame=3)
+            bag, curve = LV.curve_of(scene, strip)
+        self.assertIs(bag, scene.bag)
+        self.assertIsNot(curve, mistaken)
+
+    def test_without_the_helper_every_bag_is_searched(self):
+        scene = Scene()
+        strip = Strip(scene, "voice")
+        scene.animation_data.action_slot = object()
+        strip.keyframe_insert("volume", frame=3)
+        with mock.patch.dict(sys.modules, {"bpy_extras": None}):
+            self.assertIsNotNone(LV.curve_of(scene, strip)[1])
+
+
 class TestRefusals(unittest.TestCase):
 
     def setUp(self):
@@ -412,7 +441,8 @@ class TestPrepare(unittest.TestCase):
         self.assertAlmostEqual(after["guest"], -16.0, places=1)
         self.assertEqual(done["stats"]["strips"], 2)
         self.assertIn("4 sentences", done["line"])
-        self.assertIn("levelled to -16 dB", done["line"])
+        self.assertIn("to reach Podcast (-16)", done["line"])
+        self.assertEqual(set(done["stats"]["overall_by_strip"]), {"host", "guest"})
 
     def test_a_loud_sound_between_sentences_is_counted_in_the_preview(self):
         strip = Strip(self.scene, "voice")
@@ -423,7 +453,7 @@ class TestPrepare(unittest.TestCase):
         got = self._prepare([strip], [_info(strip, env, peaks)], [_sentence(0.0, 5.0), _sentence(6.0, 11.0)])
         done = LV.compute(got, LV.LevelSettings(-16.0, 1.0, 12.0))
         self.assertEqual(done["stats"]["dips"], 1)
-        self.assertIn("1 loud sound between sentences kept under full scale", done["line"])
+        self.assertIn("1 loud sound between sentences dipped to stay under full scale", done["line"])
 
     def test_the_preview_line_says_phrases_without_a_transcript(self):
         strip = Strip(self.scene, "voice")
@@ -444,7 +474,7 @@ class TestPrepare(unittest.TestCase):
         applied = LV.apply(self.scene, done["plans"])
         line = LV.report_line(applied, done["stats"], got)
         self.assertIn("Levelled “voice”", line)
-        self.assertIn("2 sentences to -16 dB", line)
+        self.assertIn("whole strip +9 dB to Podcast (-16), 2 sentences evened out", line)
         self.assertIn("volume keys", line)
         self.assertEqual(LV.report_line({"levelled": [], "keys": 0}, done["stats"], got)[:15], "Nothing to chan")
 
@@ -505,12 +535,27 @@ class TestTool(unittest.TestCase):
         self.assertIn("No strip named “nope”", self._call(strips=["nope"])["message"])
         self.assertIn("Podcast (-16)", self._call(strips=["voice"], target="loud")["message"])
         self.assertEqual(self._call(strips=["voice"], strength=120)["status"], "error")
-        self.assertEqual(self._call(strips=["voice"], max_boost=-1)["status"], "error")
+        self.assertEqual(self._call(strips=["voice"], max_change=-1)["status"], "error")
         self.assertEqual(self._call(strips=["voice"], target=-3)["status"], "error")
+        self.assertEqual(self._call(strips=["voice"], target=True)["status"], "error")
         self.assertEqual(self._call(strips=["voice"], strength="much")["status"], "error")
 
-    def test_a_number_is_a_target_too(self):
+    def test_a_number_is_a_target_too_as_a_number_or_as_text(self):
         self.assertEqual(self._call(strips=["voice"], target=-18)["target"], -18.0)
+        self.assertEqual(self._call(strips=["voice"], target="-18")["target"], -18.0)
+        self.assertEqual(self._call(strips=["voice"], target="-18.5")["target"], -18.5)
+
+    def test_the_answer_has_the_overall_gain_and_the_two_lines(self):
+        out = self._call(strips=["voice"])
+        self.assertIn("voice", out["overall_gain_db"])
+        self.assertEqual(len(out["preview"]), 2)
+        self.assertTrue(out["preview"][0].startswith("Whole strip:"))
+        self.assertTrue(out["raise_to_target"])
+
+    def test_without_the_switch_the_whole_strip_is_left_as_it_is(self):
+        out = self._call(strips=["voice"], raise_to_target=False)
+        self.assertEqual(out["overall_gain_db"], {"voice": 0.0})
+        self.assertIn("left as it is", out["preview"][0])
 
 
 if __name__ == "__main__":

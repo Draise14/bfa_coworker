@@ -29,30 +29,34 @@ def register(mcp: FastMCP) -> None:
     )
     def level_voice(
         strips: list[str] | None = None,
-        target: str = "podcast",
+        target: str | float = "podcast",
         strength: float = 100.0,
-        max_boost: float = 12.0,
+        max_change: float = 12.0,
+        raise_to_target: bool = True,
         action: str = "level",
     ) -> dict[str, object]:
         """
-        Even out the voice (Level Voice): a volume curve on the sound strip, quiet sentences up, loud ones down. One undo step.
+        Level the voice (Level Voice): volume keys on the sound strip. One undo step.
 
-        Each sentence (the transcript's; else phrases found in the sound) goes towards ``target``; ramps sit in
-        the pauses, pauses are not boosted, a boost never clips. Volume riding: no compressor, no noise reduction.
-        A strip with volume keys of its own or sped up by Speed Up is left alone (``refused``).
-        ``action="remove"`` takes the curve off and restores the volume.
+        First the whole strip goes to ``target`` loudness (it raises room noise by the same), then each sentence is
+        evened out around that by at most ``max_change`` dB. Changes sit beside the words, a pause takes the lower
+        gain of its neighbours, loud sounds dip to stay under full scale (per strip; several strips can still add up
+        past it). Not a compressor. Strips with their own volume keys or sped up by Speed Up are left alone
+        (``refused``). ``action="remove"`` takes it off.
 
         Args:
             strips: Sound or movie strips (empty: the selected ones, else every sound strip).
-            target: ``"video"`` (-14 dB), ``"podcast"`` (-16) or ``"quiet"`` (-20), or a number of dB (-30..-6).
-            strength: 0..100, how far each sentence goes towards the target.
-            max_boost: Most a sentence is turned up (dB, 0..30).
+            target: ``"video"`` (-14 dB), ``"podcast"`` (-16), ``"quiet"`` (-20) or a number of dB (-30..-6).
+            strength: 0..100, how far each sentence goes towards the strip's level.
+            max_change: Most a sentence moves around the strip's level (dB, 0..30).
+            raise_to_target: False: no whole-strip gain, only the sentences evened out.
             action: ``"level"`` or ``"remove"``.
 
         Returns:
-            ``status`` (ok / refused / error), ``message``, ``levelled``, ``keys``, ``sentences``,
-            ``loudness_before`` / ``loudness_planned`` (dB: min, p10, median, p90, max), ``largest_boost``,
-            ``limited_by_peak``, ``held_by_boost_limit``, ``source``, ``refused``, ``problems``.
+            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,
+            ``loudness_before`` / ``loudness_planned`` (dB: min, p10, median, p90, max), ``held_at_limit``,
+            ``limited_by_peak``, ``dips``, ``source``, ``refused``, ``problems``.
         """
-        p = Params(strips=tuple(strips or ()), target=target, strength=strength, max_boost=max_boost, action=action)
+        p = Params(strips=tuple(strips or ()), target=target, strength=strength, max_change=max_change,
+                   raise_to_target=raise_to_target, action=action)
         return send_code(toolcode_format_call(_TOOL_CALL, p), strict_json=True)

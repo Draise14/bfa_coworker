@@ -2004,24 +2004,26 @@ EXPECTED_TOOLS = [
     {
         "name": "level_voice",
         "description": "\n"
-"        Even out the voice (Level Voice): a volume curve on the sound strip, quiet sentences up, loud ones down. One undo step.\n"
+"        Level the voice (Level Voice): volume keys on the sound strip. One undo step.\n"
         "\n"
-"        Each sentence (the transcript's; else phrases found in the sound) goes towards ``target``; ramps sit in\n"
-"        the pauses, pauses are not boosted, a boost never clips. Volume riding: no compressor, no noise reduction.\n"
-"        A strip with volume keys of its own or sped up by Speed Up is left alone (``refused``).\n"
-"        ``action=\"remove\"`` takes the curve off and restores the volume.\n"
+"        First the whole strip goes to ``target`` loudness (it raises room noise by the same), then each sentence is\n"
+"        evened out around that by at most ``max_change`` dB. Changes sit beside the words, a pause takes the lower\n"
+"        gain of its neighbours, loud sounds dip to stay under full scale (per strip; several strips can still add up\n"
+"        past it). Not a compressor. Strips with their own volume keys or sped up by Speed Up are left alone\n"
+"        (``refused``). ``action=\"remove\"`` takes it off.\n"
         "\n"
 "        Args:\n"
 "            strips: Sound or movie strips (empty: the selected ones, else every sound strip).\n"
-"            target: ``\"video\"`` (-14 dB), ``\"podcast\"`` (-16) or ``\"quiet\"`` (-20), or a number of dB (-30..-6).\n"
-"            strength: 0..100, how far each sentence goes towards the target.\n"
-"            max_boost: Most a sentence is turned up (dB, 0..30).\n"
+"            target: ``\"video\"`` (-14 dB), ``\"podcast\"`` (-16), ``\"quiet\"`` (-20) or a number of dB (-30..-6).\n"
+"            strength: 0..100, how far each sentence goes towards the strip's level.\n"
+"            max_change: Most a sentence moves around the strip's level (dB, 0..30).\n"
+"            raise_to_target: False: no whole-strip gain, only the sentences evened out.\n"
 "            action: ``\"level\"`` or ``\"remove\"``.\n"
         "\n"
 "        Returns:\n"
-"            ``status`` (ok / refused / error), ``message``, ``levelled``, ``keys``, ``sentences``,\n"
-"            ``loudness_before`` / ``loudness_planned`` (dB: min, p10, median, p90, max), ``largest_boost``,\n"
-"            ``limited_by_peak``, ``held_by_boost_limit``, ``source``, ``refused``, ``problems``.\n"
+"            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,\n"
+"            ``loudness_before`` / ``loudness_planned`` (dB: min, p10, median, p90, max), ``held_at_limit``,\n"
+"            ``limited_by_peak``, ``dips``, ``source``, ``refused``, ``problems``.\n"
 "        ",
         "inputSchema": {
             "properties": {
@@ -2041,19 +2043,31 @@ EXPECTED_TOOLS = [
                     "title": "Strips"
                 },
                 "target": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "number"
+                        }
+                    ],
                     "default": "podcast",
-                    "title": "Target",
-                    "type": "string"
+                    "title": "Target"
                 },
                 "strength": {
                     "default": 100.0,
                     "title": "Strength",
                     "type": "number"
                 },
-                "max_boost": {
+                "max_change": {
                     "default": 12.0,
-                    "title": "Max Boost",
+                    "title": "Max Change",
                     "type": "number"
+                },
+                "raise_to_target": {
+                    "default": True,
+                    "title": "Raise To Target",
+                    "type": "boolean"
                 },
                 "action": {
                     "default": "level",

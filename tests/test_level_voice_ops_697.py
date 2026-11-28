@@ -65,7 +65,7 @@ class Layout:
 
 
 class Op:
-    scope, target, strength, max_boost = "SELECTED", "PODCAST", 100.0, 12.0
+    scope, target, strength, max_change, raise_whole = "SELECTED", "PODCAST", 100.0, 12.0, True
 
 
 def _prepared(scene, n=2):
@@ -80,8 +80,8 @@ class TestDialog(unittest.TestCase):
 
     def setUp(self):
         self.scene = T.Scene()
-        OPS._STATE.update(prepared=None, key=None, computed=None, settings=None)
-        self.addCleanup(OPS._STATE.update, prepared=None, key=None, computed=None, settings=None)
+        OPS._clear_state()
+        self.addCleanup(OPS._clear_state)
         patch = mock.patch.object(OPS, "_wrapped", side_effect=lambda layout, text, width: layout.calls.append(("wrapped", (text,), {"text": text})))
         patch.start()
         self.addCleanup(patch.stop)
@@ -95,12 +95,13 @@ class TestDialog(unittest.TestCase):
         layout = Layout()
         OPS._draw_dialog(layout, Op())
         props = [c[1][1] for c in layout.named("prop")]
-        self.assertEqual(props, ["scope", "target", "strength", "max_boost"])
+        self.assertEqual(props, ["scope", "target", "raise_whole", "strength", "max_change"])
         headers = [c[2]["text"] for c in layout.named("label")]
         self.assertTrue(any(h.startswith("Which") for h in headers), headers)
         self.assertTrue(any(h.startswith("Target") for h in headers), headers)
         said = [c[2]["text"] for c in layout.named("wrapped")]
-        self.assertTrue(any("sentences" in h and "levelled to -16 dB" in h for h in said), said)
+        self.assertTrue(any(h.startswith("Whole strip: +") and "to reach Podcast (-16)" in h for h in said), said)
+        self.assertTrue(any(h.startswith("Sentence by sentence: 4 sentences evened out") for h in said), said)
         self.assertTrue(any("volume key" in h and "2 strips" in h for h in headers), headers)
         self.assertEqual(layout.named("operator"), [])               # nothing levelled yet: no Remove button
         for _name, _args, kwargs in layout.named("label"):
@@ -111,10 +112,10 @@ class TestDialog(unittest.TestCase):
         OPS._STATE["prepared"] = prepared
         layout = Layout()
         op = Op()
-        op.max_boost = 3.0
+        op.max_change = 1.0
         OPS._draw_dialog(layout, op)
         said = [c[2]["text"] for c in layout.named("wrapped")]
-        self.assertTrue(any("raise Largest Boost" in t for t in said), said)
+        self.assertTrue(any("raise Largest Change" in t for t in said), said)
 
     def test_the_preview_follows_the_options(self):
         _strips, prepared = _prepared(self.scene, 1)
@@ -122,8 +123,8 @@ class TestDialog(unittest.TestCase):
         op = Op()
         a = OPS._computed(prepared, LV.LevelSettings(-16.0, 1.0, 12.0))["line"]
         b = OPS._computed(prepared, LV.LevelSettings(-14.0, 1.0, 12.0))["line"]
-        self.assertIn("levelled to -16 dB", a)
-        self.assertIn("levelled to -14 dB", b)
+        self.assertIn("to reach Podcast (-16)", a)
+        self.assertIn("to reach Video sites (-14)", b)
         self.assertIs(OPS._computed(prepared, LV.LevelSettings(-14.0, 1.0, 12.0)), OPS._STATE["computed"])   # kept
         self.assertEqual(op.target, "PODCAST")
 
@@ -153,6 +154,40 @@ class TestDialog(unittest.TestCase):
         OPS._draw_dialog(layout, Op())
         self.assertTrue(any("Select a sound strip" in c[2]["text"] for c in layout.named("label")))
 
+    def test_with_the_switch_off_the_dialog_says_the_strip_is_left_as_it_is(self):
+        _strips, prepared = _prepared(self.scene, 1)
+        OPS._STATE["prepared"] = prepared
+        layout = Layout()
+        op = Op()
+        op.raise_whole = False
+        OPS._draw_dialog(layout, op)
+        self.assertTrue(any("left as it is" in c[2]["text"] for c in layout.named("wrapped")))
+
+    def test_a_scope_that_is_not_read_yet_is_not_read_in_the_dialog(self):
+        _strips, prepared = _prepared(self.scene, 1)
+        OPS._STATE["prepared"] = prepared
+        op = Op()
+        op.scope = "EDIT"
+        with mock.patch.object(OPS, "_sounds", return_value=[object()]), \
+                mock.patch.object(OPS, "_unread", return_value=3000.0), \
+                mock.patch.object(OPS, "_prepare") as prepare:
+            OPS._scope_changed(op, types.SimpleNamespace())
+        prepare.assert_not_called()                                  # no reading inside a dialog (no Esc there)
+        self.assertIsNone(OPS._STATE["prepared"])
+        layout = Layout()
+        OPS._draw_dialog(layout, op)
+        said = [c[2]["text"] for c in layout.named("wrapped")]
+        self.assertTrue(any("Press Level Voice to read 50 min of sound" in t for t in said), said)
+        self.assertEqual(layout.named("operator"), [])
+
+    def test_a_scope_that_is_cached_is_prepared_at_once(self):
+        op = Op()
+        with mock.patch.object(OPS, "_sounds", return_value=[object()]), \
+                mock.patch.object(OPS, "_unread", return_value=0.0), \
+                mock.patch.object(OPS, "_prepare") as prepare:
+            OPS._scope_changed(op, types.SimpleNamespace())
+        prepare.assert_called_once()
+
     def test_the_target_entries_have_plain_names_numbers_and_icons(self):
         items = OPS._target_items()
         self.assertEqual([i[1] for i in items], ["Video sites (-14)", "Podcast (-16)", "Quiet (-20)"])
@@ -173,8 +208,8 @@ class TestExecute(unittest.TestCase):
 
     def setUp(self):
         self.scene = T.Scene()
-        OPS._STATE.update(prepared=None, key=None, computed=None, settings=None)
-        self.addCleanup(OPS._STATE.update, prepared=None, key=None, computed=None, settings=None)
+        OPS._clear_state()
+        self.addCleanup(OPS._clear_state)
         self.strips = [T.Strip(self.scene, "voice")]
         self.scene.sequence_editor = types.SimpleNamespace(meta_stack=[], strips=self.scene.strips, channels=None)
         for patcher in (mock.patch.object(OPS, "_scene", return_value=self.scene),
@@ -185,7 +220,8 @@ class TestExecute(unittest.TestCase):
 
     def _op(self):
         op = OPS.BFACW_OT_level_voice.__new__(OPS.BFACW_OT_level_voice)
-        op.scope, op.target, op.strength, op.max_boost = "SELECTED", "PODCAST", 100.0, 12.0
+        op.scope, op.target, op.strength, op.max_change, op.raise_whole = "SELECTED", "PODCAST", 100.0, 12.0, True
+        op.read_done = False
         op.report = lambda kind, text: self.reports.append((kind, text))
         return op
 
@@ -207,6 +243,7 @@ class TestExecute(unittest.TestCase):
     def test_strength_zero_changes_nothing_and_says_so(self):
         op = self._op()
         op.strength = 0.0
+        op.raise_whole = False
         self.assertEqual(self._execute(op), {'FINISHED'})
         self.assertTrue(any("Nothing to change" in text for _k, text in self.reports))
         self.assertEqual(T._curve(self.scene, self.strips[0]), None)
@@ -218,6 +255,53 @@ class TestExecute(unittest.TestCase):
         self.assertEqual(result, {'CANCELLED'})
         self.assertTrue(any(kind == {'WARNING'} and "volume keyframes of its own" in text for kind, text in self.reports))
         self.assertEqual(len(T._curve(self.scene, self.strips[0]).keyframe_points), 1)
+
+    def test_execute_reads_the_strips_again_and_never_uses_those_of_the_dialog(self):
+        _strips, old = _prepared_for(self.scene, self.strips)
+        OPS._STATE.update(prepared=old, key=("SELECTED", ("voice",)))
+        fresh = T.Strip(self.scene, "voice2")
+        self.strips[:] = [fresh]                                     # the strip of the dialog is gone (undo, a file load)
+        _s, prepared = _prepared_for(self.scene, self.strips)
+        with mock.patch.object(OPS, "_prepare", return_value=prepared) as prep:
+            self.assertEqual(self._op().execute(types.SimpleNamespace()), {'FINISHED'})
+        prep.assert_called_once()
+        self.assertEqual(T.LV.state(self.scene, fresh)[0], "ours")
+
+    def test_the_state_is_forgotten_on_a_file_load_or_an_undo(self):
+        _strips, prepared = _prepared_for(self.scene, self.strips)
+        OPS._STATE.update(prepared=prepared, key=("SELECTED", ("voice",)), reading=True, pending=5.0)
+        OPS._clear_state()
+        self.assertEqual((OPS._STATE["prepared"], OPS._STATE["key"], OPS._STATE["reading"], OPS._STATE["pending"]),
+                         (None, None, False, 0.0))
+
+    def test_a_second_start_while_a_read_runs_is_refused_in_one_line(self):
+        OPS._STATE["reading"] = True
+        self.addCleanup(OPS._STATE.update, reading=False)
+        op = self._op()
+        self.assertEqual(op.invoke(types.SimpleNamespace(window=object()), None), {'CANCELLED'})
+        self.assertIn("already reading", self.reports[-1][1])
+        read = OPS.BFACW_OT_level_voice_read.__new__(OPS.BFACW_OT_level_voice_read)
+        read.scope = "SELECTED"
+        read.report = lambda kind, text: self.reports.append((kind, text))
+        self.assertEqual(read.invoke(types.SimpleNamespace(window=object()), None), {'CANCELLED'})
+        self.assertEqual(len([r for r in self.reports if "already reading" in r[1]]), 2)
+
+    def test_after_a_read_that_failed_the_dialog_does_not_start_the_reader_again(self):
+        op = self._op()
+        op.read_done = True
+        started = []
+        OPS.bpy.ops = types.SimpleNamespace(bfacw=types.SimpleNamespace(level_voice_read=lambda *a, **k: started.append(1)))
+        self.addCleanup(setattr, OPS.bpy, "ops", types.SimpleNamespace())
+        _strips, prepared = _prepared_for(self.scene, self.strips)
+        wm = types.SimpleNamespace(invoke_props_dialog=lambda *a, **k: {'RUNNING_MODAL'})
+        with mock.patch.object(OPS, "_unread", return_value=999.0), mock.patch.object(OPS, "_prepare", return_value=prepared):
+            result = op.invoke(types.SimpleNamespace(window=object(), window_manager=wm), None)
+        self.assertEqual((result, started), ({'RUNNING_MODAL'}, []))
+        op.read_done = False                                         # without the flag the reader would start
+        OPS.bpy.ops.bfacw.level_voice_read = lambda *a, **k: started.append(1) or {'RUNNING_MODAL'}
+        with mock.patch.object(OPS, "_unread", return_value=999.0):
+            self.assertEqual(op.invoke(types.SimpleNamespace(window=object()), None), {'CANCELLED'})
+        self.assertEqual(started, [1])
 
     def test_remove_levelling_reports_and_a_second_press_says_none(self):
         self._execute(self._op())
@@ -255,7 +339,7 @@ class TestReader(unittest.TestCase):
         self.op._steps = pieces
         event = types.SimpleNamespace(type='TIMER')
         self.assertEqual(self.op.modal(self.context, event), {'FINISHED'})      # fast steps: all of them in one slice
-        self.assertEqual(self.opened, [{"scope": "SELECTED"}])
+        self.assertEqual(self.opened, [{"scope": "SELECTED", "read_done": True}])
         self.assertIsNone(self.op._steps)
 
     def test_esc_stops_and_nothing_opens(self):

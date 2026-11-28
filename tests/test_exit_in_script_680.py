@@ -282,5 +282,83 @@ class TestOneExecSite(unittest.TestCase):
         self.assertIn("asked to quit", out.getvalue())
 
 
+class TestReviewFixes(_Base):
+    """The review of #686: deferred check, assignment, stdin, notes, wording, released state."""
+
+    def test_check_is_finished_that_quits_answers_once(self):
+        code = "import bpy\nresult = {}\ndef check_is_finished():\n    exit()\n"
+        answer = bridge._execute_code(code, strict_json=False)
+        self.assertIsNotNone(answer.check_fn)
+        # What the poller (deferred_tool / long_jobs) does: call it on the timer, once.
+        first = answer.check_fn()
+        self.assertEqual(first["status"], "error")
+        self.assertIn(_QUIT_WORDS, first["message"])
+        self.assertEqual(self.run_code("result = {'alive': True}")["status"], "ok")
+
+    def test_check_is_finished_other_baseexceptions_and_normal_answers(self):
+        for body, expect in (("raise KeyboardInterrupt", "KeyboardInterrupt"),
+                             ("raise SystemExit(3)", "asked to quit")):
+            code = "def check_is_finished():\n    " + body + "\n"
+            first = bridge._execute_code(code, strict_json=False).check_fn()
+            self.assertEqual(first["status"], "error")
+            self.assertIn(expect, first["message"])
+        ok = bridge._execute_code("def check_is_finished():\n    return {'status': 'ok'}\n", strict_json=False)
+        self.assertEqual(ok.check_fn(), {"status": "ok"})
+        bad = bridge._execute_code("def check_is_finished():\n    raise ValueError('x')\n", strict_json=False)
+        with self.assertRaises(ValueError):          # an ordinary error stays the poller's to answer
+            bad.check_fn()
+
+    def test_assigned_callable_is_followed(self):
+        for code, what in (("import os\nq = os._exit\nq(0)\n", "os._exit"),
+                           ("import os as o\nq = o._exit\nr = q\nr(0)\n", "os._exit"),
+                           ("from os import abort\nq = abort\nq()\n", "os.abort"),
+                           ("import bpy\nq = bpy.ops.wm.quit_blender\nq()\n", "bpy.ops.wm.quit_blender")):
+            with self.subTest(code):
+                self.assertEqual(bridge._uncatchable_exit_calls(code), [what])
+        self.assertEqual(bridge._uncatchable_exit_calls("import os\nq = os.getcwd\nq()\n"), [])
+
+    def test_exit_does_not_close_stdin(self):
+        import io
+        fake = io.StringIO("input")
+        with mock.patch.object(sys, "stdin", fake):
+            for name in ("exit", "quit"):
+                response = self.run_code("print('x')\n{:s}()\n".format(name))
+                self.assertEqual(response["status"], "error")
+                self.assertFalse(fake.closed, name)
+            self.assertFalse(sys.stdin.closed)
+
+    def test_quit_answer_keeps_preflight_notes(self):
+        response = self.run_code("import bpy\nexit()\nx = bpy.context.selected_objects[0]\n")
+        self.assertEqual(response["status"], "error")
+        self.assertTrue(response.get("preflight_notes"), response)
+
+    def test_wording_for_non_systemexit(self):
+        for exc in ("KeyboardInterrupt", "GeneratorExit"):
+            message = self.run_code("raise " + exc + "\n")["message"]
+            self.assertIn("stop Coworker's bridge", message)
+            self.assertNotIn("end Blender", message)
+
+    def test_state_is_released_after_a_caught_quit(self):
+        """The real sandbox on a fake ``bpy.ops``: stdout, ``sys.exit`` and the operator factory are
+        all back after a caught quit."""
+        fake_ops = types.ModuleType("bpy.ops")
+        factory = lambda module, func: None            # noqa: E731
+        fake_ops._op_create_function = factory
+        fake_bpy = types.ModuleType("bpy")
+        fake_bpy.ops = fake_ops
+        out, exit_before = sys.stdout, sys.exit
+        with mock.patch.dict(sys.modules, {"bpy": fake_bpy, "bpy.ops": fake_ops}), \
+                mock.patch.object(sandbox, "WeakSandboxForLLM", self._real_sandbox):
+            for code in ("import bpy\nexit()\n", "import bpy\nraise KeyboardInterrupt\n"):
+                response = bridge._execute_code(code, strict_json=False).response
+                self.assertEqual(response["status"], "error")
+                self.assertIs(sys.stdout, out)
+                self.assertIs(sys.exit, exit_before)
+                self.assertIs(fake_ops._op_create_function, factory)
+
+
+TestReviewFixes._real_sandbox = sandbox.WeakSandboxForLLM
+
+
 if __name__ == "__main__":
     unittest.main()

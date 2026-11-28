@@ -474,8 +474,8 @@ def _uncatchable_exit_calls(code: str) -> list[str]:
     ``os._exit()`` and ``os.abort()`` end the process on the spot, and
     ``bpy.ops.wm.quit_blender()`` starts the quit; no ``except`` can stop them, so the script is
     refused before it runs.  (``exit()``, ``quit()``, ``sys.exit()`` and ``raise SystemExit`` can be
-    caught: see :func:`_run_model_code`.)  An AST walk that follows ``import os as o`` and
-    ``from os import _exit``; it does NOT see a call hidden behind ``getattr``, ``__import__``,
+    caught: see :func:`_run_model_code`.)  An AST walk that follows ``import os as o``,
+    ``from os import _exit`` and ``q = os._exit``; it does NOT see a call hidden behind ``getattr``, ``__import__``,
     ``eval`` or a name built from strings.  A script that does not parse returns ``[]``: running
     it reports the syntax error.
     """
@@ -484,55 +484,38 @@ def _uncatchable_exit_calls(code: str) -> list[str]:
         tree = ast.parse(code)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    os_names: set[str] = {"os"}
-    bpy_names: set[str] = {"bpy"}
-    bare: dict[str, str] = {}        # local name -> what it is: ``from os import _exit as stop``
+    refused = ("os._exit", "os.abort", "bpy.ops.wm.quit_blender")
+    names: dict[str, str] = {}          # local name -> what it stands for (``o`` -> ``os``)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "os":
-                    os_names.add(alias.asname or "os")
-                elif alias.name == "bpy":
-                    bpy_names.add(alias.asname or "bpy")
-        elif isinstance(node, ast.ImportFrom) and node.module == "os":
-            for alias in node.names:
-                if alias.name in ("_exit", "abort"):
-                    bare[alias.asname or alias.name] = "os." + alias.name
-        elif isinstance(node, ast.ImportFrom) and node.module == "bpy.ops.wm":
-            for alias in node.names:
-                if alias.name == "quit_blender":
-                    bare[alias.asname or alias.name] = "bpy.ops.wm.quit_blender"
-        elif isinstance(node, ast.ImportFrom) and node.module == "bpy":
-            for alias in node.names:
-                if alias.name == "ops":
-                    bpy_names.add(alias.asname or "ops")   # ``ops.wm.quit_blender()``
+            names.update((alias.asname, alias.name) for alias in node.names if alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.update((alias.asname or alias.name, node.module + "." + alias.name) for alias in node.names)
+
+    def full(node: ast.AST) -> str:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return ""
+        parts.append(node.id)
+        root, _dot, rest = ".".join(reversed(parts)).partition(".")
+        return names.get(root, root) + ("." + rest if rest else "")
+
+    # A plain assignment of a callable to a name (``q = os._exit`` / ``q(0)``), in source order.
+    for node in sorted((n for n in ast.walk(tree) if isinstance(n, ast.Assign)),
+                       key=lambda n: (n.lineno, n.col_offset)):
+        value = full(node.value)
+        for target in node.targets:
+            if value and isinstance(target, ast.Name):
+                names[target.id] = value
     found: list[str] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Name) and func.id in bare:
-            name = bare[func.id]
-        elif isinstance(func, ast.Attribute):
-            chain = [func.attr]
-            base = func.value
-            while isinstance(base, ast.Attribute):
-                chain.append(base.attr)
-                base = base.value
-            if not isinstance(base, ast.Name):
-                continue
-            chain.append(base.id)
-            chain.reverse()
-            if len(chain) == 2 and chain[0] in os_names and chain[1] in ("_exit", "abort"):
-                name = "os." + chain[1]
-            elif chain[-3:] == ["ops", "wm", "quit_blender"] and chain[0] in bpy_names:
-                name = "bpy.ops.wm.quit_blender"
-            else:
-                continue
-        else:
-            continue
-        if name not in found:
-            found.append(name)
+        if isinstance(node, ast.Call):
+            name = full(node.func)
+            if name in refused and name not in found:
+                found.append(name)
     return found
 
 
@@ -1021,12 +1004,42 @@ class _ScriptQuit(Exception):
     """Model code tried to end the program (``exit()``, ``sys.exit()``, ``KeyboardInterrupt``...); #680."""
 
 
+def _script_exit(code: object = None) -> None:
+    """The ``exit()`` / ``quit()`` a model script sees: raises ``SystemExit`` and closes nothing."""
+    raise SystemExit(code)
+
+
+def _guarded_check(check_fn: Callable[[], dict[str, object] | None]) -> Callable[[], dict[str, object] | None]:
+    """The model's own ``check_is_finished``: the poller calls it later on the server timer under
+    ``except Exception`` only, so a quit in it would end Blender (#680).  It answers with the error."""
+    import functools
+
+    @functools.wraps(check_fn)
+    def guarded() -> dict[str, object] | None:
+        try:
+            return check_fn()
+        except Exception:               # pylint: disable=broad-exception-caught
+            raise
+        except SystemExit:
+            return {"status": "error", "message": "The script asked to quit; that is not allowed: use "
+                    "return or an if instead. Blender keeps running."}
+        except BaseException as ex:     # pylint: disable=broad-exception-caught
+            return {"status": "error", "message": "The script raised {:s}, which would stop Coworker's "
+                    "bridge; that is not allowed: use return or an if instead. Blender keeps "
+                    "running.".format(type(ex).__name__)}
+    return guarded
+
+
 def _run_model_code(code: str, namespace: dict[str, object]) -> None:
     """``exec`` the model's *code*; anything that is not an ``Exception`` (``SystemExit`` from
     ``exit()`` / ``quit()`` / ``sys.exit()``, ``KeyboardInterrupt``, ...) becomes a
     :class:`_ScriptQuit`, so it comes back as an ordinary tool error and Blender keeps running (#680).
     Only the script's own execution is wrapped: a Ctrl+C or quit that reaches Blender outside it is
     untouched."""
+    # Python's own ``exit`` / ``quit`` close ``sys.stdin`` before they raise: the script gets ones
+    # that only raise, so the session's stdin stays open.
+    namespace.setdefault("exit", _script_exit)
+    namespace.setdefault("quit", _script_exit)
     try:
         exec(code, namespace)       # pylint: disable=exec-used
     except Exception:               # pylint: disable=broad-exception-caught
@@ -1038,8 +1051,8 @@ def _run_model_code(code: str, namespace: dict[str, object]) -> None:
         ) from None
     except BaseException as ex:     # pylint: disable=broad-exception-caught
         raise _ScriptQuit(
-            "The script raised {:s}, which would end Blender; that is not allowed: use return or an "
-            "if instead. Blender keeps running.".format(type(ex).__name__)
+            "The script raised {:s}, which would stop Coworker's bridge; that is not allowed: use "
+            "return or an if instead. Blender keeps running.".format(type(ex).__name__)
         ) from None
 
 
@@ -1193,6 +1206,8 @@ def _execute_code(
         except _ScriptQuit as _quit:
             # #680: a failed script like any other (the loop undoes it the same way), with a short answer.
             response = {"status": "error", "message": str(_quit)}
+            if preflight_notes:
+                response["preflight_notes"] = list(preflight_notes)
             if captured.stdout:
                 response["stdout"] = captured.stdout
             if captured.stderr:
@@ -1376,6 +1391,8 @@ def _execute_code(
     check_fn_raw = namespace.get("check_is_finished")
     if check_fn_raw is not None and callable(check_fn_raw):
         check_fn: Callable[[], dict[str, object] | None] = check_fn_raw
+        if not is_toolcode:
+            check_fn = _guarded_check(check_fn)         # #680: its exit() would end Blender on the timer
         response = {}
         if captured.stdout:
             response["stdout"] = captured.stdout

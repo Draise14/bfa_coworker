@@ -661,15 +661,32 @@ def layout_id(text: Any) -> str:
 
 
 def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False, pan_x: Any = None,
-                        pan_y: Any = None, zoom: Any = None, key: bool = False) -> dict[str, Any]:
+                        pan_y: Any = None, zoom: Any = None, key: bool = False, zoom_to: Any = "",
+                        punch_in: bool = False) -> dict[str, Any]:
     """``reframe_strips`` (MCP): the operators' work without a UI, one undo step.  *layout* ``""`` with
     *swap* only swaps; both builds the layout, then swaps; neither answers each strip's current layout.
     *pan_x*, *pan_y*, *zoom* (Frame Inside, #625) set the picture's framing inside each split part named, after
-    the layout and the swap; *key* keys it at the current frame."""
+    the layout and the swap; *key* keys it at the current frame.  *zoom_to* (#542) is a region: after those
+    steps each strip is zoomed into it (with *zoom* as the factor, 2 when not given; keyed over the strip when
+    *punch_in*); it cannot be combined with *pan_x*, *pan_y* or *key*."""
     wanted = layout_id(layout) if str(layout or "").strip() else ""
     if str(layout or "").strip() and not wanted:
         return {"status": "error", "message": "Unknown layout '{!s}'. Use one of: {:s}.".format(
             layout, ", ".join(rl.buildable()))}
+    from . import reframe_zoom
+    region = reframe_zoom.region_id(zoom_to)
+    if str(zoom_to or "").strip() and not region:
+        return {"status": "error", "message": "Unknown zoom_to '{!s}'. Use one of: centre, top_left, top_right, "
+                                              "bottom_left, bottom_right.".format(zoom_to)}
+    zoom_factor = 2.0
+    if region and zoom is not None:
+        try:
+            zoom_factor = float(zoom)
+        except (TypeError, ValueError):
+            zoom_factor = 0.0
+        if not 1.0 < zoom_factor <= 4.0:
+            return {"status": "error", "message": "With zoom_to, zoom is the factor: more than 1 and up to 4 "
+                                                  "(1.5 and 2 are the presets; 2 when not given)."}
     scene = _wand._tool_scene()  # pylint: disable=protected-access
     if scene is None or scene.sequence_editor is None:
         return {"status": "error", "message": "The Sequencer's scene has no strips"}
@@ -680,7 +697,14 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
         return {"status": "nothing", "message": "No strips named and none selected: name the movie, image or scene "
                                                  "strips (strips=[...])", "scene": scene.name}
     inside = {k: float(v) for k, v in (("x", pan_x), ("y", pan_y), ("zoom", zoom)) if v is not None}
-    if not wanted and not swap and not inside and not key:            # read mode: what layout the strips are in
+    if region and (pan_x is not None or pan_y is not None or key):
+        return {"status": "error", "message": "zoom_to zooms into a region and cannot be combined with pan_x, pan_y or "
+                                              "key (those frame the picture inside a split's part). Use one or the other."}
+    if region:
+        inside = {}
+    elif punch_in:
+        return {"status": "error", "message": "punch_in goes with zoom_to (a region to zoom into)."}
+    if not wanted and not swap and not inside and not key and not region:   # read mode: what layout the strips are in
         found = ra.layouts_of(scene, _level_strips(scene), names, BlenderBackend(scene))
         text = ", ".join("{:s}: {:s}".format(n, row["layout"] or "none") for n, row in found.items())
         return {"status": "ok", "message": text or "No movie, image or scene strip among them",
@@ -707,6 +731,18 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
             out["status"] = framed["status"]
         if framed.get("skipped"):
             out["skipped"] = list(out.get("skipped", [])) + framed["skipped"]
+    if region and out["status"] == "ok":
+        by_name = {s.name: s for s in _level_strips(scene)}
+        zoomed = reframe_zoom.zoom_strips(scene, [by_name[n] for n in names if n in by_name], region, zoom_factor,
+                                          bool(punch_in))
+        out["zoomed"] = zoomed["done"]
+        if zoomed["skipped"]:
+            out["skipped"] = list(out.get("skipped") or []) + zoomed["skipped"]
+        out["message"] = (out["message"] + ". " if out.get("message") else "") + zoomed["message"]
+        if zoomed["done"]:
+            out["changed"] = sorted(set(out.get("changed") or []) | set(zoomed["done"]))
+        elif not wanted and not swap:
+            out["status"] = "nothing"
     if out["status"] == "ok" and (out.get("changed") or out.get("swapped") or out.get("framed")):
         _wand._push_undo("Reframe")  # pylint: disable=protected-access
     out["scene"] = scene.name

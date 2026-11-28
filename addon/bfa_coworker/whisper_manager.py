@@ -163,8 +163,13 @@ MODEL_PRESETS: tuple[ModelPreset, ...] = (
 )
 DEFAULT_MODEL = {"cpu": "small", "cuda12": "large-v3-turbo"}
 
-# The one-time CUDA start on a machine took 31.8 s in the spike; later starts ~1.5 s.
+# The one-time CUDA start on a machine took 31.8 s in the spike; later starts ~1.5 s.  What the start usually
+# takes (the status says "still loading" past it), not a limit: a server whose process is alive is still
+# reading its model (a slow or busy disk took minutes, #693) and is waited for up to READY_HARD_CAP.
 _READY_TIMEOUT = {"cpu": 90.0, "cuda12": 240.0}
+_LOADING_NOTE_S = 5.0
+# The most the wait for a living server goes on (as llm_manager._READY_HARD_CAP does for the chat model).
+READY_HARD_CAP = 15.0 * 60.0
 
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -695,8 +700,19 @@ def _wait_ready_thread(proc: Any, port: int, build: str, model: str, t0: float) 
             _set(starting=False, error="Waiting for whisper-server failed: {:s}".format(str(ex)))
 
 
-def _wait_ready(proc: Any, port: int, build: str, model: str, t0: float) -> None:
-    timeout = _READY_TIMEOUT.get(build, 90.0)
+def _last_log_line() -> str:
+    lines = [ln.strip() for ln in log_tail(30).splitlines() if ln.strip()]
+    return lines[-1][:200] if lines else ""
+
+
+def _wait_ready(proc: Any, port: int, build: str, model: str, t0: float,
+                hard_cap: float | None = None) -> None:
+    """Wait for whisper-server to answer (#693): a process that is alive is still loading its model, so it is
+    waited for, with the status saying so, up to *hard_cap* (:data:`READY_HARD_CAP`); one that exited fails at
+    once, with the last line of its log."""
+    cap = READY_HARD_CAP if hard_cap is None else float(hard_cap)
+    usual = _READY_TIMEOUT.get(build, 90.0)
+    last_note = last_print = t0
     while True:
         with _lock:
             if _state.proc is not proc:
@@ -710,18 +726,33 @@ def _wait_ready(proc: Any, port: int, build: str, model: str, t0: float) -> None
             return
         if proc.poll() is not None:
             tail = log_tail()
-            msg = "whisper-server stopped while starting (exit code {:d})".format(proc.returncode)
-            if tail:
-                msg += ":\n" + tail
+            last = _last_log_line()
+            msg = "whisper-server stopped while starting (exit code {:d}){:s}".format(
+                proc.returncode, ". Its last log line: " + last if last else "")
+            if tail and tail.strip() != last:
+                msg += "\n" + tail
             _set(starting=False, ready=False, proc=None, port=0, error=msg, status_text="Stopped: start failed")
             _process_guard.forget(getattr(proc, "pid", None))
             print("[Coworker] {:s}".format(msg))
             return
-        if time.monotonic() - t0 > timeout:
-            _set(error="whisper-server did not answer within {:.0f} s".format(timeout))
+        now = time.monotonic()
+        if now - t0 > cap:
+            last = _last_log_line()
+            _set(error="whisper-server was still loading the speech model after {:s} and was stopped{:s}".format(
+                "{:.0f} minutes".format(cap / 60.0) if cap >= 120 else "{:.0f} s".format(cap),
+                " (last log line: {:s})".format(last) if last else ""))
             _terminate(proc)
             _set(starting=False, ready=False, proc=None, port=0, status_text="Stopped: start timed out")
             return
+        if now - t0 > _LOADING_NOTE_S and now - last_note >= 1.0:
+            last_note = now
+            with _lock:
+                if _state.proc is proc and _state.starting:
+                    _state.status_text = "Starting the speech model: still loading, {:d} s".format(int(now - t0))
+            if now - last_print >= 30.0 and now - t0 > usual:
+                last_print = now
+                print("[Coworker] whisper-server is still loading the model ({:.0f} s so far; log: {:s})".format(
+                    now - t0, _last_log_line() or "empty"))
         time.sleep(0.25)
 
 

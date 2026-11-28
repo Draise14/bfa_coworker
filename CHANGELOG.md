@@ -70,6 +70,7 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **A queued wand keeps the chat's mode; Restart starts a crashed Local server (#670, #678).** A server you stopped yourself stays off.
 - **The build stops instead of using the wrong Python (#683, #687)** and checks the zip's package tags (for people who build the add-on).
 - **On a Mac the Local server starts or says why not (#684, #690).** macOS gets llama.cpp b10268 (the pinned b10154 could not start on Apple Silicon with macOS 15 or older); Windows and Linux keep b10154. Nothing in it was run on a Mac.
+- **Transcribing a long video on a slow disk keeps its work and no longer looks dead (#693).** The sound is read in slices of 2 to 30 seconds sized to the disk, with a progress line ("Reading the sound: 12:30 of 2:12:48") and Esc between slices; the wait for the speech server follows the server (still loading: it waits and says so, up to 15 minutes; exited: it fails at once with its last log line); a failure keeps the read sound (about 115 MB per hour of video, in the add-on's `sound_cache` folder, cleaned after 7 days or over 2 GB) and the pieces already transcribed, so Auto Captions again carries on where it stopped; and the message begins with what went wrong and what to do. A cold slow disk was not reproduced here (see the pull request).
 
 ### Known issues
 

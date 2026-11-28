@@ -45,15 +45,16 @@ __all__ = (
     "strip_timing",
     "transcribe_pieces",
     "transcribe_strip",
+    "failure_message",
     "was_stopped",
 )
 
 import os
-import tempfile
 import threading
 import time
 from typing import Any, Callable
 
+from . import speech_cache
 from . import transcripts
 from . import whisper_manager
 
@@ -69,6 +70,8 @@ _jobs: dict[tuple[str, str, str], "_Job"] = {}
 # Held while a worker checks "stopped?" and starts whisper-server, and while stop_jobs stops
 # it: a Stop can't fall between the two and leave a server started after it (#516).
 _start_lock = threading.Lock()
+# How many jobs use a kept sound (key -> count, under _jobs_lock): the last one out removes it (#693).
+_sound_users: dict[str, int] = {}
 STOPPED = "Stopped before it finished; nothing was saved."
 
 # Who waits for a transcription (#522): a chat's turn ("chat:" + its tag; the bridge says which
@@ -246,7 +249,17 @@ def strip_timing(scene: Any, strip: Any) -> dict[str, float]:
 
 
 WAV_RATE = 16000            # what whisper takes: 16 kHz mono 16-bit PCM
-PIECE_S = 300.0             # read 5 minutes at a time: memory doesn't grow with the length of the file
+# #693: one read is one blocking call into Blender's sound library, and the window can't repaint or take Esc
+# while it runs (5 minutes at a time froze it for 68 to 316 s on a slow disk).  The planned pieces
+# (PIECE_S, 30 s) are read in slices whose length follows how long the last call took, so each call lasts about
+# CALL_TARGET_S: short slices (down to SLICE_MIN_S) where the disk is slow, long ones (up to SLICE_MAX_S) where
+# it is fast, where every slice costs a seek.  PIECE_PAUSE_S after each gives the main thread the lock.
+PIECE_S = 30.0
+SLICE_START_S = 8.0
+SLICE_MIN_S = 2.0
+SLICE_MAX_S = 30.0
+CALL_TARGET_S = 0.6
+PIECE_PAUSE_S = 0.002
 _RESAMPLE_QUALITY = 2       # aud's resampler: 0 fastest .. 3 best
 
 
@@ -295,7 +308,7 @@ def _pcm16(samples: Any, frames: int) -> bytes:
     return mono.astype("<i2").tobytes()
 
 
-def _write_wav(media: str, out: str, stop: Any = None) -> None:
+def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float, float], None] | None = None) -> None:
     """The whole media file as a 16 kHz mono 16-bit WAV, for whisper (#520).
 
     Blender's audaspace reads the file (no ffmpeg of our own) and converts it in the reader
@@ -305,7 +318,12 @@ def _write_wav(media: str, out: str, stop: Any = None) -> None:
     files, FLAC / MP3 / Ogg / AAC, and some MP4s -- on 5.2 to 5.4 alike.
 
     *stop* (a ``threading.Event``, #522): set, the next piece isn't read (``_Stopped``), so a
-    long file stops within one piece; the caller removes the partial WAV."""
+    long file stops within one piece; the caller removes the partial WAV.
+
+    *progress* ``(seconds read, seconds in all)`` after each slice (#693; the total is 0 when Blender
+    doesn't know the length).  A slice is a few seconds, sized so that one call into Blender lasts about
+    :data:`CALL_TARGET_S`, with a short pause after it (:data:`PIECE_PAUSE_S`): the window repaints and takes Esc
+    between slices.  Stop is looked at before each slice."""
     import wave
     import aud  # pylint: disable=import-error,import-outside-toplevel
     name = os.path.basename(media)
@@ -318,12 +336,36 @@ def _write_wav(media: str, out: str, stop: Any = None) -> None:
             wav.setnchannels(1)
             wav.setsampwidth(2)
             wav.setframerate(WAV_RATE)
+            total_s = (int(getattr(src, "length", 0) or 0) / float(specs[0])) if float(specs[0]) > 0 else 0.0
+            size = SLICE_START_S
             for start, end, frames in pieces:
-                if stop is not None and stop.is_set():
-                    raise _Stopped()
-                part = src if start <= 0.0 and end < 0.0 else src.limit(start, end)
-                wav.writeframes(_pcm16(part.rechannel(aud.CHANNELS_MONO).resample(WAV_RATE, _RESAMPLE_QUALITY).data(),
-                                       frames))
+                pos = start
+                while True:
+                    if stop is not None and stop.is_set():
+                        raise _Stopped()
+                    size = max(SLICE_MIN_S, min(SLICE_MAX_S, size))
+                    sub_end = pos + size
+                    if end >= 0.0:
+                        last = sub_end >= end - 0.25 * size
+                        cut, out_frames = (end, int(round(end * WAV_RATE)) - int(round(pos * WAV_RATE))) if last else (
+                            sub_end, int(round(sub_end * WAV_RATE)) - int(round(pos * WAV_RATE)))
+                    else:
+                        last = total_s <= 0.0 or sub_end >= total_s - 0.25 * size
+                        cut, out_frames = (-1.0, -1) if last else (
+                            sub_end, int(round(sub_end * WAV_RATE)) - int(round(pos * WAV_RATE)))
+                    t_call = time.perf_counter()
+                    part = src if pos <= 0.0 and cut < 0.0 else src.limit(pos, cut)
+                    wav.writeframes(_pcm16(part.rechannel(aud.CHANNELS_MONO).resample(WAV_RATE, _RESAMPLE_QUALITY).data(),
+                                           out_frames))
+                    took = time.perf_counter() - t_call
+                    if progress is not None:
+                        progress(cut if cut >= 0.0 else max(total_s, pos), total_s)
+                    if PIECE_PAUSE_S > 0:
+                        time.sleep(PIECE_PAUSE_S)
+                    if last:
+                        break
+                    size *= max(0.5, min(2.0, CALL_TARGET_S / max(took, 0.02)))
+                    pos = cut
     except _Stopped:
         raise
     except Exception as ex:  # pylint: disable=broad-exception-caught
@@ -410,6 +452,7 @@ class _Job:
         self.progress: float | None = None      # pieces done / pieces (None: one piece, or not there yet)
         self.progress_text = ""
         self.progress_short = ""                # "piece 3 of 26"
+        self.kept = ""                          # #693: what a failure left for the next try ("" = nothing)
 
     def progress_state(self) -> tuple[float | None, str, str]:
         return self.progress, self.progress_text, self.progress_short
@@ -457,7 +500,8 @@ def _detected_language(vj: dict[str, Any]) -> str:
 
 def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: str = "", media: str = "",
                       progress: Callable[[int, int, str], None] | None = None, stop: Any = None,
-                      build_label: str = "", version: str = "") -> dict[str, Any]:
+                      build_label: str = "", version: str = "",
+                      store: "speech_cache.PieceStore | None" = None) -> dict[str, Any]:
     """The transcript of the 16 kHz mono *wav* on the running whisper-server, in pieces (#540).
 
     The pieces (:func:`speech_pieces.plan_pieces`, cut in pauses, two whisper windows at
@@ -470,7 +514,9 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
     speech and kept for the rest.  A WAV it can't read is sent whole, as before.
 
     *progress* ``(n, m, text)`` before piece *n* of *m*; *stop* (an Event) set: ``_Stopped``
-    before the next piece.  Nothing is written here."""
+    before the next piece.  *store* (#693): every piece's answer is kept as soon as it is in, and a
+    piece the store already has (same number and span) isn't sent again, so a retry after a failure
+    carries on where it stopped.  No transcript is written here."""
     from . import speech_pieces as sp
     env = sp.wav_envelope(wav, stop=stop)
     if stop is not None and stop.is_set():
@@ -487,7 +533,7 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
     lang = p["language"]
     parts: list[tuple[float, float | None, dict[str, Any]]] = []
     failed: list[list[Any]] = []
-    no_speech = retried = 0
+    no_speech = retried = reused = 0
     for n, (a, b) in enumerate(pieces, 1):
         if stop is not None and stop.is_set():
             raise _Stopped()
@@ -499,26 +545,41 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
             continue
         if db is not None:
             sa, sb = sp.speech_span(db, a, b, hop, quiet)
-            path = "{:s}.p{:d}.16k.wav".format(wav[:-len(".16k.wav")] if wav.endswith(".16k.wav") else wav, n)
-            length: float | None = sp.write_piece(wav, path, sa, sb)
+            length: float | None = None
         else:
-            sa, path, length = 0.0, wav, None
-        try:
-            vj = whisper_manager.transcribe_wav(path, lang, prompt, extra=whisper_manager.piece_fields(prompt))
-            why = _loops(vj, length)
-            if why:
-                retried += 1
-                print("[Coworker] transcription: piece {:d} of {:d} loops ({:s}); trying again".format(n, m, why))
-                if stop is not None and stop.is_set():
-                    raise _Stopped()
-                vj = whisper_manager.transcribe_wav(path, lang, "", extra=whisper_manager.piece_fields(retry=True))
+            sa, sb, length = 0.0, -1.0, None
+        rec = store.get(n, a, b) if (store is not None and db is not None) else None
+        if rec is not None:
+            sa, length, vj, why = float(rec["sa"]), rec.get("length"), rec.get("vj"), str(rec.get("why") or "")
+            retried += 1 if rec.get("retried") else 0
+            reused += 1
+        else:
+            if db is not None:
+                path = "{:s}.{:x}.p{:d}.16k.wav".format(
+                    wav[:-len(".16k.wav")] if wav.endswith(".16k.wav") else wav, threading.get_ident(), n)
+                length = sp.write_piece(wav, path, sa, sb)
+            else:
+                path = wav
+            did_retry = False
+            try:
+                vj = whisper_manager.transcribe_wav(path, lang, prompt, extra=whisper_manager.piece_fields(prompt))
                 why = _loops(vj, length)
-        finally:
-            if path != wav:
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+                if why:
+                    retried += 1
+                    did_retry = True
+                    print("[Coworker] transcription: piece {:d} of {:d} loops ({:s}); trying again".format(n, m, why))
+                    if stop is not None and stop.is_set():
+                        raise _Stopped()
+                    vj = whisper_manager.transcribe_wav(path, lang, "", extra=whisper_manager.piece_fields(retry=True))
+                    why = _loops(vj, length)
+            finally:
+                if path != wav:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+            if store is not None and db is not None:
+                store.put(n, a, b, sa, length, vj, why, did_retry)
         if why:
             failed.append([round(a, 3), round(b if b >= 0 else total, 3), why])
             continue
@@ -532,22 +593,79 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
                                         version=version, language=p["language"])
     if db is not None:
         doc["words"] = sp.refine_words(transcripts.words(doc), db, hop, quiet)
+    if reused:
+        print("[Coworker] transcription: {:d} of {:d} pieces came from the earlier try".format(reused, m))
     engine = doc.setdefault("engine", {})
     engine["pieces"] = {"scheme": transcripts.PIECES_SCHEME, "count": m, "sent": len(parts) + len(failed),
                         "no_speech": no_speech, "retried": retried, "failed": failed}
     return doc
 
 
+def _wait_for_server(job: _Job) -> None:
+    """Wait for the speech server to answer (#693): as long as its process lives it is still loading the model
+    (a cold disk can take minutes), and the status says so; it ends at once when the process exits (its log line
+    is in the error) and at the named limit (:data:`whisper_manager.READY_HARD_CAP`)."""
+    while not whisper_manager.wait_ready(timeout=1.0):
+        st = whisper_manager.get_state()
+        if job.stopped.is_set():
+            raise _Stopped()
+        if st.ready:
+            return          # it answered just after the last wait ended (seen live: "did not start" at 237.8 s)
+        if not st.starting:
+            raise RuntimeError(st.error or "whisper-server did not start")
+        _note(job, st.status_text or "Starting whisper-server")
+
+
+def _settings_text(p: dict[str, Any], prompt: str) -> str:
+    """What changes a piece's answer (the key of the kept pieces)."""
+    return "|".join((p["model"], str(p["language"]), prompt, str(transcripts.PIECES_SCHEME)))
+
+
 def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], settings: dict[str, Any],
           blend_path: str, prompt: str) -> None:
-    # Per job: one that was stopped may still be writing its WAV while the next one starts (#516).
-    wav = os.path.join(tempfile.gettempdir(), "bfa_coworker_speech", "{:s}.{:x}.16k.wav".format(key, id(job)))
     job.local = p["route"] != "remote"
     stops = None
+    base: Any = None
+    skey = ""
+    wav = ""
+    part = ""
+    store: speech_cache.PieceStore | None = None
+    done = False
     try:
-        os.makedirs(os.path.dirname(wav), exist_ok=True)
-        _note(job, "Reading the sound of {:s}".format(os.path.basename(media)))
-        _write_wav(media, wav, stop=job.stopped)
+        # #693: the read sound lives in the add-on's cache folder, keyed by the file's path, size and time, and
+        # stays when the transcription fails after it: a retry finds it (and the pieces already transcribed).
+        # Per job: the part file; one that was stopped may still be writing while the next one starts (#516).
+        base = speech_cache.root(whisper_manager.data_dir())
+        # "<media key>.<path, size, time key>": the first part is what the transcript is cached by, the second
+        # says which read of the file this is (a file replaced under the same name is another sound).
+        skey = "{:s}.{:s}".format(key, speech_cache.sound_key(media))
+        with _jobs_lock:
+            _sound_users[skey] = _sound_users.get(skey, 0) + 1
+        store = speech_cache.PieceStore(base, skey, _settings_text(p, prompt))
+        found = speech_cache.reusable(base, skey)
+        if found is not None:
+            wav = str(found)
+            _note(job, "Using the sound of {:s} read before".format(os.path.basename(media)))
+        else:
+            part = str(speech_cache.part_path(base, skey, "{:x}".format(id(job))))
+            name = os.path.basename(media)
+            _note(job, "Reading the sound of {:s}".format(name))
+            last = [0.0]
+
+            def reading(seconds: float, total: float) -> None:
+                now = time.monotonic()
+                if now - last[0] < 0.5 and seconds < total:
+                    return
+                last[0] = now
+                _note(job, "Reading the sound: {:s} of {:s}".format(_clock_text(seconds), _clock_text(total))
+                      if total > 0 else "Reading the sound of {:s}: {:s}".format(name, _clock_text(seconds)))
+
+            _write_wav(media, part, stop=job.stopped, progress=reading)
+            if job.stopped.is_set():
+                raise _Stopped()
+            wav = str(speech_cache.keep(base, skey, part))
+            part = ""
+            speech_cache.cleanup(base, protect=wav)
         if job.stopped.is_set():
             raise _Stopped()
         if p["route"] == "remote":
@@ -565,8 +683,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             stops = whisper_manager.stop_count()
             if not whisper_manager.is_ready():
                 _note(job, whisper_manager.get_state().status_text or "Starting whisper-server")
-                if not whisper_manager.wait_ready(timeout=300.0):
-                    raise RuntimeError(whisper_manager.get_state().error or "whisper-server did not start")
+                _wait_for_server(job)
             label = whisper_manager.BUILD_LABELS.get(p["build"], p["build"])
             _note(job, "Transcribing with {:s} ({:s})".format(p["model"], label))
 
@@ -577,7 +694,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
 
             info = whisper_manager.build_info(p["build"])
             doc = transcribe_pieces(wav, key, size, p, prompt, media=media, progress=progress, stop=job.stopped,
-                                    build_label=label, version=str(info.get("tag", "")))
+                                    build_label=label, version=str(info.get("tag", "")), store=store)
         if job.stopped.is_set():
             raise _Stopped()
         lang = p["language"] if p["language"] != "auto" else (doc.get("language") or "auto")
@@ -592,6 +709,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             except (OSError, ValueError):
                 pass
         job.doc, job.path = doc, str(path)
+        done = True
     except Exception as ex:  # pylint: disable=broad-exception-caught
         job.error = str(ex) or type(ex).__name__
         # #499: the server was stopped while this job used it (Stop in the Speech tab): say so
@@ -603,11 +721,60 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             job.error = STOPPED
     finally:
         job.seconds = time.monotonic() - job.t0
-        try:
-            os.remove(wav)
-        except OSError:
-            pass
+        if part:
+            try:
+                os.remove(part)         # a half-written read is never kept
+            except OSError:
+                pass
+        with _jobs_lock:
+            if skey:
+                left = _sound_users.get(skey, 1) - 1
+                if left > 0:
+                    _sound_users[skey] = left
+                else:
+                    _sound_users.pop(skey, None)
+            else:
+                left = 0
+        if base is not None and wav and os.path.isfile(wav):
+            if left > 0:
+                pass                                        # another job still reads it
+            elif done:
+                speech_cache.drop(base, skey, store)        # the transcript is stored: the sound isn't needed
+            elif not job.stopped.is_set() and job.error != STOPPED:
+                pieces = store.count() if store is not None else 0
+                job.kept = "the sound is kept{:s}".format(
+                    " and {:d} finished piece{:s}".format(pieces, "" if pieces == 1 else "s") if pieces else "")
+            else:
+                speech_cache.drop(base, skey, store)        # a Stop saves nothing
+        if base is not None:
+            try:
+                speech_cache.cleanup(base, protect=wav if job.kept else None)
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
         job.done.set()
+
+
+def failure_message(name: str, error: str, kept: str = "") -> str:
+    """What the artist reads when a transcription failed (#693): what went wrong and what to do first, the
+    detail (a log's lines) last.  *error*: the cause; *kept*: what the failed try left for the next one."""
+    lines = [ln.strip() for ln in str(error or "").strip().splitlines() if ln.strip()]
+    head = (lines[0] if lines else "no result").rstrip(".:")
+    low = head.lower()
+    died = "whisper-server" not in low and any(k in low for k in ("winerror", "urlopen", "connection", "timed out"))
+    if died:
+        head = "The speech server stopped answering ({:s})".format(head)       # a socket's own words alone say little
+        todo = "Try again: the speech server is started again by itself."
+    elif "whisper-server" in low or "speech server" in low or "speech model" in low:
+        todo = ("Check that the speech model and server are downloaded (Preferences > Add-ons > Coworker > Speech), "
+                "then try again.")
+    elif "could not read the sound" in low or "has no sound" in low:
+        todo = "Check that the file has an audio track, or use a WAV, FLAC or MP3 of it."
+    else:
+        todo = "Try again."
+    if kept:
+        todo += " Nothing is lost: {:s}, so the next try carries on from there.".format(kept)
+    detail = " Detail: " + " | ".join(lines[1:6]) if len(lines) > 1 else ""
+    return "Transcribing '{:s}' failed: {:s}. What to do: {:s}{:s}".format(name, head, todo, detail)
 
 
 def _prefs() -> Any:
@@ -686,7 +853,7 @@ def transcribe_strip(strip: str, language: str = "", limit: int = DEFAULT_LIMIT,
         if job.error == whisper_manager.STOPPED:        # Stop pressed: no socket error text (#499)
             return _error(whisper_manager.STOPPED)
         if job.error or job.doc is None:
-            return _error("Transcribing '{:s}' failed: {:s}".format(name, job.error or "no result"))
+            return _error(failure_message(name, job.error, job.kept))
         return shape_result(job.doc, timing, name, limit, offset, cached=False, path=job.path, seconds=job.seconds)
 
     check_is_finished.job_kind = JOB_KIND  # type: ignore[attr-defined]

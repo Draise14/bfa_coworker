@@ -880,6 +880,23 @@ class TestCaptionStrips(_OpsCase):
         self.assertEqual(flags["stopped"], 0, "nothing else to stop")
         self.assertEqual(_STATE["undo"], [])
 
+    def test_a_failed_transcription_leads_with_the_cause_not_with_not_transcribed_yet(self):
+        """#693: the failure's own message (what went wrong, what to do) comes first; "hasn't been
+        transcribed yet: ask Coworker to transcribe it" is only its consequence and is left out."""
+        flags, timers, _lj = self._speech_stand_ins(background=False)
+        _clip(self.scene)
+        ctx, calls = self._window()
+        op, reports = self._operator()
+        self.assertEqual(op.execute(ctx), {'RUNNING_MODAL'})
+        flags["answer"] = {"status": "error", "message": "Transcribing 'a' failed: whisper-server did not answer. "
+                                                         "What to do: try again."}
+        self.assertIsNone(timers[0]())
+        self.assertEqual(op.modal(ctx, SimpleNamespace(type='TIMER', value='NOTHING')), {'CANCELLED'})
+        self.assertEqual(reports[-1][0], 'ERROR')
+        self.assertTrue(reports[-1][1].startswith("Auto Captions: Transcribing 'a' failed: whisper-server did not answer"),
+                        reports[-1][1])
+        self.assertNotIn("ask Coworker to transcribe it", reports[-1][1])
+
     def test_a_file_load_ends_the_wait_without_captions(self):
         flags, timers, _lj = self._speech_stand_ins(background=False)
         _clip(self.scene)

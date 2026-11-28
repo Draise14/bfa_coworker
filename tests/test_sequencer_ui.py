@@ -229,6 +229,27 @@ class TestCaptionsPolls(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(messages, ["Select a sound or movie strip first"])
 
+    def test_541_a_selected_meta_strip_is_named_in_the_poll_message(self):
+        cls = self.ops.BFACW_OT_auto_captions
+        scene = C._Scene()
+        scene.sequence_editor.strips.append(C._Strip("Meta", "META", 1, 1, 100, select=True))
+        ok, messages = self._poll(cls, _ctx(scene, workspace=None))
+        self.assertFalse(ok)
+        self.assertIn("meta strip", messages[0])
+        self.assertIn("UnMeta Strip", messages[0])
+        self.assertNotIn("Tab", messages[0])
+
+    def test_541_a_media_strip_inside_an_opened_meta_does_not_open_the_poll(self):
+        cls = self.ops.BFACW_OT_auto_captions
+        scene = C._Scene()
+        scene.sequence_editor.strips.append(C._Strip("Meta", "META", 1, 1, 100, select=True))
+        scene.sequence_editor.meta_stack = [scene.sequence_editor.strips[0]]
+        inner = C._Strip("Inner", "SOUND", 2, 1, 50, select=True)
+        scene.sequence_editor.meta_stack[0].strips = [inner]       # only reachable through the opened meta
+        ok, messages = self._poll(cls, _ctx(scene, workspace=None))
+        self.assertFalse(ok)
+        self.assertIn("UnMeta Strip", messages[0])
+
     def test_export_srt(self):
         cls = self.ops.BFACW_OT_captions_export_srt
         for name, ctx, message in _states():

@@ -35,6 +35,8 @@ def register(mcp: FastMCP) -> None:
         pan_y: float | None = None,
         zoom: float | None = None,
         key: bool = False,
+        zoom_to: str = "",
+        punch_in: bool = False,
     ) -> dict[str, object]:
         """
         Change the vertical layout of movie, image or scene strips (Reframe), one undo step.
@@ -64,16 +66,25 @@ def register(mcp: FastMCP) -> None:
             pan_x: Frame Inside: pan the picture sideways inside each split part named, -1 (far left)
                 to 1 (far right), 0 centred. Name the part's own strip (its partner is not changed).
             pan_y: Frame Inside: pan up or down, -1 (bottom) to 1 (top).
-            zoom: Frame Inside: 1 (just fills the part) to 4.
+            zoom: Without ``zoom_to``: Frame Inside, 1 (just fills the part) to 4. With ``zoom_to``: how close the
+                zoom goes, more than 1 up to 4 (2 when not given; 1.5 and 2 are the presets).
             key: Key the framing at the current frame; keys at other frames then move it smoothly. A
                 part that already has keys is keyed by any pan or zoom you set.
+            zoom_to: Zoom each strip into a region of its picture (Zoom To), after the layout: ``centre``,
+                ``top_left``, ``top_right``, ``bottom_left`` or ``bottom_right``, by the factor ``zoom``. The shot
+                stays covered (no black edges). Empty: no zoom. Reset Framing undoes it. A split's parts and strips
+                that follow a subject are skipped (``skipped`` says why). Cannot be combined with ``pan_x``,
+                ``pan_y`` or ``key`` (those frame the picture inside a split's part): the call is refused.
+            punch_in: With ``zoom_to``: key the zoom over each strip's range instead of setting it: it eases in,
+                holds and eases out to the framing the strip had (for tutorials).
 
         Returns:
             ``status`` (ok / nothing / error), ``message``, ``layout``, ``changed`` (strips given
             the layout), ``created`` / ``removed`` (strip names), ``unchanged`` (already in that
-            layout), ``skipped`` ([{strip, reason}]), ``swapped``, ``framed``, ``tracking``, ``layouts`` (read mode: strip ->
+            layout), ``skipped`` ([{strip, reason}]), ``swapped``, ``framed``, ``zoomed`` (strips zoomed), ``tracking``, ``layouts`` (read mode: strip ->
             {layout, part, partner, inside: {x, y, zoom, keyed}}; layout is "" when it has none) and ``scene``.
         """
         p = Params(layout=layout, strips=tuple(strips or ()), swap=bool(swap), pan_x=pan_x, pan_y=pan_y, zoom=zoom,
-                   key=bool(key))
+                   key=bool(key), zoom_to=zoom_to,
+                   punch_in=bool(punch_in))
         return send_code(toolcode_format_call(_TOOL_CALL, p), strict_json=True)

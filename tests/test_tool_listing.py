@@ -2610,14 +2610,22 @@ EXPECTED_TOOLS = [
 "            pan_x: Frame Inside: pan the picture sideways inside each split part named, -1 (far left)\n"
 "                to 1 (far right), 0 centred. Name the part's own strip (its partner is not changed).\n"
 "            pan_y: Frame Inside: pan up or down, -1 (bottom) to 1 (top).\n"
-"            zoom: Frame Inside: 1 (just fills the part) to 4.\n"
+"            zoom: Without ``zoom_to``: Frame Inside, 1 (just fills the part) to 4. With ``zoom_to``: how close the\n"
+"                zoom goes, more than 1 up to 4 (2 when not given; 1.5 and 2 are the presets).\n"
 "            key: Key the framing at the current frame; keys at other frames then move it smoothly. A\n"
 "                part that already has keys is keyed by any pan or zoom you set.\n"
+"            zoom_to: Zoom each strip into a region of its picture (Zoom To), after the layout: ``centre``,\n"
+"                ``top_left``, ``top_right``, ``bottom_left`` or ``bottom_right``, by the factor ``zoom``. The shot\n"
+"                stays covered (no black edges). Empty: no zoom. Reset Framing undoes it. A split's parts and strips\n"
+"                that follow a subject are skipped (``skipped`` says why). Cannot be combined with ``pan_x``,\n"
+"                ``pan_y`` or ``key`` (those frame the picture inside a split's part): the call is refused.\n"
+"            punch_in: With ``zoom_to``: key the zoom over each strip's range instead of setting it: it eases in,\n"
+"                holds and eases out to the framing the strip had (for tutorials).\n"
 "\n"
 "        Returns:\n"
 "            ``status`` (ok / nothing / error), ``message``, ``layout``, ``changed`` (strips given\n"
 "            the layout), ``created`` / ``removed`` (strip names), ``unchanged`` (already in that\n"
-"            layout), ``skipped`` ([{strip, reason}]), ``swapped``, ``framed``, ``tracking``, ``layouts`` (read mode: strip ->\n"
+"            layout), ``skipped`` ([{strip, reason}]), ``swapped``, ``framed``, ``zoomed`` (strips zoomed), ``tracking``, ``layouts`` (read mode: strip ->\n"
 "            {layout, part, partner, inside: {x, y, zoom, keyed}}; layout is \"\" when it has none) and ``scene``.\n"
 "        ",
         "inputSchema": {
@@ -2686,6 +2694,16 @@ EXPECTED_TOOLS = [
                 "key": {
                     "default": False,
                     "title": "Key",
+                    "type": "boolean"
+                },
+                "zoom_to": {
+                    "default": "",
+                    "title": "Zoom To",
+                    "type": "string"
+                },
+                "punch_in": {
+                    "default": False,
+                    "title": "Punch In",
                     "type": "boolean"
                 }
             },
@@ -2775,7 +2793,7 @@ EXPECTED_TOOLS = [
     {
         "name": "remove_silences",
         "description": "\n"
-"        Cut the quiet parts out of the Sequencer's edit (Remove Silences), one undo step.\n"
+"        Cut the quiet parts out of the Sequencer's edit (Remove Silences), or play them faster, one undo step.\n"
 "\n"
 "        Listens to the named sound strips (a movie strip brings its own sound). With\n"
 "        sounds from several files, only the time where all of them are quiet goes. The\n"
@@ -2787,6 +2805,13 @@ EXPECTED_TOOLS = [
 "        ``new_names`` lists every piece. A second call with the same settings finds\n"
 "        nothing more to cut.\n"
 "\n"
+"        ``mode=\"speed_up\"`` keeps the quiet parts and plays them ``speed`` times as fast instead:\n"
+"        picture and sound are split at the silence edges and the quiet pieces retimed together (the\n"
+"        sound keeps its pitch), everything after moves left by the time saved, captions are trimmed in\n"
+"        proportion. Retimed pieces are not listened to again, so a second call does nothing more. The\n"
+"        spoken parts are not retimed, so their transcript word times stay right; the sped pieces\n"
+"        carry no words (they were quiet) and the scene reader skips retimed strips.\n"
+"\n"
 "        Args:\n"
 "            strips: Sound or movie strips to listen to (empty: the selected ones; nothing\n"
 "                selected: every sound strip).\n"
@@ -2797,13 +2822,16 @@ EXPECTED_TOOLS = [
 "            close_gaps: Move everything after each cut left (ripple); off leaves gaps.\n"
 "            update_scene_end: When the scene ended at the end of the edit, it ends at the new end\n"
 "                (and the preview range).\n"
+"            mode: ``\"cut\"`` (default: the quiet parts go) or ``\"speed_up\"`` (they play faster; the gaps always close).\n"
+"            speed: With ``speed_up``: 2, 4 or 8 times as fast.\n"
 "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``cuts``, ``seconds_removed``,\n"
 "            ``cut_ranges`` (frames before the cut), ``new_names`` (original strip -> its pieces;\n"
 "            [] when all of it went), ``end_frame`` (the scene's end now), ``content_end``,\n"
 "            ``refused`` ([{strip, reason}]), ``problems``, ``captions_trimmed``,\n"
-"            ``captions_dropped``.\n"
+"            ``captions_dropped``. With ``speed_up``: ``seconds_removed`` is the time saved, ``sped_seconds``\n"
+"            the quiet time before, ``speed``.\n"
 "        ",
         "inputSchema": {
             "properties": {
@@ -2851,6 +2879,16 @@ EXPECTED_TOOLS = [
                     "default": True,
                     "title": "Update Scene End",
                     "type": "boolean"
+                },
+                "mode": {
+                    "default": "cut",
+                    "title": "Mode",
+                    "type": "string"
+                },
+                "speed": {
+                    "default": 4.0,
+                    "title": "Speed",
+                    "type": "number"
                 }
             },
             "title": "remove_silencesArguments",

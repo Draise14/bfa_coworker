@@ -25,6 +25,8 @@ class Params(NamedTuple):
     pan_y: float | None = None
     zoom: float | None = None
     key: bool = False
+    zoom_to: str = ""
+    punch_in: bool = False
 
 
 class Result(NamedTuple):
@@ -40,6 +42,7 @@ class Result(NamedTuple):
     framed: list[str] | None = None
     tracking: str | None = None
     layouts: dict[str, Any] | None = None
+    zoomed: list[str] | None = None
     scene: str | None = None
 
 
@@ -54,7 +57,7 @@ def main(params: Params) -> Any:
     try:
         out = _coworker_api().reframe_strips(str(params.layout or ""), [str(s) for s in (strips or ())],
                                              bool(params.swap), params.pan_x, params.pan_y, params.zoom,
-                                             bool(params.key))
+                                             bool(params.key), str(params.zoom_to or ""), bool(params.punch_in))
     except Exception as ex:  # pylint: disable=broad-exception-caught
         return Result(status="error", message=str(ex))
     return Result(**{k: v for k, v in out.items() if k in Result._fields})

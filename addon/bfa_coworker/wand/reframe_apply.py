@@ -330,6 +330,8 @@ def _problem(strip: Any) -> str:
     if getattr(strip, "lock", False):
         return "is locked"
     if len(getattr(strip, "retiming_keys", ()) or ()):
+        if strip.get("bfacw_sped") is not None:      # Remove Silences > Speed Up made it (#542)
+            return "was sped up by Speed Up: undo that first (Ctrl+Z), or use Cut instead"
         return "is retimed (its speed changed): reset its retiming first"
     return ""
 

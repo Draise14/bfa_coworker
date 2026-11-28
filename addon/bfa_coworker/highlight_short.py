@@ -6,9 +6,13 @@
 """
 Highlights H5 (#615), Make Short: a pick becomes a ready-to-render vertical scene.
 
-Not destructive.  The short is a **copy of the scene** (``reframe.copy_scene``, the method Make Vertical uses)
-whose frame range is the pick, with the borders in the pauses.  Nothing is deleted: the artist can move the
-range.  The long edit is not touched, and the operator runs as one undo step, so one undo removes the whole short.
+The long edit is never touched.  The short is a **copy of the scene** (``reframe.copy_scene``, the method Make
+Vertical uses) whose frame range is the pick, with the borders in the pauses.  Its strips are **trimmed to the pick
+plus a handle of 2 s on each side** (#694; ``short_plan.HANDLE_SECONDS``), and what lies outside is removed from the
+copy: a short that kept the whole 2-hour strips made Auto Captions caption 2 hours and every scene cost gigabytes
+(#695).  The handles let the artist drag the range a little; the short keeps its place on the timeline (it does not
+move to frame 1: captions, the hook, Remove Silences and the render range all work with the frames as they are).
+The operator runs as one undo step, so one undo removes the whole short.
 
 The polish chain, each step optional and each an existing tool, limited to the range:
 
@@ -43,6 +47,7 @@ from . import highlight_picks_ops as ops
 from . import reframe
 from . import scene_reader_ops
 from . import short_plan as sp
+from .wand import prefetch as _prefetch
 from .wand import sequencer as _wand
 
 
@@ -75,6 +80,32 @@ def _show(window: Any, scene: Any, short: Any) -> None:
 
 
 # -- the steps -------------------------------------------------------------------------------------
+
+def _trim(short: Any, first: int, last: int) -> str:
+    """Cut the short's strips to the pick and the handles; what lies outside goes from the short (not the long edit).
+    Returns the report line."""
+    ed = short.sequence_editor
+    handle = sp.handle_frames(_fps(short))
+    plan = sp.trim_plan([(s.name, int(s.left_handle), int(s.right_handle)) for s in ed.strips], first, last, handle)
+    by_name = {s.name: s for s in ed.strips}
+    kept = trimmed = 0
+    doomed = [by_name[name] for name, action, _l, _r in plan if action == "remove"]
+    removed = _prefetch.remove_strips(ed.strips, doomed)         # stops the scene's prefetch first, like every removal
+    for name, action, left, right in plan:
+        strip = by_name[name]
+        if action == "remove":
+            continue
+        if action == "trim":
+            if left > int(strip.left_handle):
+                strip.left_handle = left
+            if right < int(strip.right_handle):
+                strip.right_handle = right
+            trimmed += 1
+        kept += 1
+    return sp.step_line("Trim", "done", "{:d} strip{:s} kept ({:d} cut at the ends), {:d} outside removed; handles of {:.0f} s on "
+                        "each side, drag the range's ends to use them".format(
+                            kept, "" if kept == 1 else "s", trimmed, removed, handle / _fps(short)))
+
 
 def _silences(short: Any, first: int, last: int) -> tuple[str, int]:
     """Remove Silences inside the range.  ``(report line, frames removed)``."""
@@ -223,6 +254,7 @@ def build(scene: Any, pick: dict[str, Any], steps: dict[str, bool], window: Any 
         lines = ["Range: frames {:d}-{:d} of '{:s}', {:.0f} s ({:s} to {:s})".format(
             first, last, scene.name, (last - first + 1) / _fps(scene), hp.clock(first - scene.frame_start, _fps(scene)),
             hp.clock(last + 1 - scene.frame_start, _fps(scene)))]
+        lines.append(_trim(short, first, last))
         if steps.get("silences"):
             line, removed = _silences(short, first, last)
             last -= removed

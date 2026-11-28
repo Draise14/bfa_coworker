@@ -88,6 +88,20 @@ def _inner_speakers(strip: Any) -> bool:
         return True
 
 
+def _clip_piece(piece: dict[str, Any], scene: Any) -> dict[str, Any] | None:
+    """*piece* cut to the scene's frame range (``None``: it lies outside).  The speech of a strip counts only where
+    the scene shows it (#694): a short, or an edit whose End frame is earlier than its strips, reads no more."""
+    first, last = getattr(scene, "frame_start", None), getattr(scene, "frame_end", None)
+    left, right = piece["left"], piece["right"]
+    if isinstance(first, int):
+        left = max(left, first)
+    if isinstance(last, int):
+        right = min(right, last + 1)
+    if right <= left:
+        return None
+    return dict(piece, left=left, right=right)
+
+
 def collect_sources(scene: Any) -> list[dict[str, Any]]:
     """The speaking strips of *scene* as :func:`scene_reader.read_scene` takes them."""
     ops = _ops()
@@ -124,12 +138,16 @@ def collect_sources(scene: Any) -> list[dict[str, Any]]:
             key = norm_path
         pieces = []
         for s in strips:
-            piece = ops._piece(s)
+            piece = _clip_piece(ops._piece(s), scene)  # pylint: disable=protected-access
+            if piece is None:
+                continue
             if s.mute or _channel_muted(ed, s):
                 piece["skip"] = "muted"
             elif _retimed(s, speed, fps):
                 piece["skip"] = "retimed"
             pieces.append(piece)
+        if not pieces:
+            continue
         sources.append({"key": key, "path": path, "name": os.path.basename(path), "words": words,
                         "pieces": pieces})
     for m in metas:

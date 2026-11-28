@@ -152,6 +152,18 @@ def _content_start(strip: Any) -> float:
     return float(strip.content_start)
 
 
+def _shown(scene: Any, strip: Any) -> tuple[int, int]:
+    """The frames ``[left, right)`` of *strip* that *scene* shows: the visible range inside the scene's frame range
+    (#694).  Remove Silences and Level Voice read and cut only this part; empty when the strip lies outside."""
+    left, right = _left(strip), _right(strip)
+    first, last = getattr(scene, "frame_start", None), getattr(scene, "frame_end", None)
+    if isinstance(first, int):
+        left = max(left, first)
+    if isinstance(last, int):
+        right = min(right, last + 1)
+    return left, max(left, right)
+
+
 def _content_duration(strip: Any) -> float:
     return float(strip.content_duration)
 
@@ -481,7 +493,10 @@ def _read_jobs(scene: Any, sounds: list) -> tuple[list[tuple], list[str], list[t
             retimed.append(sound.name)
             blocked.append((_left(sound), _right(sound)))
             continue
-        t0, t1 = silences.sound_window(_left(sound), _right(sound), _content_start(sound),
+        shown_left, shown_right = _shown(scene, sound)
+        if shown_right <= shown_left:
+            continue                 # outside the scene's range: nothing of it is shown, so nothing is read
+        t0, t1 = silences.sound_window(shown_left, shown_right, _content_start(sound),
                                        getattr(sound, "sound_offset", 0.0), fps)
         plans.append((sound, key + (round(t0, 4), round(t1, 4)), factory, t0, t1))
     return plans, problems, blocked, retimed
@@ -583,7 +598,7 @@ def _analyse(scene: Any, sounds: list, context: Any = None, report_progress: boo
             done += max(0.0, t1 - t0)
             infos.append({"sound": sound, "env": env, "t0": t0, "t1": t1, "fps": fps,
                           "content_start": _content_start(sound), "offset": getattr(sound, "sound_offset", 0.0),
-                          "left": _left(sound), "right": _right(sound), "name": sound.name,
+                          "left": _shown(scene, sound)[0], "right": _shown(scene, sound)[1], "name": sound.name,
                           "gaps": list(unread), "peaks": _PEAKS.get(key) if peaks else None,
                           "mix_db": _MIX.get(key, 0.0) if peaks else 0.0})
     finally:

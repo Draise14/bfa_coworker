@@ -6,7 +6,7 @@
 """
 Highlights H5 (#615), the part that needs no Blender: how a pick becomes a short.
 
-A short is **a copy of the scene whose frame range is the pick**, nothing deleted.  This module decides
+A short is **a copy of the scene whose frame range is the pick**, its strips trimmed to the pick plus a handle (#694).  This module decides
 the things around that copy:
 
 * the name, ``Short 01: <title>`` (:func:`short_name`, :func:`next_number`), cut to Blender's 63 bytes;
@@ -24,6 +24,7 @@ Importing this module needs no ``bpy``.
 from __future__ import annotations
 
 __all__ = (
+    "HANDLE_SECONDS",
     "HOOK_SECONDS",
     "ID_BYTES",
     "LEAD_SECONDS",
@@ -37,6 +38,7 @@ __all__ = (
     "borders",
     "file_stem",
     "fit_name",
+    "handle_frames",
     "hook_frames",
     "hook_text",
     "layout_for",
@@ -47,6 +49,7 @@ __all__ = (
     "short_name",
     "step_line",
     "tag",
+    "trim_plan",
 )
 
 import json
@@ -60,6 +63,7 @@ ID_BYTES = 63                           # Blender's longest ID name
 LEAD_SECONDS = 0.35                     # at most this much room before the first word
 TAIL_SECONDS = 0.5                      # and after the last (a pause is never filled up: half of it at most)
 HOOK_SECONDS = 3.0
+HANDLE_SECONDS = 2.0                    # the strips of a short reach this far past the pick on each side (#694): the artist can drag the ends a little
 HOOK_CHARS = 80
 # Remove Silences for a short: tighter than for a long edit (threshold dB, shortest silence s, padding s, shortest keep s).
 SILENCES = (-40.0, 0.3, 0.1, 0.2)
@@ -119,6 +123,30 @@ def borders(start: int, end: int, prev_end: int | None, next_start: int | None, 
     first = max(int(lo), int(start) - min(lead, room_before))
     last = min(int(hi), int(end) - 1 + min(tail, room_after))
     return first, max(first, last)
+
+
+def handle_frames(fps: float) -> int:
+    """The handle on each side of a short's range, in frames."""
+    return max(1, int(round(HANDLE_SECONDS * (fps if fps > 0 else 24.0))))
+
+
+def trim_plan(rows: Sequence[tuple[str, int, int]], first: int, last: int, handle: int) -> list[tuple[str, str, int, int]]:
+    """What to do with each strip of a short so only the pick and its handles stay (#694).
+
+    *rows*: ``(name, left, right)``, the strip's visible frames (end exclusive).  *first* / *last*: the short's
+    range (inclusive), *handle*: frames kept on each side.  Returns ``(name, action, left, right)`` where the action
+    is ``keep`` (inside), ``trim`` (cut to the new ``left`` / ``right``) or ``remove`` (outside, ``left`` / ``right``
+    as they were)."""
+    low, high = int(first) - int(handle), int(last) + 1 + int(handle)
+    out = []
+    for name, left, right in rows:
+        if right <= low or left >= high:
+            out.append((name, "remove", left, right))
+        elif left < low or right > high:
+            out.append((name, "trim", max(left, low), min(right, high)))
+        else:
+            out.append((name, "keep", left, right))
+    return out
 
 
 def range_problem(start: int, end: int, lo: int, hi: int) -> str:

@@ -129,7 +129,7 @@ def _pick(raw: Any) -> dict[str, Any] | None:
 def empty() -> dict[str, Any]:
     """A store with no picks: ``picks``, the names of the markers made for them, the markers switch,
     and what the last search was (``found``)."""
-    return {"v": VERSION, "picks": [], "markers": [], "markers_on": False, "found": {}}
+    return {"v": VERSION, "picks": [], "markers": [], "markers_on": False, "found": {}, "scene": ""}
 
 
 def loads(text: Any) -> dict[str, Any]:
@@ -156,6 +156,8 @@ def loads(text: Any) -> dict[str, Any]:
     names = data.get("markers")
     out["markers"] = [n[:80] for n in names if isinstance(n, str)][:2 * MAX_PICKS] if isinstance(names, list) else []
     out["markers_on"] = bool(data.get("markers_on")) is True
+    owner = data.get("scene")
+    out["scene"] = owner[:80] if isinstance(owner, str) else ""
     found = data.get("found")
     if isinstance(found, dict):
         out["found"] = {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, (str, int, float, bool))}
@@ -164,6 +166,7 @@ def loads(text: Any) -> dict[str, Any]:
 
 def dumps(store: dict[str, Any]) -> str:
     """The text to keep on the scene."""
+    store = {k: v for k, v in store.items() if k != "elsewhere"}      # not kept: the panel's note, not the picks
     body = dict(store, v=VERSION, picks=[p for p in (_pick(x) for x in store.get("picks", ())) if p][:MAX_PICKS])
     return json.dumps(body, separators=(",", ":"), ensure_ascii=True)
 

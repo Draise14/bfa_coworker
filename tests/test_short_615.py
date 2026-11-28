@@ -283,9 +283,11 @@ class TestBuildFailureRemovesTheCopy(unittest.TestCase):
                                               copy_scene=lambda scene, name, tags: _FakeShort(name)),
             pkg + ".scene_reader_ops": SimpleNamespace(read=lambda scene: {"sentences": []}),
             pkg + ".wand.sequencer": SimpleNamespace(remove_silences=None),
-            pkg + ".wand": SimpleNamespace(sequencer=None),
+            pkg + ".wand.prefetch": SimpleNamespace(remove_strips=lambda strips, doomed: 0),
+            pkg + ".wand": SimpleNamespace(sequencer=None, prefetch=None),
         }
         stubs[pkg + ".wand"].sequencer = stubs[pkg + ".wand.sequencer"]
+        stubs[pkg + ".wand"].prefetch = stubs[pkg + ".wand.prefetch"]
         
         class _Scenes(list):
             remove = removed.append
@@ -357,10 +359,17 @@ class TestTheSourceKeepsTheIssue(unittest.TestCase):
         cls.src = (_ADDON / "highlight_short.py").read_text(encoding="utf-8")
         cls.ops = (_ADDON / "highlight_picks_ops.py").read_text(encoding="utf-8")
 
-    def test_the_short_is_a_scene_copy_with_its_range_set_and_nothing_is_deleted(self):
+    def test_the_short_is_a_scene_copy_with_its_range_set_and_only_its_own_strips_are_trimmed(self):
+        # #694 changed this: the short's own strips are cut to the pick plus a handle (the long edit is never touched,
+        # which build() still compares before and after).  The removal goes through the prefetch-safe helper, and no
+        # operator that works on the context's strips (delete, split) is used.
         self.assertIn("reframe.copy_scene(", self.src)
         self.assertIn("short.frame_start, short.frame_end", self.src)
-        for call in (".strips.remove(", "bpy.ops.sequencer.delete", "bpy.ops.sequencer.split"):
+        self.assertIn("_prefetch.remove_strips(ed.strips, doomed)", self.src)
+        self.assertIn("ed = short.sequence_editor", self.src)
+        self.assertNotIn(".strips.remove(", self.src)
+        self.assertIn("ops.edit_signature(scene) != before", self.src)
+        for call in ("bpy.ops.sequencer.delete", "bpy.ops.sequencer.split"):
             self.assertNotIn(call, self.src)
 
     def test_remove_silences_shows_progress_while_it_reads_the_sound(self):

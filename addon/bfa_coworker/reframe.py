@@ -644,6 +644,7 @@ def copy_scene(scene: Any, name: str, tags: dict[str, Any] | None = None) -> Any
     # deleting the copy by hand still removes it and leaves nothing behind.
     copy.use_extra_user = True
     copy.name = name
+    _drop_picks(copy)
     for key, value in (tags or {}).items():
         copy[key] = value
     # scene.copy() shares the action: keyframes on the copy's modifiers would land in
@@ -652,6 +653,20 @@ def copy_scene(scene: Any, name: str, tags: dict[str, Any] | None = None) -> Any
     if ad is not None and ad.action is not None:
         ad.action = ad.action.copy()
     return copy
+
+
+def _drop_picks(copy: Any) -> None:
+    """A copy does not carry the long edit's Highlights picks (#694): their frames are the edit's, in the copy they
+    would show wrong times, and the markers the picks made go with them.  The panel of the copy says where they live."""
+    from . import highlight_picks as hp
+    try:
+        mine = set(hp.loads(copy.get(hp.PROP, "")).get("markers") or [])
+        if hp.PROP in copy:
+            del copy[hp.PROP]
+        for m in [m for m in copy.timeline_markers if m.name in mine]:
+            copy.timeline_markers.remove(m)
+    except (AttributeError, KeyError, TypeError, RuntimeError):
+        pass
 
 
 def _copy_scene(scene: Any) -> Any:

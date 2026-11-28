@@ -70,11 +70,26 @@ NO_FINDER = "The search (Highlights H3, #613) is not in this build yet."
 # -- the store on the scene --------------------------------------------------------------------------
 
 def load(scene: Any) -> dict[str, Any]:
-    return hp.loads(scene.get(hp.PROP, ""))
+    """The picks of *scene*.  Picks belong to the edit they were found in (#694): a copy of that scene (Blender's own
+    Scene > Copy, a section) carries the property but not the frames, so a store whose owner is another scene that
+    still exists is not this scene's: the answer is an empty store with ``elsewhere`` set to the owner's name."""
+    store = hp.loads(scene.get(hp.PROP, ""))
+    owner = store.get("scene", "")
+    if owner and owner != getattr(scene, "name", owner):
+        other = bpy.data.scenes.get(owner)
+        if other is not None and other is not scene:
+            out = hp.empty()
+            out["elsewhere"] = owner
+            return out
+    return store
 
 
 def save(scene: Any, store: dict[str, Any]) -> None:
-    scene[hp.PROP] = hp.dumps(store)
+    scene[hp.PROP] = hp.dumps(dict(store, scene=scene.name))
+
+
+def elsewhere_text(owner: str) -> str:
+    return "Picks live in the scene “{:s}”: switch the Sequencer to it to use them, or Find Highlights here.".format(owner)
 
 
 def edit_signature(scene: Any) -> str:
@@ -111,6 +126,8 @@ def check(scene: Any) -> tuple[dict[str, int] | None, str]:
     """Place every pick again in the edit as it plays now and keep the result on the scene.  ``(counts, "")``,
     or ``(None, why)`` when the edit's speech can't be read (the picks stay as they were)."""
     store = load(scene)
+    if store.get("elsewhere"):
+        return None, elsewhere_text(store["elsewhere"])
     try:
         got = scene_reader_ops.read(scene)
     except Exception as ex:  # pylint: disable=broad-exception-caught
@@ -123,6 +140,13 @@ def check(scene: Any) -> tuple[dict[str, int] | None, str]:
         sync_markers(scene, store)
     save(scene, store)
     return counts, ""
+
+
+def fits_problem(pick: dict[str, Any], scene: Any) -> str:
+    """Why *pick* can't be played or made into a short in *scene* (its frames are not inside the scene's range), or
+    ``""``.  A pick found in a longer edit and shown in a scene that does not hold those frames is not offered (#694)."""
+    from . import short_plan
+    return short_plan.range_problem(int(pick["start"]), int(pick["end"]), int(scene.frame_start), int(scene.frame_end))
 
 
 def _counts_text(counts: dict[str, int]) -> str:
@@ -384,6 +408,10 @@ class _PickOperator(Operator):
                                      "again or Dismiss it.".format(found["title"], hp.state_text(found["state"]).lower()))
             _redraw()
             return scene, None
+        problem = fits_problem(found, scene)
+        if problem:
+            self.report({'WARNING'}, "'{:s}': {:s}".format(found["title"], problem))
+            return scene, None
         return scene, found
 
 
@@ -546,8 +574,9 @@ class BFACW_OT_highlights_make_short(_PickOperator):
                 box.prop(self, prop, icon_value=value)
             else:
                 box.prop(self, prop, icon=safe_icon(fallback))
-        _wrapped(box, "The short is a copy of the scene with its range set to the pick. The long edit is not changed; "
-                      "one undo removes the short. Rendering is your click.", 56, "INFO")
+        _wrapped(box, "The short is a copy of the scene, cut to the pick plus 2 s of handle on each side (drag the range's "
+                      "ends to use them). The long edit is not changed; one undo removes the short. Rendering is your "
+                      "click.", 56, "INFO")
 
     def execute(self, context: Any) -> set[str]:
         scene, found = self._placed(context)
@@ -634,19 +663,20 @@ def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE") -> None:
             col.label(text=line)
 
 
-def _draw_pick(layout: Any, pick: dict[str, Any], fps: float, frame_start: int, width: int) -> None:
-    """One pick: title, where and how long, why, then its buttons."""
+def _draw_pick(layout: Any, pick: dict[str, Any], fps: float, frame_start: int, width: int, fits: bool = True) -> None:
+    """One pick: title, where and how long, why, then its buttons (Preview and Make Short only for a pick that is
+    placed and inside the scene's frame range)."""
     box = layout.box()
     icon = {"ok": "SOLO_ON", "changed": "ERROR", "gone": "CANCEL"}[pick["state"]]
     box.label(text=pick["title"], icon=safe_icon(icon))
-    note = hp.state_text(pick["state"])
+    note = hp.state_text(pick["state"]) or ("" if fits else "outside this scene's range")
     box.label(text="{:s} at {:s}{:s}".format("{:.0f} s".format(pick["seconds"]),
                                            hp.clock(pick["start"] - frame_start, fps), "  -  " + note if note else ""),
               icon=safe_icon("TIME"))
     if pick["reason"]:
         _wrapped(box, pick["reason"], width, "INFO")
     row = box.row(align=True)
-    ok = pick["state"] == hp.State.OK
+    ok = pick["state"] == hp.State.OK and fits
     sub = row.row(align=True)
     sub.enabled = ok
     for idname, label, icon_name in (("bfacw.highlights_preview", "Preview", "PLAY"),
@@ -670,10 +700,12 @@ def _draw_panel(layout: Any, context: Any) -> None:
     elif _JOB["message"]:
         _wrapped(layout, _JOB["message"], width, "ERROR" if _JOB["level"] != "ok" else "CHECKMARK")
     picks = store["picks"]
-    if picks:
+    if store.get("elsewhere"):
+        _wrapped(layout, elsewhere_text(store["elsewhere"]), width, "INFO")
+    elif picks:
         stale = store["found"].get("edit", "") != edit_signature(scene)
         for pick in picks:
-            _draw_pick(layout, pick, fps, scene.frame_start, width)
+            _draw_pick(layout, pick, fps, scene.frame_start, width, not fits_problem(pick, scene))
         if stale:
             _wrapped(layout, "The edit changed since these were found.", width, "ERROR")
         row = layout.row(align=True)

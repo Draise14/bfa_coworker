@@ -1513,6 +1513,11 @@ def add_captions(scene: Any, sources: list, style: str = "CLEAN", language: str 
         path = media_path(s)
         if path:
             items.append(_strip_item(ed, s, path))
+    if frame_range is None:
+        # #694: only what the scene shows is captioned, never the parts of a strip outside its frame range
+        first, last = getattr(scene, "frame_start", None), getattr(scene, "frame_end", None)
+        if isinstance(first, int) and isinstance(last, int):
+            frame_range = (first, last + 1)
     if frame_range is not None:
         lo, hi = int(frame_range[0]), int(frame_range[1])
         items = [dict(it, left=max(it["left"], lo), right=min(it["right"], hi))

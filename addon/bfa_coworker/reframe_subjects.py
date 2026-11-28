@@ -100,9 +100,17 @@ def _grid(path: str, width: int = GRID_W) -> list[list[float]]:
     return small.tolist()
 
 
+def shown(strip: Any, scene: Any) -> tuple[int, int]:
+    """The frames ``[left, right)`` of *strip* that *scene* shows: its visible range inside the scene's frame range.
+    Follow Subject samples only here (#694)."""
+    return rm.shown_span(int(strip.left_handle), int(strip.right_handle),
+                         getattr(scene, "frame_start", None), getattr(scene, "frame_end", None))
+
+
 def _plan(strip: Any, scene: Any) -> int:
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
-    return sf.sample_plan(int(strip.right_handle) - int(strip.left_handle), fps)
+    left, right = shown(strip, scene)
+    return sf.sample_plan(right - left, fps)
 
 
 def _budget(plans: list[int], cap: int = MAX_RUN_SAMPLES) -> list[int]:
@@ -122,7 +130,7 @@ def _budget(plans: list[int], cap: int = MAX_RUN_SAMPLES) -> list[int]:
 
 def _moments(strip: Any, scene: Any, outdir: str, count: int) -> _Job:
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
-    left, right = int(strip.left_handle), int(strip.right_handle)
+    left, right = shown(strip, scene)
     frames = rm.sample_frames(left, right, count)
     gap = max(1, int(round(fps / 8.0)))
     later = [f + gap if f + gap < right else max(left, f - gap) for f in frames]
@@ -200,6 +208,11 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
     if _RUN.get("thread") is not None and _RUN["thread"].is_alive():
         raise reframe.ReframeError("Follow subject is already running.")
     targets, skipped = _targets(scene, strips)
+    outside = [s.name for s in targets if shown(s, scene)[1] <= shown(s, scene)[0]]
+    if outside:                    # a shot the scene's range does not show is not worth a sample (#694)
+        skipped.append("{:d} shot(s) outside the scene's frame range: {:s}".format(
+            len(outside), ", ".join(outside[:5]) + (", ..." if len(outside) > 5 else "")))
+        targets = [s for s in targets if s.name not in outside]
     if not targets:
         raise reframe.ReframeError("Nothing to follow: " + ("; ".join(skipped) or "select strips that Make Vertical has framed"))
     ask = None

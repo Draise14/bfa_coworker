@@ -41,9 +41,10 @@ def register(mcp: FastMCP) -> None:
         response = send_code(toolcode_format_call(_TOOL_CALL, Params()), strict_json=True)
         if response.get("status") != "ok":
             raise RuntimeError(str(response.get("message", "Unknown error")))
-        result = response["result"]
-        assert isinstance(result, dict)
+        result = response.get("result")
+        if not isinstance(result, dict):
+            raise RuntimeError("Blender answered without a result.")
         if result.get("status") != "ok":
             raise RuntimeError(str(result.get("message", "Unknown error")))
         fmt = str(result.get("mime", "image/png")).split("/", 1)[-1]
-        return Image(data=base64.b64decode(str(result["image_base64"])), format=fmt)
+        return Image(data=base64.b64decode(str(result.get("image_base64") or "")), format=fmt)

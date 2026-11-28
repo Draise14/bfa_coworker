@@ -44,17 +44,34 @@ def register(mcp: FastMCP) -> None:
         *distance* -- how far from the target the lights are placed.
         Colors are comma-separated RGB strings (e.g. "1.0, 0.95, 0.9").
         """
+        try:
+            colors = [_parse_color(c) for c in (key_color, fill_color, rim_color)]
+        except ValueError as ex:
+            return {"status": "error", "message": str(ex)}
         code = _build_rig_code(
             target=target_object,
             key_energy=key_energy,
             fill_energy=fill_energy,
             rim_energy=rim_energy,
-            key_color=key_color,
-            fill_color=fill_color,
-            rim_color=rim_color,
+            key_color=colors[0],
+            fill_color=colors[1],
+            rim_color=colors[2],
             dist=distance,
         )
         return send_code(code, strict_json=True)
+
+
+def _parse_color(text: str) -> str:
+    """``"1.0, 0.95, 0.9"`` -> ``"1.0, 0.95, 0.9"`` (three numbers), else ``ValueError``.
+
+    The text is put into the code Blender runs, so only numbers get through."""
+    try:
+        parts = [float(p) for p in str(text).replace("(", "").replace(")", "").split(",")]
+    except ValueError:
+        parts = []
+    if len(parts) != 3 or any(p != p or p in (float("inf"), float("-inf")) for p in parts):
+        raise ValueError("A colour is three numbers like \"1.0, 0.95, 0.9\", got {!r}.".format(text))
+    return ", ".join(repr(p) for p in parts)
 
 
 def _build_rig_code(
@@ -71,11 +88,13 @@ def _build_rig_code(
     return (
         "import bpy\n"
         "import math\n"
-        "result = {'status': 'ok', 'lights': []}\n"
+        # The text goes through str.format() below: a literal brace must be doubled
+        # (#681: an undoubled dict here raised KeyError 'status' on every call).
+        "result = {{'status': 'ok', 'lights': []}}\n"
         "\n"
         "# Find target object\n"
-        "if '{target}':\n"
-        "    target = bpy.data.objects.get('{target}')\n"
+        "if {target!r}:\n"
+        "    target = bpy.data.objects.get({target!r})\n"
         "elif bpy.context.view_layer.objects.active:\n"
         "    target = bpy.context.view_layer.objects.active\n"
         "else:\n"

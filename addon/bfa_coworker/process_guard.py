@@ -288,8 +288,37 @@ def _kill(pid: int) -> None:
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         else:
             os.kill(pid, 15)
+            # A server stuck in a long model load can ignore SIGTERM: wait a little,
+            # then SIGKILL, so a "stopped" server does not stay and hold its port (#684).
+            if _wait_gone(pid, _TERM_GRACE_S):
+                return
+            os.kill(pid, 9)
     except Exception:  # pylint: disable=broad-exception-caught
         pass
+
+
+_TERM_GRACE_S = 3.0
+
+
+def _wait_gone(pid: int, seconds: float) -> bool:
+    """POSIX: True when *pid* no longer exists after at most *seconds*."""
+    import time
+    deadline = time.monotonic() + seconds
+    while True:
+        if hasattr(os, "WNOHANG"):
+            try:                # our own child stays a zombie until reaped, and a zombie still "exists"
+                os.waitpid(pid, os.WNOHANG)
+            except (ChildProcessError, OSError):
+                pass            # not our child (or already reaped)
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False        # cannot even signal it; the SIGKILL that follows fails the same way (caught)
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
 
 
 def owner_of(pid: int) -> int:
@@ -412,6 +441,14 @@ def pids_listening(port: int) -> list[int]:
                         and parts[1].rsplit(":", 1)[-1] == str(port) \
                         and parts[4].isdigit():
                     pids.append(int(parts[4]))
+        elif sys.platform == "darwin":
+            # macOS has no fuser (#684).  -t: pids only, one per line.
+            res = subprocess.run(
+                ["lsof", "-nP", "-t", "-iTCP:{:d}".format(port), "-sTCP:LISTEN"],
+                capture_output=True, timeout=10)
+            for tok in res.stdout.decode(errors="replace").split():
+                if tok.isdigit():
+                    pids.append(int(tok))
         else:
             res = subprocess.run(["fuser", "{:d}/tcp".format(port)],
                                  capture_output=True, timeout=10)

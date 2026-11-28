@@ -62,6 +62,35 @@ def _download_status_icon(msg: str) -> str:
     return "INFO"
 
 
+def _label_lines(layout, text: str, width: int = 90) -> None:
+    """Show *text* as one label per wrapped line (labels do not wrap by themselves)."""
+    import textwrap
+    for line in textwrap.wrap(text, width):
+        layout.label(text=line)
+
+
+_redraw_scheduled = False
+
+
+def _redraw_preferences_soon(delay: float = 1.0) -> None:
+    """Redraw the Preferences once in *delay* s -- while a background check is still running (#684)."""
+    global _redraw_scheduled
+    if _redraw_scheduled:
+        return
+    _redraw_scheduled = True
+
+    def _redraw() -> None:
+        global _redraw_scheduled
+        _redraw_scheduled = False
+        for wm in bpy.data.window_managers:
+            for win in wm.windows:
+                for area in win.screen.areas:
+                    if area.type == 'PREFERENCES':
+                        area.tag_redraw()
+        return None
+
+    bpy.app.timers.register(_redraw, first_interval=delay, persistent=True)
+
 
 # The operating mode last switched to, so a refused switch (while running) can
 # go back to it -- External Agent shares agent_mode / llm_mode with the others.
@@ -1679,13 +1708,21 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
                 llama_found = llm.find_llama_server()
             row = box.row(align=True)
             if llama_found:
-                _ver = llm._llama_server_version(llama_found)
-                _build = llm._parse_llama_build_number(_ver)
+                _ver = llm.llama_server_version_nowait(llama_found)   # never blocks the draw on macOS (#684)
+                _problem = llm.llama_server_problem(llama_found) if _ver is not None else ""
+                _build = llm._parse_llama_build_number(_ver or "")
                 _build_str = "build {:d}".format(_build) if _build else "unknown build"
-                row.label(
-                    text="llama-server: Found ({:s})".format(_build_str),
-                    icon='CHECKMARK',
-                )
+                if _ver is None:
+                    row.label(text="llama-server: Found (checking it ...)", icon=safe_icon('TIME'))
+                    _redraw_preferences_soon()
+                elif _problem:
+                    row.label(text="llama-server: cannot start", icon='ERROR')
+                    _label_lines(box, _problem)
+                else:
+                    row.label(
+                        text="llama-server: Found ({:s})".format(_build_str),
+                        icon='CHECKMARK',
+                    )
                 # Show path and open-folder button for custom binary.
                 _path_row = box.row(align=True)
                 _path_row.label(
@@ -1720,14 +1757,33 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
             row = box.row(align=True)
             if llama_found:
                 # Check version - warn if too old for Qwen3 SSM models.
-                _ver = llm._llama_server_version(llama_found)
-                _build = llm._parse_llama_build_number(_ver)
+                _ver = llm.llama_server_version_nowait(llama_found)   # never blocks the draw on macOS (#684)
+                _problem = llm.llama_server_problem(llama_found) if _ver is not None else ""
+                _build = llm._parse_llama_build_number(_ver or "")
                 _outdated = _build and _build < llm._MIN_SUPPORTED_BUILD
                 # Detect source: bundled vs PATH/System.
                 _bundled_dir = str(llm._get_bundled_llama_dir())
                 _is_bundled = llama_found.startswith(_bundled_dir)
                 _source = "bundled" if _is_bundled else "system"
-                if _outdated:
+                if _ver is None:
+                    row.label(text="llama-server: checking it ...", icon=safe_icon('TIME'))
+                    _redraw_preferences_soon()
+                elif _problem:
+                    # macOS: the binary does not even start (#684) -- not "Installed".
+                    row.label(text="llama-server: cannot start ({:s})".format(_source), icon='ERROR')
+                    if _is_bundled:
+                        row.operator(
+                            "bfacw.download_llama_server",
+                            icon="FILE_REFRESH",
+                            text="Update",
+                        ).force = True
+                    row.operator(
+                        "bfacw.remove_llama_server",
+                        icon="TRASH",
+                        text="Remove",
+                    )
+                    _label_lines(box, _problem)
+                elif _outdated:
                     row = box.row(align=True)
                     row.label(
                         text="OUTDATED -- build {:d} (min {:d}) [{:s}]".format(
@@ -1806,6 +1862,13 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
                     text="Install to: {:s}".format(str(llm._get_bundled_llama_dir())),
                     icon='FILE_FOLDER',
                 )
+                # macOS: the last download did not start when tried -- say why (#684).
+                _install_problem = llm.llama_install_problem()
+                if _install_problem:
+                    _label_lines(box, _install_problem)
+            _machine_note = llm.llama_machine_note()      # Intel Blender under Rosetta (#684)
+            if _machine_note:
+                box.label(text=_machine_note, icon='INFO')
             # GPU backend selector -- disabled while agent is running
             # (changing backend requires restarting llama-server).
             from . import agent_controller as _ac_backend

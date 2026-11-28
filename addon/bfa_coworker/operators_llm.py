@@ -26,6 +26,7 @@ import bpy  # pylint: disable=import-error
 from bpy.props import IntProperty, StringProperty  # pylint: disable=import-error
 
 import os
+import sys
 import threading
 from pathlib import Path
 
@@ -451,6 +452,13 @@ class _BFACW_OT_download_llama_server(bpy.types.Operator):  # type: ignore[misc]
         "To use a custom llama.cpp build instead, add its folder to your PATH:\n"
         "  Windows: System Properties -> Environment Variables -> Path\n"
         "  macOS/Linux: export PATH=\"/path/to/llama.cpp/build/bin:$PATH\""
+    ) if sys.platform != "darwin" else (
+        # Blender started from the Finder does not see an exported PATH (#684).
+        "Download and install the llama-server binary from GitHub releases.\n"
+        "The addon bundles its own copy -- no PATH setup needed.\n"
+        "To use your own llama.cpp build instead (for example brew install llama.cpp), choose "
+        "Custom as the source above and give the full path to llama-server, "
+        "such as /opt/homebrew/bin/llama-server."
     )
 
     force: bpy.props.BoolProperty(
@@ -528,10 +536,17 @@ class _BFACW_OT_download_llama_server(bpy.types.Operator):  # type: ignore[misc]
         backend = getattr(prefs, "llama_backend", "auto")
 
         def _do_download():
-            result = llm.download_llama_server(backend=backend)
-            if result is None:
-                self._error = llm.get_state().error or "Download failed"
-            self._done = True
+            # Whatever happens, the operator must finish (an error that escaped
+            # this thread left the download bar hanging forever, #684).
+            try:
+                result = llm.download_llama_server(backend=backend)
+                if result is None:
+                    self._error = llm.get_state().error or "Download failed"
+            except Exception as ex:  # pylint: disable=broad-exception-caught
+                self._error = "Failed to download llama-server: {:s}".format(
+                    str(ex) or type(ex).__name__)
+            finally:
+                self._done = True
 
         self._thread = threading.Thread(target=_do_download, daemon=True)
         self._thread.start()

@@ -114,7 +114,9 @@ class _Speed(T._Pipeline):
     def setUp(self):
         super().setUp()
         self.real_problem = self.seq._retime_problem
+        self.real_ready = self.seq._retime_ready
         self.seq._retime_problem = lambda: ""
+        self.seq._retime_ready = lambda scene, strip: ""
         self.retimed = []
 
         def retime(scene, jobs, factor):
@@ -270,12 +272,100 @@ class TestSpeedUpTheEdit(_Speed):
     def test_no_sequencer_window_is_an_error_before_anything_changes(self):
         ed, *_ = self.two()
         self.seq._retime_problem = self.real_problem
+        self.seq._retime_ready = self.real_ready
         self.seq.bpy.context = types.SimpleNamespace(window_manager=types.SimpleNamespace(windows=[]))
         before = sorted((s.name, s._left, s._right) for s in ed.items)
         out = self.run_speed(T._scene(ed, 360), ["Voice"])
         self.assertEqual(out["status"], "error")
         self.assertIn("window", out["message"])
         self.assertEqual(sorted((s.name, s._left, s._right) for s in ed.items), before)
+
+    def test_retiming_that_cannot_run_refuses_before_anything_is_split(self):
+        ed, *_ = self.two()
+        self.seq._retime_ready = lambda scene, strip: "Speed Up can't use the Sequencer's retiming here (its poll said no): nothing was changed"
+        before = sorted((s.name, s._left, s._right) for s in ed.items)
+        out = self.run_speed(T._scene(ed, 360), ["Voice"])
+        self.assertEqual(out["status"], "error")
+        self.assertNotIn("changed", out)
+        self.assertEqual(sorted((s.name, s._left, s._right) for s in ed.items), before)
+        self.assertEqual(self.retimed, [])
+
+    def test_the_check_is_asked_with_the_first_strip_that_will_be_retimed(self):
+        ed, *_ = self.two()
+        asked = []
+        self.seq._retime_ready = lambda scene, strip: asked.append((strip.type, strip.name)) or ""
+        self.run_speed(T._scene(ed, 360), ["Voice"])
+        self.assertEqual(len(asked), 1)
+        self.assertIn(asked[0][0], ("MOVIE", "SOUND"))
+
+    def test_a_failure_part_way_says_what_state_the_edit_is_in(self):
+        ed, *_ = self.two()
+        self.seq._retime_pieces = lambda scene, jobs, factor: (_ for _ in ()).throw(RuntimeError("the retiming of 'Cam' did not run"))
+        out = self.run_speed(T._scene(ed, 360), ["Voice"])
+        self.assertEqual(out["status"], "error")
+        self.assertTrue(out["changed"])
+        self.assertIn("did not run", out["message"])
+        self.assertIn("split", out["message"])
+        self.assertIn("Ctrl+Z once", out["message"])
+
+    def test_the_tool_pushes_one_undo_step_for_a_part_way_failure(self):
+        ed, *_ = self.two()
+        self.seq._retime_pieces = lambda scene, jobs, factor: (_ for _ in ()).throw(RuntimeError("boom"))
+        sc = T._scene(ed, 360)
+        pushed = []
+        self.seq._tool_scene = lambda: sc
+        self.seq.bpy.context = types.SimpleNamespace()
+        self.seq._push_undo = pushed.append
+        out = self.seq.tool_remove_silences(["Voice"], mode="speed_up", speed=4)
+        self.assertEqual((out["status"], pushed), ("error", ["Speed Up Silences"]))
+
+    def test_an_image_sequence_is_refused_not_cut(self):
+        ed, *_ = self.two()
+        seqs = ed.add("Frames", "IMAGE", 7, 1, 301)
+        seqs.elements = [object(), object(), object()]
+        out = self.run_speed(T._scene(ed, 360), ["Voice"])
+        self.assertEqual(out["status"], "refused")
+        self.assertEqual(out["refused"][0]["strip"], "Frames")
+        self.assertIn("image sequence", out["refused"][0]["reason"])
+
+    def test_a_single_still_is_shortened(self):
+        ed, *_ = self.two()
+        still = ed.add("Still", "IMAGE", 7, 1, 301)
+        still.elements = [object()]
+        out = self.run_speed(T._scene(ed, 360), ["Voice"])
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(sum(s._right - s._left for s in ed.items if s.name.startswith("Still")), 300 - out["frames_removed"])
+
+    def test_a_piece_speed_up_made_says_so_when_cut_or_a_move_refuses_it(self):
+        ed, snd, cam, *_ = self.two()
+        cam.retiming_keys = [1, 50, 100, 301]
+        cam.props["bfacw_sped"] = 4.0
+        out = self.run_speed(T._scene(ed, 360), ["Voice"])
+        self.assertEqual(out["status"], "refused")
+        reason = out["refused"][0]["reason"]
+        self.assertIn("sped up by Speed Up", reason)
+        self.assertIn("undo that first", reason)
+        self.assertNotIn("reset its retiming", reason)
+
+    def test_later_pieces_do_not_keep_the_punch_in_tag(self):
+        ed, snd, cam, *_ = self.two()
+        cam.props[self.seq.PUNCH_TAG] = {"region": "CENTER"}
+        out = self.seq.remove_silences(T._scene(ed, 360), SETTINGS, ["Voice"], True, True, None, False)
+        pieces = sorted((s for s in ed.items if s.filepath == "cam.mp4"), key=lambda s: s._left)
+        self.assertEqual(out["status"], "ok")
+        self.assertGreater(len(pieces), 2)
+        self.assertIsNotNone(pieces[0].get(self.seq.PUNCH_TAG))
+        self.assertEqual([p.get(self.seq.PUNCH_TAG) for p in pieces[1:]], [None] * (len(pieces) - 1))
+        # and the same when Speed Up splits it
+        ed2, _s, cam2, *_ = self.two()
+        cam2.props[self.seq.PUNCH_TAG] = {"region": "CENTER"}
+        self.run_speed(T._scene(ed2, 360), ["Voice"])
+        later = sorted((s for s in ed2.items if s.filepath == "cam.mp4"), key=lambda s: s._left)[1:]
+        self.assertTrue(all(p.get(self.seq.PUNCH_TAG) is None for p in later))
+
+    def test_the_punch_tag_name_is_the_one_zoom_to_uses(self):
+        text = (T._ROOT / "addon" / "bfa_coworker" / "reframe_plain.py").read_text(encoding="utf-8")
+        self.assertIn('PUNCH = "{:s}"'.format(self.seq.PUNCH_TAG), text)
 
     def test_the_scene_end_stays_when_asked(self):
         ed, *_ = self.two()
@@ -391,6 +481,38 @@ class TestRetimeCalls(unittest.TestCase):
     def test_a_one_frame_piece_is_left_alone(self):
         self.seq._retime_pieces(self.scene, [(self.a, 100)], 4.0)
         self.assertEqual([e for e in self.log if e[0] == "speed"], [])
+
+    def test_a_failed_retiming_restores_the_selection_and_the_active_strip(self):
+        self.a.select = self.c.select = True
+        self.ed.active_strip = self.c
+        self.bpy.ops.sequencer.retiming_segment_speed_set = lambda speed: {"CANCELLED"}
+        with self.assertRaises(RuntimeError):
+            self.seq._retime_pieces(self.scene, [(self.a, 25)], 4.0)
+        self.assertEqual([s.select for s in (self.a, self.b, self.c)], [True, False, True])
+        self.assertIs(self.ed.active_strip, self.c)
+
+    def test_a_retimed_piece_is_tagged_with_its_factor(self):
+        self.seq._retime_pieces(self.scene, [(self.a, 25)], 8.0)
+        self.assertEqual(self.a.get("bfacw_sped"), 8.0)
+
+    def test_the_check_runs_the_operators_poll_with_the_strip_active_and_puts_it_back(self):
+        polls = []
+        self.bpy.ops.sequencer.retiming_segment_speed_set.poll = lambda: polls.append(self.ed.active_strip.name) or True
+        self.ed.active_strip = self.c
+        self.assertEqual(self.seq._retime_ready(self.scene, self.a), "")
+        self.assertEqual(polls, ["A"])
+        self.assertIs(self.ed.active_strip, self.c)
+        self.bpy.ops.sequencer.retiming_segment_speed_set.poll = lambda: False
+        self.assertIn("poll said no", self.seq._retime_ready(self.scene, self.a))
+
+    def test_the_context_area_is_preferred_then_one_showing_the_timeline(self):
+        other = types.SimpleNamespace(type="SEQUENCE_EDITOR", regions=[types.SimpleNamespace(type="WINDOW")], width=1, height=1,
+                                      spaces=types.SimpleNamespace(active=types.SimpleNamespace(view_type="SEQUENCER_PREVIEW")))
+        self.area.spaces = types.SimpleNamespace(active=types.SimpleNamespace(view_type="SEQUENCER"))
+        self.win.screen.areas.insert(0, other)
+        self.assertIs(self.seq._sequencer_area()[1], self.area)       # shows the timeline
+        self.bpy.context.area = other
+        self.assertIs(self.seq._sequencer_area()[1], other)           # the operator's own
 
     def test_a_failed_retiming_raises(self):
         self.bpy.ops.sequencer.retiming_segment_speed_set = lambda speed: {"CANCELLED"}

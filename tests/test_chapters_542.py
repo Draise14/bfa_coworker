@@ -152,6 +152,14 @@ class TestSettle(unittest.TestCase):
         self.assertEqual(got[0]["frame"], 1)
         self.assertEqual(stats["first_moved"], 1)
 
+    def test_a_first_pick_at_three_seconds_and_a_second_at_twelve_keep_both(self):
+        rows = sentences(60, seconds=3.0)
+        n = by_n(rows)
+        chapters = [{"sentence": 2, "title": "Hello", "frame": n[2]["start"]},          # 3 s
+                    {"sentence": 5, "title": "Setup", "frame": n[5]["start"]}]         # 12 s
+        got = CH.settle(chapters, n, 1, 1, 1 + 180 * 25, FPS, 10.0)
+        self.assertEqual([(c["title"], c["frame"]) for c in got], [("Hello", 1), ("Setup", n[5]["start"])])
+
     def test_a_chapter_closer_than_the_minimum_is_dropped(self):
         stats = {}
         got = self.settle([1, 2, 3, 12], min_seconds=20.0, stats=stats)
@@ -212,6 +220,44 @@ class TestTexts(unittest.TestCase):
         self.assertTrue(CH.marker_name(3, "t").startswith(CH.MARKER_PREFIX))
 
 
+class TestMarkerNames(unittest.TestCase):
+
+    def test_a_name_is_cut_by_bytes_on_a_character(self):
+        for title in ("ж" * 40, "日本語のタイトル" * 6, "Привет, мир " * 8, "a" * 90, "é" * 70, "😀" * 20):
+            name = CH.marker_name(1, title)
+            raw = name.encode("utf-8")
+            self.assertLessEqual(len(raw), 63, title)
+            self.assertEqual(raw.decode("utf-8"), name)                      # no half a character
+            self.assertTrue(name.startswith("CH1: "))
+            self.assertTrue(title.startswith(name[5:]))                      # what is kept is the start of the title
+
+    def test_a_short_title_is_untouched_and_the_index_counts_in_the_head(self):
+        self.assertEqual(CH.marker_name(7, "Установка"), "CH7: Установка")
+        self.assertLessEqual(len(CH.marker_name(123, "日" * 40).encode("utf-8")), 63)
+
+    def test_the_stored_names_are_the_ones_blender_kept(self):
+        bpy, ops = _load_ops()
+        scene = _Scene()
+        bpy.data.scenes["Edit"] = scene
+        chapters = [{"sentence": 1, "title": "Введение", "frame": 1}, {"sentence": 5, "title": "ж" * 60, "frame": 500},
+                    {"sentence": 9, "title": "日本語" * 20, "frame": 900}]
+        ops.apply(scene, chapters, 25.0)
+        made = [m.name for m in scene.timeline_markers]
+        self.assertEqual(ops.load(scene)["markers"], made)
+        self.assertTrue(all(len(n.encode("utf-8")) <= 63 for n in made))
+        ops.apply(scene, chapters[:1], 25.0)                                 # replaced by what was stored, even cut ones
+        self.assertEqual([m.name for m in scene.timeline_markers], ["CH1: Введение"])
+        ops.apply(scene, chapters, 25.0)
+        self.assertEqual(ops.remove_ours(scene), 3)
+        self.assertEqual(list(scene.timeline_markers), [])
+
+    def test_a_cut_name_of_blender_is_never_a_half_character_in_the_text(self):
+        bpy, ops = _load_ops()
+        scene = _Scene()
+        ops.apply(scene, [{"sentence": 1, "title": "ж" * 60, "frame": 1}], 25.0)
+        self.assertEqual(bpy.data.texts["Chapters"].body, "0:00 " + "ж" * 60 + "\n")        # the text keeps the whole title
+
+
 class TestMarkerPlan(unittest.TestCase):
 
     chapters = [{"sentence": 1, "title": "Intro", "frame": 1}, {"sentence": 5, "title": "Setup", "frame": 500}]
@@ -228,6 +274,16 @@ class TestMarkerPlan(unittest.TestCase):
         remove, add, _names = CH.marker_plan(store, existing, self.chapters)
         self.assertEqual(remove, [("CH1: Old", 1), ("CH2: Older", 300)])
         self.assertEqual(len(add), 2)
+
+    def test_loads_never_raises_on_bad_stored_data(self):
+        bad = ['{"v":1,"chapters":[{"sentence":"x","title":"t","frame":1}],"markers":[]}',
+               '{"v":1,"chapters":[{"sentence":1,"title":"t","frame":null}]}', '{"v":1,"chapters":5,"markers":"x"}',
+               '{"v":1,"chapters":[null,[],{"sentence":1}]}', "[" * 100000, '{"v":1,"text":[1]}', b"\xff\xfe", 3.5, {"v": 1}]
+        for raw in bad:
+            out = CH.loads(raw)
+            self.assertEqual(sorted(out), ["chapters", "markers", "text", "v"])
+        self.assertEqual(CH.loads('{"v":1,"chapters":[{"sentence":"x","title":"t","frame":1},{"sentence":2,"title":"u","frame":3}]}')["chapters"],
+                         [{"sentence": 2, "title": "u", "frame": 3}])
 
     def test_the_store_round_trips_and_bad_text_gives_an_empty_one(self):
         store = dict(CH.empty_store(), chapters=[{"sentence": 1, "title": "A", "frame": 1}], markers=["CH1: A"], text="Chapters")
@@ -359,6 +415,7 @@ class TestFind(unittest.TestCase):
 
 class _Markers(list):
     def new(self, name, frame):
+        name = name.encode("utf-8")[:63].decode("utf-8", errors="ignore")       # Blender: 64 bytes, the last for the end
         m = types.SimpleNamespace(name=name, frame=frame)
         self.append(m)
         return m
@@ -549,6 +606,43 @@ class TestOps(unittest.TestCase):
         undo.assert_not_called()
         self.assertEqual(self.scene.timeline_markers, [])
         self.assertIn("Stopped", reports[0][1])
+
+    def test_a_watcher_that_did_not_start_means_the_timer_takes_over(self):
+        rows = sentences(60)
+        reader = mock.Mock(return_value={"sentences": rows, "report": {"messages": []}, "windows": []})
+        op = self.ops.BFACW_OT_make_chapters()
+        op.count_auto, op.count, op.min_seconds = True, 6, 10.0
+        op.report = lambda *a: None
+        context = types.SimpleNamespace(sequencer_scene=self.scene)
+        self.bpy.ops.bfacw.make_chapters_watch.return_value = {'CANCELLED'}          # no window: the watcher says no
+        with mock.patch.object(self.ops.scene_reader_ops, "read", reader), \
+                mock.patch.object(self.ops.scene_reader_ops, "context_tokens", lambda: None), \
+                mock.patch.object(AJ, "resolve_asker", return_value=Scripted(lambda n, k: [])):
+            self.assertEqual(op.execute(context), {'FINISHED'})
+        self.bpy.app.timers.register.assert_called_once()
+        self.ops._JOB["thread"].join(5)
+
+    def test_the_watcher_says_cancelled_when_there_is_no_window(self):
+        self._start(lambda nums, k: [])
+        watch = self.ops.BFACW_OT_make_chapters_watch()
+        wm = types.SimpleNamespace(event_timer_add=mock.Mock(), modal_handler_add=mock.Mock())
+        self.assertEqual(watch.invoke(types.SimpleNamespace(window_manager=wm, window=None), None), {'CANCELLED'})
+        wm.modal_handler_add.assert_not_called()
+        self.ops._JOB["thread"].join(5)
+
+    def test_a_job_whose_thread_is_dead_is_forgotten_by_start_and_by_stop(self):
+        self._start(lambda nums, k: [])
+        self.ops._JOB["thread"].join(5)
+        self.assertTrue(self.ops._JOB["running"])               # nobody took the answer
+        stop = self.ops.BFACW_OT_make_chapters_stop()
+        stop.execute(None)
+        self.assertFalse(self.ops._JOB["running"])
+        _model, why = self._start(lambda nums, k: [])
+        self.assertEqual(why, "")
+        self.ops._JOB["thread"].join(5)
+        _model2, again = self._start(lambda nums, k: [])        # the first one's thread is over: start clears it
+        self.assertEqual(again, "")
+        self.ops._JOB["thread"].join(5)
 
     def test_execute_starts_the_watcher_and_falls_back_to_a_timer(self):
         rows = sentences(60)

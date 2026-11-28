@@ -34,6 +34,7 @@ __all__ = (
     "REGIONS",
     "ZOOMS",
     "punch_frames",
+    "redo_punch",
     "region_id",
     "register",
     "unregister",
@@ -137,14 +138,19 @@ def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bo
             raise _error("'{:s}' is too short to punch in ({:d} frames): zoom it without Punch In.".format(
                 strip.name, MIN_PUNCH_FRAMES - 1))
     _plain_ready(scene, strip)
-    reframe.clear_framing_keys(scene, strip)
+    tag = strip.get(rp.PUNCH)
+    if tag is not None and tag.get("base") is not None:
+        base_f = dict(zip(("Offset X", "Offset Y", "Zoom"), (float(v) for v in tag["base"])))   # the framing it had
+    else:
+        base_f = reframe.plain_framing_of(scene, strip)
+    reframe.clear_framing_keys(scene, strip, all_keys=True)
     ox, oy = _OFFSETS[region]
     if frames is None:
         reframe.build_plain(scene, strip, {"Offset X": ox, "Offset Y": oy, "Zoom": zoom})
         return "zoomed"
     sw, sh = reframe.source_size(strip)
     fw, fh = reframe.frame_size(scene)
-    base = rp.plain_part(sw, sh, fw, fh)
+    base = rp.plain_part(sw, sh, fw, fh, base_f["Offset X"], base_f["Offset Y"], base_f["Zoom"])
     near = rp.plain_part(sw, sh, fw, fh, ox, oy, zoom)
     _layouts.set_part(strip, base._replace(crop=(0, 0, 0, 0)))       # no crop while keyed: it would fit one key only
     t = strip.transform
@@ -156,8 +162,18 @@ def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bo
     reframe.ease_framing_keys(scene, strip)
     t.scale_x = t.scale_y = base.scale
     t.offset_x, t.offset_y = base.offset
-    strip[rp.PUNCH] = {"region": region, "zoom": zoom, "ease": float(ease_s)}
+    reframe.set_plain_marker(scene, strip)
+    strip[rp.PUNCH] = {"region": region, "zoom": zoom, "ease": float(ease_s),
+                       "base": [base_f["Offset X"], base_f["Offset Y"], base_f["Zoom"]]}
     return "punched"
+
+
+def redo_punch(scene: Any, strip: Any) -> str:
+    """Key a punch-in strip again from its tag (the frame size changed, as in Make Vertical's second run): the same region,
+    zoom and ease, from and back to the framing it had."""
+    tag = strip.get(rp.PUNCH)
+    return zoom_to(scene, strip, str(tag.get("region", "CENTER")), float(tag.get("zoom", 2.0)), True,
+                   float(tag.get("ease", DEFAULT_EASE_S)))
 
 
 def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.0, punch_in: bool = False,

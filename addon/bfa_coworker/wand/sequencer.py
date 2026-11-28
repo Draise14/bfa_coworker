@@ -471,6 +471,8 @@ _TAG = "bfacw_caption"      # captions.TAG: a caption strip's tag (its role, the
 
 # Strip types a piece of which can be played faster (retimed, or just shortened when it has no
 # time inside): the rest refuses Speed Up where a silence touches it (#542).
+SPED_TAG = "bfacw_sped"          # custom property on a piece Speed Up retimed: the factor
+PUNCH_TAG = "coworker_punch_in"  # Zoom To's tag (reframe_plain.PUNCH): a later piece of a split does not keep it
 SPEEDABLE = frozenset({"MOVIE", "SOUND", "IMAGE", "COLOR", "ADJUSTMENT", "TEXT"})
 
 
@@ -496,9 +498,12 @@ def _describe(every: list, channels: Any, fps: float, speed: bool = False) -> li
         elif strip.name in transitions:
             refuse = "has a transition (“{:s}”) on it: remove it first".format(transitions[strip.name])
         elif _speed_changed(strip, fps):
-            refuse = "is retimed (its speed changed): reset its retiming first"
+            refuse = ("was sped up by Speed Up: undo that first (Ctrl+Z), or use Cut instead"
+                      if strip.get(SPED_TAG) is not None else "is retimed (its speed changed): reset its retiming first")
         elif speed and follows:
             refuse = "is an effect strip on a silence: remove it first, or use Cut"
+        elif speed and strip.type == "IMAGE" and len(getattr(strip, "elements", ()) or ()) > 1:
+            refuse = "is an image sequence (it has no time to speed up): use Cut"
         elif speed and strip.type not in SPEEDABLE:
             refuse = "can't be played faster ({:s} strip): use Cut".format(strip.type.lower())
         row = {"name": strip.name, "left": _left(strip), "right": _right(strip),
@@ -694,6 +699,16 @@ def _rename(editor: Any, pieces: dict) -> dict[str, list[str]]:
     return {original: [p.name for p in ps] for original, ps in pieces.items()}
 
 
+def _untag(pieces: dict) -> None:
+    """The later pieces of a split strip do not keep Zoom To's punch-in tag (its keys stay on the first piece, by name)."""
+    for ps in pieces.values():
+        for piece in ps[1:]:
+            try:
+                del piece[PUNCH_TAG]
+            except (KeyError, TypeError, AttributeError):
+                pass
+
+
 def _content_end(strips: Any) -> int:
     return max((_right(s) for s in strips), default=0)
 
@@ -829,6 +844,7 @@ def apply_cuts(scene: Any, cuts: list[tuple], ripple: bool = True, update_end: b
         if ripple:
             _ripple(strips, cuts_index, the_plan["trim"])
         new_names = _rename(editor, pieces)
+        _untag(pieces)
         if texts:
             _text_pieces(list(strips), {n: ps for n, ps in pieces.items() if n in texts}, new_names, fresh)
         _refit(scene, [p for n in sorted(fresh) for p in new_names.get(n, [n])] + trimmed)
@@ -898,20 +914,28 @@ def _retime_problem() -> str:
 
 
 def _sequencer_area() -> tuple[Any, Any, Any, Any]:
-    """``(window, area, region, previous type)`` of a Sequencer area, switching an area of the first window to
-    one when none is open (``previous type`` is then what to put back, else ``None``)."""
+    """``(window, area, region, previous type)`` of a Sequencer area: the one the operator runs in, else one that shows the
+    timeline, else any Sequencer area; with none open, the biggest area of the first window is switched to one
+    (``previous type`` is then what to put back, else ``None``)."""
+    def window_region(area: Any) -> Any:
+        return next((r for r in area.regions if r.type == "WINDOW"), None)
+    current = getattr(bpy.context, "area", None)
     windows = list(bpy.context.window_manager.windows)
+    found = []
     for win in windows:
         for area in win.screen.areas:
-            if area.type == "SEQUENCE_EDITOR":
-                region = next((r for r in area.regions if r.type == "WINDOW"), None)
-                if region is not None:
-                    return win, area, region, None
+            if area.type == "SEQUENCE_EDITOR" and window_region(area) is not None:
+                view = getattr(getattr(getattr(area, "spaces", None), "active", None), "view_type", "")
+                rank = 0 if area == current else {"SEQUENCER": 1, "SEQUENCER_PREVIEW": 2}.get(view, 3)
+                found.append((rank, len(found), win, area))
+    if found:
+        _rank, _n, win, area = min(found, key=lambda f: f[:2])
+        return win, area, window_region(area), None
     win = windows[0]
     area = max(win.screen.areas, key=lambda a: a.width * a.height)
     before = area.type
     area.type = "SEQUENCE_EDITOR"
-    region = next((r for r in area.regions if r.type == "WINDOW"), None)
+    region = window_region(area)
     if region is None:
         area.type = before
         raise _Problem("No Sequencer area to retime in")
@@ -937,6 +961,26 @@ def _retiming_context(scene: Any):
             area.type = before
 
 
+def _retime_ready(scene: Any, strip: Any) -> str:
+    """Why the retiming tools can't run (``""`` when they can), asked before anything is split: the same context the
+    retiming runs in, with *strip* active, and the operator's own poll."""
+    problem = _retime_problem()
+    if problem:
+        return problem
+    editor = scene.sequence_editor
+    active = editor.active_strip
+    try:
+        with _retiming_context(scene):
+            editor.active_strip = strip
+            ok = bool(bpy.ops.sequencer.retiming_segment_speed_set.poll())
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        return "Speed Up can't use the Sequencer's retiming here: {!s}".format(ex)
+    finally:
+        if active is not None:
+            editor.active_strip = active
+    return "" if ok else "Speed Up can't use the Sequencer's retiming here (its poll said no): nothing was changed"
+
+
 def _retime_pieces(scene: Any, jobs: list[tuple], factor: float) -> None:
     """Play each ``(strip, frames)`` of *jobs* *factor* times faster with the Sequencer's retiming (Blender 5.2:
     ``Strip.retiming_keys`` and ``sequencer.retiming_segment_speed_set``, which keeps a sound's pitch), then
@@ -948,26 +992,29 @@ def _retime_pieces(scene: Any, jobs: list[tuple], factor: float) -> None:
     strips = list(editor.strips_all)
     chosen = {s.as_pointer(): bool(s.select) for s in strips}
     active = editor.active_strip
-    with _retiming_context(scene):
+    try:
+        with _retiming_context(scene):
+            for strip in strips:
+                strip.select = False
+            for strip, frames in jobs:
+                left = _left(strip)
+                if frames >= _right(strip) - left:
+                    continue
+                strip.select = True
+                editor.active_strip = strip
+                strip.retiming_keys.add(timeline_frame=left)
+                result = bpy.ops.sequencer.retiming_segment_speed_set(speed=100.0 * factor)
+                strip.select = False
+                if "FINISHED" not in result:
+                    raise RuntimeError("the retiming of {!r} did not run".format(strip.name))
+                strip[SPED_TAG] = float(factor)
+                if _right(strip) != left + frames:
+                    strip.right_handle = left + frames
+    finally:                                    # the retiming borrowed the selection: back as it was, whatever happened
         for strip in strips:
-            strip.select = False
-        for strip, frames in jobs:
-            left = _left(strip)
-            if frames >= _right(strip) - left:
-                continue
-            strip.select = True
-            editor.active_strip = strip
-            strip.retiming_keys.add(timeline_frame=left)
-            result = bpy.ops.sequencer.retiming_segment_speed_set(speed=100.0 * factor)
-            strip.select = False
-            if "FINISHED" not in result:
-                raise RuntimeError("the retiming of {!r} did not run".format(strip.name))
-            if _right(strip) != left + frames:
-                strip.right_handle = left + frames
-    for strip in strips:
-        strip.select = chosen.get(strip.as_pointer(), False)
-    if active is not None:
-        editor.active_strip = active
+            strip.select = chosen.get(strip.as_pointer(), False)
+        if active is not None:
+            editor.active_strip = active
 
 
 def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: bool = True,
@@ -988,6 +1035,7 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
     every = list(strips)
     fps = _fps(scene)
     ranges = sorted((int(a), int(b)) for a, b in ranges if b > a)
+    by_name_ = {s.name: s for s in every}
     smap = cut_plan.SpeedMap(ranges, [cut_plan.sped_length(b - a, factor) for a, b in ranges])
     the_plan = cut_plan.plan(_describe(every, channels, fps, speed=True), ranges, True, fps, mapper=smap)
     if the_plan["refused"]:
@@ -997,11 +1045,12 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
         return {"status": "refused", "refused": refused, "message": (
             "Nothing was sped up, so the edit stays in sync: {:s}{:s}".format(
                 listed, " (and {:d} more)".format(more) if more > 0 else ""))}
-    problem = _retime_problem() if the_plan["cut"] else ""
+    first = next((by_name_[n] for n in the_plan["cut"] if by_name_[n].type in ("MOVIE", "SOUND")), None)
+    problem = _retime_ready(scene, first) if first is not None else ""
     if problem:
         return {"status": "error", "refused": [], "message": problem}
     end0 = _content_end(editor.strips)
-    by_name = {s.name: s for s in every}
+    by_name = by_name_
     texts = {n for n in the_plan["trim"] if by_name[n].type == "TEXT"}
     fresh = {n for n in texts if _unedited(by_name[n])}
     trimmed = [n for n in the_plan["trim"] if n in by_name and by_name[n].type == "TEXT" and _unedited(by_name[n])]
@@ -1023,6 +1072,7 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
         _ripple(strips, smap, the_plan["trim"])
         pieces_by_name = {n: [p for p, _fast in ps] for n, ps in members.items()}
         new_names = _rename(editor, pieces_by_name)
+        _untag(pieces_by_name)
         _refit(scene, [p for n in sorted(fresh) for p in new_names.get(n, [n])] + trimmed)
         for strip in strips:                            # the retiming borrowed the selection: back as it was
             if strip.as_pointer() in chosen:
@@ -1033,7 +1083,9 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
                 piece.select = bool(chosen.get(parent.as_pointer(), piece.select))
     except Exception as ex:  # pylint: disable=broad-exception-caught
         return {"status": "error", "changed": True, "refused": [], "message": (
-            "{:s} stopped part-way ({!s}): press Ctrl+Z to get the edit back".format(what, ex))}
+            "{:s} stopped part-way ({!s}): the strips are split at the silences and only some of the quiet pieces "
+            "are sped up, so the edit is out of step. Press Ctrl+Z once to get the edit back (it is one undo step); "
+            "the selection is as it was".format(what, ex))}
     end1 = _content_end(editor.strips)
     end_changed = False
     if update_end and end1 < end0:

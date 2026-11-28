@@ -104,8 +104,9 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   modifier); `key=true` keys it at the current frame (more keys move it smoothly; Swap and Reset include them). The layout is stored on each strip (`coworker_layout`). Captions and
   audio are never touched; Remove Silences and Edit by Transcript cut both parts together. It adds and removes
   strips, so it waits while a render or bake runs. `zoom_to` (`centre`, `top_left`, `top_right`, `bottom_left`,
-  `bottom_right`; after the layout) with `zoom` 1.5 or 2 zooms each strip into that region with its own crop and
-  transform, the shot still covering the frame (no black edges); `punch_in=true` keys it over the strip instead (eases
+  `bottom_right`; after the layout) zooms each strip into that region with its own crop and
+  transform, the shot still covering the frame (no black edges). With `zoom_to`, `zoom` is how close (1.5 or 2 are the presets,
+  up to 4, 2 when not given); without it `zoom` is Frame Inside's. `zoom_to` cannot be combined with `pan_x`, `pan_y` or `key`: refused. `punch_in=true` keys it over the strip instead (eases
   in, holds, eases out; for tutorials). Reset Framing undoes either. The same from a script:
   `bpy.ops.bfacw.reframe_zoom_to(region='TOP_LEFT', zoom='2.0', punch_in=False)` on the selected strips.
 - Chapters for a video's description: the user's Make Chapters wand (Strip > Coworker, the Video panel, the Transcript

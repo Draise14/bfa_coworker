@@ -82,8 +82,7 @@ def apply(scene: Any, chapters: list[dict[str, Any]], fps: float) -> dict[str, A
     gone = {n for n, _f in remove}
     for m in [m for m in markers if m.name in gone]:
         markers.remove(m)
-    for name, frame in add:
-        markers.new(name, frame=frame)
+    names = [markers.new(name, frame=frame).name for name, frame in add]      # as Blender kept them (64 bytes)
     body = ch.youtube_text(chapters, scene.frame_start, fps)
     text = _text_for(store)
     text.clear()
@@ -131,6 +130,14 @@ def _reset_job() -> None:
     new["id"] = int(_JOB["id"]) + 1
     _JOB.clear()
     _JOB.update(new)
+
+
+def _clear_dead_job() -> None:
+    """A job whose worker thread is over and that nobody took the answer of (the watcher never ran, the timer was lost):
+    forgotten, so Make Chapters works again."""
+    thread = _JOB["thread"]
+    if _JOB["running"] and (thread is None or not thread.is_alive()):
+        _reset_job()
 
 
 def _status(text: str | None) -> None:
@@ -212,6 +219,7 @@ def _work(box: dict[str, Any], asker: Any, opts: dict[str, Any], stop: Any, job_
 
 def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
     """Read the edit and start the search; ``""`` when it started, else why it did not (for the artist)."""
+    _clear_dead_job()
     if _JOB["running"]:
         return "Chapters are already being made: reopen Make Chapters to stop them"
     ed = scene.sequence_editor
@@ -321,10 +329,12 @@ class BFACW_OT_make_chapters(Operator):
             self.report({'ERROR'} if "already" not in why else {'WARNING'}, why)
             return {'CANCELLED'}
         try:
-            bpy.ops.bfacw.make_chapters_watch('INVOKE_DEFAULT')
-        except RuntimeError:            # no window to watch from: a timer takes the answer instead
-            if not bpy.app.timers.is_registered(_job_tick):
-                bpy.app.timers.register(_job_tick, first_interval=TICK, persistent=True)
+            watching = 'RUNNING_MODAL' in bpy.ops.bfacw.make_chapters_watch('INVOKE_DEFAULT')
+        except RuntimeError:
+            watching = False
+        if not watching and not bpy.app.timers.is_registered(_job_tick):
+            # no window to watch from (a script, the bridge): a timer takes the answer instead
+            bpy.app.timers.register(_job_tick, first_interval=TICK, persistent=True)
         self.report({'INFO'}, "Making chapters (Esc stops). A message tells when they are on the timeline.")
         return {'FINISHED'}
 
@@ -339,7 +349,7 @@ class BFACW_OT_make_chapters_watch(Operator):
     _timer = None
 
     def invoke(self, context: Any, _event: Any) -> set[str]:
-        if not _JOB["running"]:
+        if not _JOB["running"] or context.window is None:
             return {'CANCELLED'}
         wm = context.window_manager
         self._timer = wm.event_timer_add(TICK, window=context.window)
@@ -384,7 +394,11 @@ class BFACW_OT_make_chapters_stop(Operator):
     def execute(self, _context: Any) -> set[str]:
         if _JOB["running"] and _JOB["stop"] is not None:
             _JOB["stop"].set()
-            _JOB["progress"] = "Stopping after the current request..."
+            thread = _JOB["thread"]
+            if thread is None or not thread.is_alive():
+                _clear_dead_job()           # nobody is left to take the answer: forget the job
+            else:
+                _JOB["progress"] = "Stopping after the current request..."
         return {'FINISHED'}
 
 

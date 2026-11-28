@@ -60,7 +60,7 @@ PROP = "bfacw_chapters"           # the scene's custom property: what Make Chapt
 MARKER_PREFIX = "CH"
 MIN_SECONDS = 10.0
 TITLE_CHARS = 60
-MARKER_CHARS = 56                 # a marker's name is at most 63 characters
+MARKER_BYTES = 63                 # a marker's name is 64 bytes in Blender, the last one for the end of the text
 OVER_FACTOR = 1.5                 # more than this many times the wanted number: the closest ones go
 ANSWER_TOKENS = 700
 MIN_FOR_SITES = 3                 # YouTube needs at least three chapters
@@ -147,19 +147,19 @@ def settle(chapters: Sequence[dict], by_n: Mapping[int, dict], first_n: int, fra
         if uniq and c["sentence"] == uniq[-1]["sentence"]:
             continue                                    # the same sentence in two windows
         uniq.append(c)
+    # the first chapter is 0:00: made first, so the minimum gap counts from the start and not from a late first pick
+    if not uniq or uniq[0]["frame"] - frame_start >= min_frames:
+        uniq.insert(0, {"sentence": first_n, "title": "Introduction", "frame": int(frame_start)})
+        stats["intro_added"] = 1
+    elif uniq[0]["frame"] != frame_start:
+        uniq[0] = dict(uniq[0], frame=int(frame_start))
+        stats["first_moved"] = 1
     out: list[dict[str, Any]] = []
     for c in uniq:
         if out and c["frame"] - out[-1]["frame"] < min_frames:
             stats["too_close"] = stats.get("too_close", 0) + 1
             continue
         out.append(c)
-    # the first chapter is 0:00
-    if not out or out[0]["frame"] - frame_start >= min_frames:
-        out.insert(0, {"sentence": first_n, "title": "Introduction", "frame": int(frame_start)})
-        stats["intro_added"] = 1
-    elif out[0]["frame"] != frame_start:
-        out[0] = dict(out[0], frame=int(frame_start))
-        stats["first_moved"] = 1
     if len(out) > 1 and end_frame - out[-1]["frame"] < min_frames:
         out.pop()
         stats["tail_dropped"] = stats.get("tail_dropped", 0) + 1
@@ -193,10 +193,19 @@ def youtube_text(chapters: Sequence[dict], frame_start: int, fps: float) -> str:
                      for c in chapters)
 
 
+def _cut_bytes(text: str, limit: int) -> str:
+    """*text* cut to at most *limit* UTF-8 bytes, on a character boundary."""
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", errors="ignore")
+
+
 def marker_name(index: int, title: str) -> str:
-    """The name of chapter *index*'s marker (1 based): ``CH1: Title``."""
+    """The name of chapter *index*'s marker (1 based): ``CH1: Title``, at most :data:`MARKER_BYTES` bytes of UTF-8
+    (Blender keeps a marker's name in 64 bytes and cuts what is longer, so the cut is made here, on a character)."""
     head = "{:s}{:d}: ".format(MARKER_PREFIX, index)
-    return head + title[:max(1, MARKER_CHARS - len(head))].rstrip()
+    return head + _cut_bytes(title, max(1, MARKER_BYTES - len(head.encode("utf-8")))).rstrip()
 
 
 def marker_plan(store: Mapping[str, Any], existing: Sequence[tuple[str, int]], chapters: Sequence[dict]
@@ -225,15 +234,20 @@ def loads(raw: Any) -> dict[str, Any]:
     """The store from the scene's property; anything wrong gives an empty one (never an error)."""
     try:
         data = json.loads(str(raw or ""))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return empty_store()
     if not isinstance(data, dict) or data.get("v") != VERSION:
         return empty_store()
     out = empty_store()
     chapters = data.get("chapters")
     if isinstance(chapters, list):
-        out["chapters"] = [{"sentence": int(c["sentence"]), "title": str(c["title"])[:80], "frame": int(c["frame"])}
-                           for c in chapters if isinstance(c, dict) and {"sentence", "title", "frame"} <= set(c)][:200]
+        rows = []
+        for c in chapters:
+            try:
+                rows.append({"sentence": int(c["sentence"]), "title": str(c["title"])[:80], "frame": int(c["frame"])})
+            except (KeyError, TypeError, ValueError):
+                continue
+        out["chapters"] = rows[:200]
     markers = data.get("markers")
     if isinstance(markers, list):
         out["markers"] = [str(m)[:80] for m in markers if isinstance(m, str)][:200]

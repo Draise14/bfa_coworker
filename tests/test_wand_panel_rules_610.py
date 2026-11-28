@@ -167,7 +167,8 @@ class Order(unittest.TestCase):
             for node in ast.parse(path.read_text(encoding="utf-8")).body:
                 if isinstance(node, ast.ClassDef):
                     for stmt in node.body:
-                        if isinstance(stmt, ast.Assign) and getattr(stmt.targets[0], "id", "") == "bl_idname"                                 and isinstance(stmt.value, ast.Constant):
+                        if isinstance(stmt, ast.Assign) and getattr(stmt.targets[0], "id", "") == "bl_idname" \
+                                and isinstance(stmt.value, ast.Constant):
                             by_idname[stmt.value.value] = node
         panel = classes["BFACW_PT_transcript"]
         checked = 0

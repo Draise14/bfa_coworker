@@ -37,6 +37,7 @@ __all__ = (
     "STRIP_TYPES",
     "clear_framing_keys",
     "ease_framing_keys",
+    "set_plain_marker",
     "source_size",
     "frame_size",
     "reframe_strip",
@@ -432,9 +433,11 @@ def plain_keyed(scene: Any, strip: Any) -> bool:
     return any(fc.data_path == path for bag in _channelbags(scene) for fc in bag.fcurves)
 
 
-def _clear_plain_keys(scene: Any, strip: Any) -> int:
-    """The strip's framing keys: its pan (Follow Subject) and the four Zoom To keys (#542)."""
-    paths = {strip.transform.path_from_id(p) for p in ("offset_x", "offset_y", "scale_x", "scale_y")}
+def _clear_plain_keys(scene: Any, strip: Any, all_keys: bool = False) -> int:
+    """The strip's framing keys: its pan (Follow Subject), and, only when Zoom To keyed the strip (it carries the punch
+    tag), its offset_y and scale keys too: a zoom the artist keyed by hand on a plain strip stays (#542)."""
+    names = ("offset_x", "offset_y", "scale_x", "scale_y") if all_keys or strip.get(rp.PUNCH) is not None else ("offset_x",)
+    paths = {strip.transform.path_from_id(p) for p in names}
     gone = 0
     for bag in _channelbags(scene):
         for fc in list(bag.fcurves):
@@ -444,9 +447,11 @@ def _clear_plain_keys(scene: Any, strip: Any) -> int:
     return gone
 
 
-def clear_framing_keys(scene: Any, strip: Any) -> int:
-    """Take the keys of the strip's framing (pan, zoom) and Zoom To's tag off it; the numbers stay as they are."""
-    gone = _clear_plain_keys(scene, strip)
+def clear_framing_keys(scene: Any, strip: Any, all_keys: bool = False) -> int:
+    """Take the keys of the strip's framing and Zoom To's tag off it; the numbers stay as they are.  The pan keys
+    always; the zoom and vertical keys when the strip carries the punch tag, or with *all_keys* (Zoom To replaces the
+    framing)."""
+    gone = _clear_plain_keys(scene, strip, all_keys)
     try:
         del strip[rp.PUNCH]
     except (KeyError, TypeError, AttributeError):
@@ -489,6 +494,11 @@ def plain_framing_of(scene: Any, strip: Any) -> dict[str, float]:
 
 def _apply_part(strip: Any, part: Any) -> None:
     _layouts.set_part(strip, part)
+
+
+def set_plain_marker(scene: Any, strip: Any) -> None:
+    """Say which frame size the strip's numbers are for (public name of :func:`_set_marker`: Zoom To uses it)."""
+    _set_marker(scene, strip)
 
 
 def _set_marker(scene: Any, strip: Any) -> None:
@@ -576,6 +586,12 @@ def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False) -> str
     plain = plain_marker(strip) is not None
     if mode == "CROP":
         if mod is None:
+            if plain and not reset and strip.get(rp.PUNCH) is not None:
+                # a Zoom To punch-in is keyed again for the new frame from its own tag: Follow Subject's key maths would
+                # rewrite its keys (#542)
+                from . import reframe_zoom
+                reframe_zoom.redo_punch(scene, strip)
+                return "kept"
             if plain and not reset:
                 # A followed strip keeps its pan keys (rescaled to this frame), not a horizontal crop.
                 build_plain(scene, strip, plain_framing_of(scene, strip), tracked=plain_keyed(scene, strip))
@@ -843,7 +859,9 @@ def _follow_targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[
     ok, skipped = [], []
     for s in strips:
         mod = find_modifier(s)
-        if mod is None and plain_marker(s) is not None:
+        if s.get(rp.PUNCH) is not None:
+            skipped.append("{:s} (has a Zoom To punch-in keyed: Reset Framing first)".format(s.name))
+        elif mod is None and plain_marker(s) is not None:
             ok.append(s)                                   # the plain crop (#632)
         elif mod is None:
             skipped.append("{:s} (not reframed yet)".format(s.name))
@@ -893,7 +911,7 @@ def apply_follow(scene: Any, results: dict[str, list[tuple[int, Any]]], smooth: 
             continue
         mod = find_modifier(strip)
         if mod is None:
-            if plain_marker(strip) is not None:
+            if plain_marker(strip) is not None and strip.get(rp.PUNCH) is None:     # a punch-in keeps its own keys (#542)
                 keyed[name] = _follow_plain(scene, strip, samples, fps, smooth)
             continue
         sw, sh = source_size(strip)

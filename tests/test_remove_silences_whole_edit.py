@@ -249,6 +249,9 @@ class FakeStrip:
     def __setitem__(self, key, value):
         self.props[key] = value
 
+    def __delitem__(self, key):
+        del self.props[key]
+
     def split(self, frame, split_method="SOFT", ignore_connections=True):
         assert self._left < frame < self._right
         right = FakeStrip(self._ed, self._name, self.type, self.channel, frame, self._right, self.filepath, self.text)

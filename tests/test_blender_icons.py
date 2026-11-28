@@ -53,7 +53,7 @@ _SHARED = _load_shared()
 _NOT_ICONS = {
     "CENTER",       # layout.alignment
     "DELETE", "EDIT",   # queue actions (enum ids)
-    "CUT",          # Remove Silences' mode id (#542)
+    "CUT",          # Remove Silences' mode id (#542): an enum identifier and a tool value, never given to a layout as an icon
     "NEW",          # a status word
     "STRING",       # property types
     "TYPE",         # an @ suggestion category

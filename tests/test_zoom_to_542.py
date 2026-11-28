@@ -240,7 +240,7 @@ class TestPunchIn(unittest.TestCase):
 
     def test_the_keys_are_smoothed_and_the_strip_is_tagged(self):
         self.punch("CENTER", 1.5, 0.4)
-        self.assertEqual(dict(self.strip[rp.PUNCH]), {"region": "CENTER", "zoom": 1.5, "ease": 0.4})
+        self.assertEqual(dict(self.strip[rp.PUNCH]), {"region": "CENTER", "zoom": 1.5, "ease": 0.4, "base": [0.0, 0.0, 1.0]})
         self.assertTrue(all(kp.interpolation == "BEZIER" and kp.handle_left_type == "AUTO_CLAMPED"
                             for fc in self.scene.fcurves for kp in fc.keyframe_points))
         self.assertIsNotNone(rf.plain_marker(self.strip))
@@ -328,6 +328,180 @@ class TestRefusals(unittest.TestCase):
         out = rz.zoom_strips(self.scene, [a], "CENTER", 1.5, True)
         self.assertEqual(out["message"], "Zoomed 1 strip to Centre at 1.5x as a punch-in (eases in, holds, eases out)")
         self.assertEqual(rz.zoom_strips(self.scene, [], "CENTER")["message"], "Nothing to zoom")
+
+
+@unittest.skipIf(rf is None, "reframe.py could not be imported without Blender")
+class TestPunchInAndTheRest(unittest.TestCase):
+    """What the other Reframe tools do with a punched-in strip, and what Zoom To leaves of the artist's own keys."""
+
+    def setUp(self):
+        _split_free(self)
+        self.patch = mock.patch.object(rz._layouts, "is_split_part", lambda strip: bool(strip.get("is_split")))
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.scene = R._Scene((1080, 1920))
+        self.strip = _strip(self.scene, left=11, right=131)
+
+    def test_the_punch_eases_from_and_back_to_the_framing_the_strip_had(self):
+        rf.reframe_strip(self.scene, self.strip, "CROP")
+        rf.build_plain(self.scene, self.strip, {"Offset X": 0.5, "Offset Y": -0.5, "Zoom": 1.3})
+        had = rf.plain_framing_of(self.scene, self.strip)
+        rz.zoom_to(self.scene, self.strip, "TOP_LEFT", 2.0, True, 0.5)
+        for prop in ("scale_x", "offset_x", "offset_y"):
+            pts = _curve(self.scene, self.strip, prop)
+            self.assertAlmostEqual(pts[0][1], pts[3][1], places=6)
+        want = rp.plain_part(1920, 1080, 1080, 1920, had["Offset X"], had["Offset Y"], had["Zoom"])
+        self.assertAlmostEqual(_curve(self.scene, self.strip, "scale_x")[0][1], want.scale, places=6)
+        self.assertAlmostEqual(_curve(self.scene, self.strip, "offset_x")[0][1], want.offset[0], places=4)
+        self.assertAlmostEqual(_curve(self.scene, self.strip, "offset_y")[3][1], want.offset[1], places=4)
+        # the blend between two covered framings is covered, from any start
+        curves = {p: _curve(self.scene, self.strip, p) for p in ("scale_x", "offset_x", "offset_y")}
+        for frame in range(11, 131):
+            self.assertTrue(_covers(self.strip, self.scene, _at(curves["scale_x"], frame),
+                                    (_at(curves["offset_x"], frame), _at(curves["offset_y"], frame))), frame)
+        # a second punch starts from the same framing, not from the first one's end
+        rz.zoom_to(self.scene, self.strip, "BOTTOM_RIGHT", 1.5, True, 0.5)
+        self.assertAlmostEqual(_curve(self.scene, self.strip, "scale_x")[0][1], want.scale, places=6)
+
+    def test_follow_subject_skips_a_punched_in_strip_and_says_why(self):
+        rz.zoom_to(self.scene, self.strip, "CENTER", 2.0, True)
+        other = _strip(self.scene, name="Other")
+        rf.reframe_strip(self.scene, other, "CROP")
+        ok, skipped = rf._follow_targets(self.scene, [self.strip, other])
+        self.assertEqual([s.name for s in ok], ["Other"])
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("punch-in", skipped[0])
+        self.assertIn("Reset Framing", skipped[0])
+        before = _curve(self.scene, self.strip, "offset_x")
+        rf.apply_follow(self.scene, {"Shot": [(11, 0.2), (40, 0.8)]})
+        self.assertEqual(_curve(self.scene, self.strip, "offset_x"), before)
+
+    def test_centre_crop_run_again_keys_the_punch_from_its_tag_not_with_follow_maths(self):
+        rz.zoom_to(self.scene, self.strip, "TOP_RIGHT", 2.0, True, 0.5)
+        keys_before = {p: _curve(self.scene, self.strip, p) for p in ("scale_x", "offset_x", "offset_y")}
+        self.assertEqual(rf.reframe_strip(self.scene, self.strip, "CROP"), "kept")
+        for p, pts in keys_before.items():
+            self.assertEqual(_curve(self.scene, self.strip, p), pts)
+        self.assertEqual(self.strip[rp.PUNCH]["region"], "TOP_RIGHT")
+        # a new frame size: the keys are made again for it, still covered
+        self.scene.render.resolution_x, self.scene.render.resolution_y = 1080, 1080
+        self.assertEqual(rf.reframe_strip(self.scene, self.strip, "CROP"), "kept")
+        self.assertEqual(dict(self.strip[rp.MARKER]), {"w": 1080, "h": 1080})
+        curves = {p: _curve(self.scene, self.strip, p) for p in ("scale_x", "offset_x", "offset_y")}
+        self.assertEqual(len(curves["scale_x"]), 4)
+        for frame in range(11, 131, 7):
+            self.assertTrue(_covers(self.strip, self.scene, _at(curves["scale_x"], frame),
+                                    (_at(curves["offset_x"], frame), _at(curves["offset_y"], frame))), frame)
+
+    def test_a_hand_keyed_zoom_survives_follow_subject_and_reset_framing_as_before(self):
+        rf.reframe_strip(self.scene, self.strip, "CROP")
+        for frame, scale in ((11, 1.8), (60, 2.4)):
+            self.strip.transform.scale_x = scale
+            self.strip.transform.keyframe_insert("scale_x", frame=frame)
+            self.strip.transform.offset_y = frame * 1.0
+            self.strip.transform.keyframe_insert("offset_y", frame=frame)
+        rf.apply_follow(self.scene, {"Shot": [(11, 0.3), (40, 0.7)]})
+        paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}
+        self.assertEqual(paths, {"scale_x", "offset_y", "offset_x"})       # Follow Subject added its pan; the zoom keys stay
+        rf.clear_plain(self.scene, self.strip)                              # what Follow Subject's own clearing path does
+        paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}
+        self.assertEqual(paths, {"scale_x", "offset_y"})                    # only the pan keys went, as before this change
+
+    def test_zoom_to_replaces_every_framing_key_because_it_is_the_new_framing(self):
+        rf.reframe_strip(self.scene, self.strip, "CROP")
+        self.strip.transform.keyframe_insert("scale_x", frame=11)
+        rz.zoom_to(self.scene, self.strip, "CENTER", 2.0)
+        self.assertEqual(self.scene.fcurves, [])
+
+    def test_a_punch_strips_keys_all_go_with_the_tag(self):
+        rz.zoom_to(self.scene, self.strip, "CENTER", 2.0, True)
+        self.assertEqual(len(self.scene.fcurves), 4)
+        rf.clear_plain(self.scene, self.strip)
+        self.assertEqual(self.scene.fcurves, [])
+
+
+class TestToolArguments(unittest.TestCase):
+    """``reframe_strips``: ``zoom_to`` uses the existing ``zoom`` as its factor (#625 gave it Frame Inside's meaning)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests import test_frame_inside_625 as F
+        cls.F = F
+        cls._patch = mock.patch.dict(sys.modules, F._fake_modules())
+        cls._patch.start()
+        cls.mod = F._import("reframe_layouts")
+        cls.zoomer = F._import("reframe_zoom")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._patch.stop()
+
+    def _run(self, **kw):
+        mod, F = self.mod, self.F
+        scene = types.SimpleNamespace(name="Scene", sequence_editor=object())
+        strips = F._edit()
+        calls = []
+        done = {"done": ["clip"], "skipped": [], "message": "Zoomed 1 strip"}
+
+        def zoom_strips(scene_, found, region, factor, punch_in=False, ease_s=0.5):
+            calls.append((region, factor, punch_in, [s.name for s in found]))
+            return done
+        with mock.patch.object(mod._wand, "_tool_scene", return_value=scene), \
+                mock.patch.object(mod, "_level_strips", return_value=strips), \
+                mock.patch.object(mod, "BlenderBackend", lambda _scene: F.KeyedStand()), \
+                mock.patch.object(mod._wand, "_push_undo") as undo, \
+                mock.patch.object(sys.modules[mod.__package__ + ".reframe_zoom"], "zoom_strips", zoom_strips):
+            out = mod.tool_reframe_strips(strips=["clip"], **kw)
+        return out, calls, undo
+
+    def test_zoom_to_alone_zooms_by_two(self):
+        out, calls, undo = self._run(zoom_to="top left")
+        self.assertEqual((out["status"], out["zoomed"]), ("ok", ["clip"]))
+        self.assertEqual(calls, [("TOP_LEFT", 2.0, False, ["clip"])])
+        self.assertEqual(undo.call_count, 1)
+
+    def test_a_given_zoom_is_the_factor_and_punch_in_goes_on(self):
+        _out, calls, _undo = self._run(zoom_to="centre", zoom=1.5, punch_in=True)
+        self.assertEqual(calls, [("CENTER", 1.5, True, ["clip"])])
+        _out, calls, _undo = self._run(zoom_to="centre", zoom=3.5)
+        self.assertEqual(calls[0][1], 3.5)
+
+    def test_the_factor_is_more_than_one_and_up_to_four(self):
+        for bad in (1.0, 0.5, 4.5, "x"):
+            out, calls, undo = self._run(zoom_to="centre", zoom=bad)
+            self.assertEqual(out["status"], "error", bad)
+            self.assertIn("up to 4", out["message"])
+            self.assertEqual(calls, [])
+            undo.assert_not_called()
+
+    def test_zoom_to_with_pan_or_key_is_refused_with_the_reason(self):
+        for kw in ({"pan_x": 0.5}, {"pan_y": -1}, {"key": True}):
+            out, calls, undo = self._run(zoom_to="centre", **kw)
+            self.assertEqual(out["status"], "error", kw)
+            self.assertIn("cannot be combined", out["message"])
+            self.assertEqual(calls, [])
+            undo.assert_not_called()
+
+    def test_punch_in_without_zoom_to_is_refused(self):
+        out, calls, _undo = self._run(punch_in=True, zoom=2)
+        self.assertEqual(out["status"], "error")
+        self.assertIn("punch_in goes with zoom_to", out["message"])
+
+    def test_without_zoom_to_zoom_is_frame_insides(self):
+        out, calls, _undo = self._run(zoom=2, pan_x=0.5)
+        self.assertEqual(calls, [])
+        self.assertNotEqual(out.get("zoomed"), ["clip"])
+
+    def test_an_unknown_region_is_named(self):
+        out, calls, _undo = self._run(zoom_to="nowhere")
+        self.assertEqual(out["status"], "error")
+        self.assertIn("centre, top_left", out["message"])
+
+    def test_the_tool_text_says_what_zoom_means_both_ways(self):
+        tool = (_TOOLS / "reframe_strips.py").read_text(encoding="utf-8")
+        self.assertIn("Without ``zoom_to``: Frame Inside", tool)
+        self.assertIn("With ``zoom_to``", tool)
+        self.assertIn("Cannot be combined with ``pan_x``", tool)
 
 
 class TestWhereItIs(unittest.TestCase):

@@ -69,6 +69,16 @@ NO_FINDER = "The search (Highlights H3, #613) is not in this build yet."
 
 # -- the store on the scene --------------------------------------------------------------------------
 
+def _holds_the_same(mine: dict[str, Any], theirs: dict[str, Any]) -> bool:
+    """Whether the scene named as the owner really holds these picks (the same ids, or the same search): a scene
+    that only has the owner's old name (the owner was renamed, then a new scene took the name) does not."""
+    ids = {p["id"] for p in mine["picks"]}
+    if ids & {p["id"] for p in theirs["picks"]}:
+        return True
+    edit = (mine.get("found") or {}).get("edit")
+    return bool(edit) and edit == (theirs.get("found") or {}).get("edit")
+
+
 def load(scene: Any) -> dict[str, Any]:
     """The picks of *scene*.  Picks belong to the edit they were found in (#694): a copy of that scene (Blender's own
     Scene > Copy, a section) carries the property but not the frames, so a store whose owner is another scene that
@@ -77,7 +87,7 @@ def load(scene: Any) -> dict[str, Any]:
     owner = store.get("scene", "")
     if owner and owner != getattr(scene, "name", owner):
         other = bpy.data.scenes.get(owner)
-        if other is not None and other is not scene:
+        if other is not None and other is not scene and _holds_the_same(store, hp.loads(other.get(hp.PROP, ""))):
             out = hp.empty()
             out["elsewhere"] = owner
             return out

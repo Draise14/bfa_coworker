@@ -84,6 +84,7 @@ import bpy  # pylint: disable=import-error
 from bpy.props import BoolProperty, EnumProperty, FloatProperty  # pylint: disable=import-error
 from bpy.types import Operator, Panel  # pylint: disable=import-error
 
+from .. import short_plan
 from . import cut_plan, icons, silences
 from .scene import poll as _sequencer_poll, sequencer_scene
 from .spec import OperatorSpec, Param, Place, agent_line
@@ -153,14 +154,13 @@ def _content_start(strip: Any) -> float:
 
 
 def _shown(scene: Any, strip: Any) -> tuple[int, int]:
-    """The frames ``[left, right)`` of *strip* that *scene* shows: the visible range inside the scene's frame range
-    (#694).  Remove Silences and Level Voice read and cut only this part; empty when the strip lies outside."""
+    """The frames ``[left, right)`` of *strip* that the tools work on: its visible range, inside the frame range
+    when *scene* is a short (#694; the preview range is ignored).  Remove Silences and Level Voice read and cut only
+    this part; empty when the strip lies outside."""
     left, right = _left(strip), _right(strip)
-    first, last = getattr(scene, "frame_start", None), getattr(scene, "frame_end", None)
-    if isinstance(first, int):
-        left = max(left, first)
-    if isinstance(last, int):
-        right = min(right, last + 1)
+    limit = short_plan.tool_range(scene)      # a short only; any other scene: the visible range, as always
+    if limit is not None:
+        left, right = max(left, limit[0]), min(right, limit[1] + 1)
     return left, max(left, right)
 
 
@@ -495,7 +495,8 @@ def _read_jobs(scene: Any, sounds: list) -> tuple[list[tuple], list[str], list[t
             continue
         shown_left, shown_right = _shown(scene, sound)
         if shown_right <= shown_left:
-            continue                 # outside the scene's range: nothing of it is shown, so nothing is read
+            problems.append("“{:s}” lies outside this short's frame range: left alone".format(sound.name))
+            continue                 # outside the short's range: nothing of it is shown, so nothing is read
         t0, t1 = silences.sound_window(shown_left, shown_right, _content_start(sound),
                                        getattr(sound, "sound_offset", 0.0), fps)
         plans.append((sound, key + (round(t0, 4), round(t1, 4)), factory, t0, t1))
@@ -1033,6 +1034,9 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
                     100.0 * gone / span, silences.format_duration(gone / _fps(scene)),
                     silences.format_duration(span / _fps(scene)))))
     if not cuts:
+        left_out = [p for p in problems if "outside this short" in p]
+        if left_out:
+            tail += "; " + "; ".join(left_out)
         return dict(base, status="nothing", message=(
             "Nothing is quiet enough to {:s} (below {:.0f} dB for {:.2f} s or more{:s}): try a higher threshold "
             "or a shorter minimum silence".format("speed up" if fast else "remove", settings[0], settings[1],

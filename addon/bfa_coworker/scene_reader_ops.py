@@ -91,15 +91,29 @@ def _inner_speakers(strip: Any) -> bool:
 def _clip_piece(piece: dict[str, Any], scene: Any) -> dict[str, Any] | None:
     """*piece* cut to the scene's frame range (``None``: it lies outside).  The speech of a strip counts only where
     the scene shows it (#694): a short, or an edit whose End frame is earlier than its strips, reads no more."""
-    first, last = getattr(scene, "frame_start", None), getattr(scene, "frame_end", None)
+    from . import short_plan
+    limit = short_plan.tool_range(scene)          # a short only; any other scene: the pieces as they are
     left, right = piece["left"], piece["right"]
-    if isinstance(first, int):
-        left = max(left, first)
-    if isinstance(last, int):
-        right = min(right, last + 1)
+    if limit is not None:
+        left, right = max(left, limit[0]), min(right, limit[1] + 1)
     if right <= left:
         return None
     return dict(piece, left=left, right=right)
+
+
+def _outside_messages(scene: Any) -> list[str]:
+    """In a short (#694): what the reader left out because it lies outside the short's frame range; else nothing."""
+    from . import short_plan
+    limit = short_plan.tool_range(scene)
+    ed = getattr(scene, "sequence_editor", None)
+    if limit is None or ed is None:
+        return []
+    count = sum(1 for s in ed.strips if s.type in {'SOUND', 'MOVIE'}
+                and (int(s.right_handle) <= limit[0] or int(s.left_handle) > limit[1]))
+    if not count:
+        return []
+    return ["Left out {:d} strip{:s} outside this short's frame range ({:d} to {:d}).".format(
+        count, "" if count == 1 else "s", limit[0], limit[1])]
 
 
 def collect_sources(scene: Any) -> list[dict[str, Any]]:
@@ -206,6 +220,7 @@ def read(scene: Any, context: int | None = None) -> dict[str, Any]:
     ops = _ops()
     out = sr.read_scene(collect_sources(scene), ops._fps(scene), scene.frame_start)  # pylint: disable=protected-access
     out["windows"] = sr.windows(out["sentences"], context)
+    out["report"]["messages"] = list(out["report"].get("messages") or []) + _outside_messages(scene)
     return out
 
 

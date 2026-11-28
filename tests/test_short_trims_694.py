@@ -39,6 +39,26 @@ RM = W._import("reframe_math")
 FPS = 24.0
 
 
+class _Sc(SimpleNamespace):
+    """A scene stand-in with custom properties (``get``): ``short=True`` carries Make Short's tag."""
+
+    def __init__(self, first=1, last=250, short=False, **kw):
+        super().__init__(frame_start=first, frame_end=last, render=SimpleNamespace(fps=24, fps_base=1.0), **kw)
+        self._props = {SP.TAG_FROM: "Long"} if short else {}
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
+
+
+class TestToolRange(unittest.TestCase):
+
+    def test_only_a_short_has_a_range_the_tools_keep_to(self):
+        self.assertEqual(SP.tool_range(_Sc(5000, 5399, short=True)), (5000, 5399))
+        self.assertIsNone(SP.tool_range(_Sc(1, 250)))                       # End frame still Blender's 250
+        self.assertIsNone(SP.tool_range(SimpleNamespace()))
+        self.assertIsNone(SP.tool_range(SimpleNamespace(get=lambda k, d=None: None, frame_start=1, frame_end=2)))
+
+
 class TestTrimPlan(unittest.TestCase):
 
     def test_the_handle_is_two_seconds_of_frames(self):
@@ -70,16 +90,22 @@ class _Strip(SimpleNamespace):
 
 
 class _Strips(list):
+    """Like Blender's: ``remove`` also removes the effects whose input goes, and a removed strip is gone for good
+    (removing its Python object again raises)."""
+
     def remove(self, strip):
-        for i, s in enumerate(self):
-            if s is strip:
-                del self[i]
-                return
-        raise ValueError(strip)
+        if not any(s is strip for s in self):
+            raise RuntimeError("Error: Strip '{:s}' not in scene".format(strip.name))
+        self[:] = [s for s in self if s is not strip]
+        for effect in [s for s in self if getattr(s, "inputs", ()) and any(i is strip for i in s.inputs)]:
+            self.remove(effect)
+
+    def get(self, name, default=None):
+        return next((s for s in self if s.name == name), default)
 
 
-def _strip(name, left, right, kind="MOVIE"):
-    return _Strip(name=name, type=kind, left_handle=left, right_handle=right, mute=False, channel=1)
+def _strip(name, left, right, kind="MOVIE", inputs=()):
+    return _Strip(name=name, type=kind, left_handle=left, right_handle=right, mute=False, channel=1, inputs=tuple(inputs))
 
 
 class _Short:
@@ -114,6 +140,31 @@ class TestTrimInTheShort(unittest.TestCase):
             self.assertIn("Trim: done", line)
             self.assertIn("2 strips kept (2 cut at the ends), 2 outside removed", line)
             self.assertIn("handles of 2 s", line)
+            sys.modules.pop(pkg + ".highlight_short", None)
+
+    def test_effects_whose_inputs_go_are_not_removed_twice_and_are_counted(self):
+        pkg, stubs, _ = self._hs()
+        stubs[pkg + ".wand.prefetch"] = SimpleNamespace(remove_strips=lambda strips, doomed: [strips.remove(s) for s in doomed])
+        stubs[pkg + ".wand"].prefetch = stubs[pkg + ".wand.prefetch"]
+        dropped = []
+        stubs[pkg + ".captions_ops"] = SimpleNamespace(_drop_fcurves=lambda scene, names: dropped.append(list(names)))
+        with mock.patch.dict(sys.modules, stubs):
+            sys.modules.pop(pkg + ".highlight_short", None)
+            hs = importlib.import_module(pkg + ".highlight_short")
+            a, b = _strip("a", 1000, 1500), _strip("b", 1400, 2000)
+            outside_cross = _strip("Cross", 1400, 1500, "CROSS", [a, b])           # between two strips far before
+            e, f = _strip("e", 60000, 70000), _strip("f", 60000, 70000, "SOUND")
+            across = _strip("Cross.001", 65500, 66500, "CROSS", [e, f])             # across the pick's right border
+            mid = _strip("mid", 64000, 66000)
+            short = _Short([a, b, outside_cross, e, f, across, mid])
+            line = hs._trim(short, 64430, 65825)       # pylint: disable=protected-access
+            names = {s.name for s in short.sequence_editor.strips}
+            self.assertEqual(names, {"e", "f", "Cross.001", "mid"})     # no error; the outside effect went with its inputs
+            self.assertEqual((e.left_handle, e.right_handle), (64430 - 48, 65825 + 1 + 48))
+            self.assertEqual((across.left_handle, across.right_handle), (65500, 65825 + 1 + 48))       # kept and cut
+            self.assertIn("3 outside removed", line)         # a, b and the Cross that Blender took with them
+            self.assertIn("Trim: done", line)
+            self.assertTrue(dropped and "Cross" in dropped[0] and "a" in dropped[0])      # the leftover animation goes
             sys.modules.pop(pkg + ".highlight_short", None)
 
     def test_a_strip_inside_the_handles_is_left_as_it_is(self):
@@ -192,8 +243,8 @@ class TestShownSpan(unittest.TestCase):
 class TestFollowSubjectSamplesWhatTheSceneShows(unittest.TestCase):
 
     @staticmethod
-    def _scene(first, last):
-        return SimpleNamespace(frame_start=first, frame_end=last, render=SimpleNamespace(fps=24, fps_base=1.0))
+    def _scene(first, last, short=True):
+        return _Sc(first, last, short=short)
 
     def test_the_samples_stay_inside_the_scene_range_and_the_strips_visible_range(self):
         got = {}
@@ -207,10 +258,19 @@ class TestFollowSubjectSamplesWhatTheSceneShows(unittest.TestCase):
         self.assertTrue(all(5000 <= f < 5400 for f in frames), frames)
         self.assertTrue(all(5000 <= f < 5400 for f in got["wanted"]), got["wanted"])
 
+    def test_an_ordinary_scene_with_end_250_samples_the_whole_strip(self):
+        got = {}
+        RS._REFRAME.render_samples = lambda strip, wanted, outdir: got.setdefault("wanted", list(wanted)) and [(f, "p%d" % f) for f in wanted]
+        strip = SimpleNamespace(name="m", left_handle=1, right_handle=160000)
+        with mock.patch.object(RS.rs, "_grid", lambda path: [[0.0]]):
+            job = RS.rs._moments(strip, self._scene(1, 250, short=False), "out", 8)       # pylint: disable=protected-access
+        self.assertGreater(max(m[0] for m in job.moments), 100000)
+        self.assertEqual(RS.rs.shown(strip, self._scene(1, 250, short=False)), (1, 160000))
+
     def test_the_plan_counts_only_the_shown_length(self):
         strip = SimpleNamespace(name="m", left_handle=1, right_handle=160000)
         short = RS.rs._plan(strip, self._scene(5000, 5399))        # pylint: disable=protected-access
-        whole = RS.rs._plan(strip, self._scene(1, 160000))         # pylint: disable=protected-access
+        whole = RS.rs._plan(strip, self._scene(1, 250, short=False))         # pylint: disable=protected-access
         self.assertLess(short, whole)
 
     def test_a_strip_outside_the_range_has_nothing_shown(self):
@@ -227,8 +287,8 @@ class TestSilencesAndLevelReadOnlyWhatTheSceneShows(unittest.TestCase):
         self.sound = SimpleNamespace(name="talk", sound=SimpleNamespace(), sound_offset=0.0, left_handle=1,
                                      right_handle=160000, content_start=1.0, type="SOUND", select=True)
 
-    def _jobs(self, first, last):
-        scene = SimpleNamespace(frame_start=first, frame_end=last, render=SimpleNamespace(fps=24, fps_base=1.0))
+    def _jobs(self, first, last, short=True):
+        scene = _Sc(first, last, short=short)
         with mock.patch.multiple(self.seq, _source=lambda snd: (("k",), object()), _retimed=lambda *a: False):
             return self.seq._read_jobs(scene, [self.sound])          # pylint: disable=protected-access
 
@@ -240,13 +300,34 @@ class TestSilencesAndLevelReadOnlyWhatTheSceneShows(unittest.TestCase):
         self.assertAlmostEqual(t1, (5400 - 1.0) / 24.0, places=3)
         self.assertLess(t1 - t0, 20.0)                                 # not the 2 hours
 
-    def test_the_whole_strip_when_the_scene_shows_it_all(self):
-        plans = self._jobs(1, 160000)[0]
-        self.assertAlmostEqual(plans[0][4] - plans[0][3], (160000 - 1) / 24.0, places=3)
+    def test_the_whole_strip_in_an_ordinary_scene_whose_end_frame_is_250(self):
+        plans = self._jobs(1, 250, short=False)[0]
+        self.assertAlmostEqual(plans[0][4] - plans[0][3], (160000 - 1) / 24.0, places=3)        # not 8 seconds
+        scene = _Sc(1, 250)
+        self.assertEqual(self.seq._shown(scene, self.sound), (1, 160000))        # pylint: disable=protected-access
 
     def test_a_sound_the_scene_does_not_show_is_not_read(self):
         self.sound.left_handle, self.sound.right_handle = 100000, 160000
-        self.assertEqual(self._jobs(5000, 5399)[0], [])
+        plans, problems, _blocked, _retimed = self._jobs(5000, 5399)
+        self.assertEqual(plans, [])
+        self.assertTrue(any("outside this short" in p for p in problems), problems)      # said, not silent
+
+    def test_the_analysis_of_level_voice_and_remove_silences_covers_the_whole_strip_when_the_end_frame_is_250(self):
+        seen = []
+
+        def fake_envelope(factory, t0, t1, progress, gaps=None, pk=None, mix=None):
+            seen.append((t0, t1))
+            return [-60.0] * 10
+        for short, expected in ((False, (160000 - 1) / 24.0), (True, (5400 - 5000) / 24.0)):
+            self.seq._ENVELOPES.clear()
+            scene = _Sc(5000, 5399, short=True) if short else _Sc(1, 250)
+            seen.clear()
+            with mock.patch.multiple(self.seq, _source=lambda snd: (("k",), object()), _retimed=lambda *a: False,
+                                     _envelope=fake_envelope):
+                infos, _problems, _blocked = self.seq._analyse(scene, [self.sound], None, False)     # pylint: disable=protected-access
+            self.assertAlmostEqual(seen[0][1] - seen[0][0], expected, places=2)
+            self.assertEqual((infos[0]["left"], infos[0]["right"]) == (5000, 5400), short)
+        self.seq._ENVELOPES.clear()
 
     def test_a_scene_without_a_range_reads_the_whole_strip(self):
         scene = SimpleNamespace(render=SimpleNamespace(fps=24, fps_base=1.0))
@@ -257,29 +338,52 @@ class TestTheSceneReaderHandsOverOnlyWhatTheSceneShows(unittest.TestCase):
 
     def test_pieces_are_cut_to_the_scene_range_and_outside_ones_dropped(self):
         sro = W._import("scene_reader_ops")
-        scene = SimpleNamespace(frame_start=5000, frame_end=5399)
+        scene = _Sc(5000, 5399, short=True)
         piece = {"name": "m", "left": 1, "right": 160000, "content_start": 1.0}
         got = sro._clip_piece(piece, scene)           # pylint: disable=protected-access
         self.assertEqual((got["left"], got["right"], got["content_start"]), (5000, 5400, 1.0))
         self.assertEqual(piece["left"], 1)
         self.assertIsNone(sro._clip_piece(dict(piece, left=6000, right=7000), scene))     # pylint: disable=protected-access
         self.assertEqual(sro._clip_piece(piece, SimpleNamespace())["right"], 160000)     # pylint: disable=protected-access
+        self.assertEqual(sro._clip_piece(piece, _Sc(1, 250))["right"], 160000)           # an ordinary scene, End frame 250
+
+    def test_the_reader_says_what_it_left_out_of_a_short(self):
+        sro = W._import("scene_reader_ops")
+        ed = SimpleNamespace(strips=[SimpleNamespace(type="SOUND", left_handle=1, right_handle=900),
+                                     SimpleNamespace(type="MOVIE", left_handle=5100, right_handle=5300)])
+        scene = _Sc(5000, 5399, short=True, sequence_editor=ed)
+        self.assertIn("Left out 1 strip outside this short's frame range", sro._outside_messages(scene)[0])     # pylint: disable=protected-access
+        self.assertEqual(sro._outside_messages(_Sc(5000, 5399, sequence_editor=ed)), [])     # pylint: disable=protected-access
 
 
-class TestAutoCaptionsInAnyScene(TC._OpsCase):
+class TestAutoCaptionsKeepToAShort(TC._OpsCase):
 
-    def test_captions_without_a_range_keep_to_the_scene_range(self):
+    def _tag(self, short):
+        props = {SP.TAG_FROM: "Long"} if short else {}
+        self.scene.get = lambda key, default=None: props.get(key, default)
+
+    def test_an_ordinary_scene_with_end_250_captions_the_whole_strip(self):
         clip = TC._clip(self.scene)                                    # 1..3001, the whole talk
-        self.scene.frame_end = 1 + 10 * 24 - 1                         # the scene shows the first 10 s only
+        self.scene.frame_end = 250                                      # what Add Movie leaves
+        self._tag(False)
+        self.ops.add_captions(self.scene, [clip], "CLEAN", None, self.transcript)
+        self.assertGreater(max(s.right_handle for s in self.lines()), 1000)
+        self.assertGreater(len(self.lines()), 20)                        # the whole talk, not 3 lines
+
+    def test_a_short_captions_only_its_own_range(self):
+        clip = TC._clip(self.scene)
+        self.scene.frame_end = 1 + 10 * 24 - 1                         # the short shows the first 10 s only
+        self._tag(True)
         self.ops.add_captions(self.scene, [clip], "CLEAN", None, self.transcript)
         lines = self.lines()
         self.assertEqual(len(lines), 3)
         self.assertTrue(all(s.right_handle <= 1 + 10 * 24 for s in lines))
         self.assertEqual(clip.right_handle, 3001)
 
-    def test_a_strip_the_scene_does_not_show_is_not_captioned(self):
+    def test_a_strip_a_short_does_not_show_is_not_captioned(self):
         clip = TC._clip(self.scene, left=2000, right=3001)
         self.scene.frame_end = 500
+        self._tag(True)
         with self.assertRaises(self.ops.CaptionsError):
             self.ops.add_captions(self.scene, [clip], "CLEAN", None, self.transcript)
         self.assertEqual(self.lines(), [])
@@ -335,6 +439,15 @@ class TestPicksBelongToTheirEdit(unittest.TestCase):
         del self.bpy.data.scenes["Long"]
         self.bpy.data.scenes["Main"] = self.long
         self.assertEqual([p["id"] for p in self.ops.load(self.long)["picks"]], self.ids)
+
+    def test_a_new_scene_that_took_the_owners_old_name_does_not_hide_the_picks(self):
+        """Find ran in "Long"; the user renamed it "Episode" and made a new, empty scene called "Long"."""
+        self.long.name = "Episode"
+        del self.bpy.data.scenes["Long"]
+        self.bpy.data.scenes["Episode"] = self.long
+        self.bpy.data.scenes["Long"] = HPT._Scene("Long")
+        self.assertEqual([p["id"] for p in self.ops.load(self.long)["picks"]], self.ids)
+        self.assertEqual(self.ops.load(self.long).get("elsewhere"), None)
 
     def test_a_store_from_before_the_owner_was_recorded_is_the_scenes_own(self):
         old = HPT._Scene("Old")

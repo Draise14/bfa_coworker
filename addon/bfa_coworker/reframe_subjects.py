@@ -45,6 +45,7 @@ import bpy  # pylint: disable=import-error
 
 from . import reframe, reframe_follow
 from . import reframe_math as rm
+from . import short_plan
 from . import subject_find as sf
 from .wand import reframe_apply as ra
 from .wand import reframe_layout as rl
@@ -101,10 +102,11 @@ def _grid(path: str, width: int = GRID_W) -> list[list[float]]:
 
 
 def shown(strip: Any, scene: Any) -> tuple[int, int]:
-    """The frames ``[left, right)`` of *strip* that *scene* shows: its visible range inside the scene's frame range.
-    Follow Subject samples only here (#694)."""
+    """The frames ``[left, right)`` Follow Subject samples in *strip*: its visible range, inside the frame range when
+    *scene* is a short (#694; the preview range is ignored)."""
+    limit = short_plan.tool_range(scene)          # a short only; any other scene: the visible range, as always
     return rm.shown_span(int(strip.left_handle), int(strip.right_handle),
-                         getattr(scene, "frame_start", None), getattr(scene, "frame_end", None))
+                         None if limit is None else limit[0], None if limit is None else limit[1])
 
 
 def _plan(strip: Any, scene: Any) -> int:

@@ -328,6 +328,11 @@ class TestBuildFailureRemovesTheCopy(unittest.TestCase):
             sys.modules.pop(pkg + ".highlight_short", None)
 
 
+class _Listed(list):
+    def get(self, name, default=None):
+        return next((s for s in self if s.name == name), default)
+
+
 class _FakeShort:
     def __init__(self, name):
         self.name = name
@@ -336,8 +341,8 @@ class _FakeShort:
         self.use_preview_range = True
         self.frame_start = self.frame_end = self.frame_current = 0
         self.render = SimpleNamespace(fps=24, fps_base=1.0)
-        self.sequence_editor = SimpleNamespace(strips=[SimpleNamespace(type="SOUND", mute=False, right_handle=300,
-                                                                       left_handle=1, name="talk", channel=1)])
+        self.sequence_editor = SimpleNamespace(strips=_Listed([SimpleNamespace(type="SOUND", mute=False, right_handle=300,
+                                                                       left_handle=1, name="talk", channel=1)]))
 
     def __contains__(self, key):
         return key in self.props
@@ -365,7 +370,7 @@ class TestTheSourceKeepsTheIssue(unittest.TestCase):
         # operator that works on the context's strips (delete, split) is used.
         self.assertIn("reframe.copy_scene(", self.src)
         self.assertIn("short.frame_start, short.frame_end", self.src)
-        self.assertIn("_prefetch.remove_strips(ed.strips, doomed)", self.src)
+        self.assertIn("_prefetch.remove_strips(ed.strips, [strip])", self.src)
         self.assertIn("ed = short.sequence_editor", self.src)
         self.assertNotIn(".strips.remove(", self.src)
         self.assertIn("ops.edit_signature(scene) != before", self.src)

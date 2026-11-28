@@ -123,10 +123,10 @@ One agent run with simulated input, the numbers of one machine, not a promise: a
 - **Long videos (#693 transcribing a long video, #694 long-video usability, #695 memory per scene copy):**
   - From a slow disk the first transcription can fail after a long read and keep nothing, and the window does not repaint while the sound is read.
   - Find Highlights and Make Chapters show little progress while they work.
-  - Auto Captions and Follow Subject inside a short work on the whole long clip. Translate refuses thousands of captions at once.
+  - Translate refuses thousands of captions at once.
   - Every scene that holds a 2-hour clip costs 3 to 4.5 GB of memory, so several shorts and vertical copies of one long video need a lot of memory.
-  - The first Make Short of a session freezes the window for about 37 s, with no progress and no way to stop. Speed Up on a 10-minute section froze it for 54 s, and Follow Subject pauses it about 15 s at the start (#694).
-  - The picks list is copied into every scene copy with wrong times, and Preview and Make Short are still offered there. Ctrl+Z after the chat built a short also removes the picks (#694).
+  - Speed Up on a 10-minute section froze the window for 54 s, and Follow Subject pauses it about 15 s at the start (#694).
+  - Markers the picks made stay in a Blender Scene > Copy, and its panel has no Markers button to take them off. Ctrl+Z after the chat built a short also removes the picks (#694).
   - On quiet material Make Short often skips Remove Silences with a warning, because the median 47 s window would lose 66 % (#694).
   - Make Chapters on Auto made 67 chapters for 2 hours, with mixed title case. The hook title repeats the first caption, can run five or six lines and can lie over the face (#694).
   - A Translate sent right after a "too big" refusal waited 600 s in silence, and the refusal's advice ("raise to 32K") is wrong (#694).

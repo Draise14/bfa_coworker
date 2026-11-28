@@ -49,6 +49,7 @@ __all__ = (
     "short_name",
     "step_line",
     "tag",
+    "tool_range",
     "trim_plan",
 )
 
@@ -123,6 +124,24 @@ def borders(start: int, end: int, prev_end: int | None, next_start: int | None, 
     first = max(int(lo), int(start) - min(lead, room_before))
     last = min(int(hi), int(end) - 1 + min(tail, room_after))
     return first, max(first, last)
+
+
+def tool_range(scene: Any) -> tuple[int, int] | None:
+    """``(first, last)``, inclusive, the frames the tools keep to in *scene*, or ``None`` (no limit).
+
+    Only a **short** (a scene that carries Make Short's tag :data:`TAG_FROM`, also one made by an older build that
+    did not trim) limits the tools to its frame range (#694).  Every other scene gives ``None``: the tools use each
+    strip's visible range as always, also when the End frame is still the 250 Blender leaves after Add Movie.  The
+    preview range is ignored on purpose."""
+    try:
+        if scene.get(TAG_FROM) is None:
+            return None
+        first, last = scene.frame_start, scene.frame_end
+    except (AttributeError, TypeError):
+        return None
+    if isinstance(first, int) and isinstance(last, int):
+        return first, last
+    return None
 
 
 def handle_frames(fps: float) -> int:

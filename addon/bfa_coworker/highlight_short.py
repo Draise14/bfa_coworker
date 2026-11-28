@@ -87,21 +87,37 @@ def _trim(short: Any, first: int, last: int) -> str:
     ed = short.sequence_editor
     handle = sp.handle_frames(_fps(short))
     plan = sp.trim_plan([(s.name, int(s.left_handle), int(s.right_handle)) for s in ed.strips], first, last, handle)
-    by_name = {s.name: s for s in ed.strips}
-    kept = trimmed = 0
-    doomed = [by_name[name] for name, action, _l, _r in plan if action == "remove"]
-    removed = _prefetch.remove_strips(ed.strips, doomed)         # stops the scene's prefetch first, like every removal
-    for name, action, left, right in plan:
-        strip = by_name[name]
+    before = {name for name, _a, _l, _r in plan}
+    # Blender's strips.remove() also removes every effect (Cross, Wipe, Glow, ...) whose input goes, so a strip is
+    # looked up by name each time and skipped when it is already gone; those count as removed too.  An effect that
+    # crosses a border is kept and cut like any strip (its inputs are cut with it); one whose inputs go, goes.
+    for name, action, _l, _r in plan:
         if action == "remove":
+            strip = ed.strips.get(name)
+            if strip is not None:
+                _prefetch.remove_strips(ed.strips, [strip])
+    trimmed = 0
+    for name, action, left, right in plan:
+        strip = ed.strips.get(name) if action == "trim" else None
+        if strip is None:
             continue
-        if action == "trim":
+        try:
             if left > int(strip.left_handle):
                 strip.left_handle = left
             if right < int(strip.right_handle):
                 strip.right_handle = right
-            trimmed += 1
-        kept += 1
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass                     # an effect's ends follow its inputs: they were cut, so it is cut with them
+        trimmed += 1
+    after = {s.name for s in ed.strips}
+    gone = sorted(before - after)
+    removed, kept = len(gone), len(after & before)
+    if gone:
+        try:                        # the animation of the removed strips (the long edit is often captioned already)
+            from . import captions_ops
+            captions_ops._drop_fcurves(short, gone)     # pylint: disable=protected-access
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
     return sp.step_line("Trim", "done", "{:d} strip{:s} kept ({:d} cut at the ends), {:d} outside removed; handles of {:.0f} s on "
                         "each side, drag the range's ends to use them".format(
                             kept, "" if kept == 1 else "s", trimmed, removed, handle / _fps(short)))

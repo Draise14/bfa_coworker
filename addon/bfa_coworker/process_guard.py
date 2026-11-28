@@ -305,12 +305,17 @@ def _wait_gone(pid: int, seconds: float) -> bool:
     import time
     deadline = time.monotonic() + seconds
     while True:
+        if hasattr(os, "WNOHANG"):
+            try:                # our own child stays a zombie until reaped, and a zombie still "exists"
+                os.waitpid(pid, os.WNOHANG)
+            except (ChildProcessError, OSError):
+                pass            # not our child (or already reaped)
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             return True
         except PermissionError:
-            return False        # not ours to signal; do not escalate
+            return False        # cannot even signal it; the SIGKILL that follows fails the same way (caught)
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.1)

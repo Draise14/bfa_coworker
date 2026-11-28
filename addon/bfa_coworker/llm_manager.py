@@ -84,6 +84,7 @@ import tarfile
 import http.client
 import zlib
 import threading
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -476,9 +477,13 @@ def build_server_tuning_args(*, gpu: bool, kv_q8: bool, slots: int = 1, projecto
 
 
 _llama_server_version_cache: str = ""
-# macOS (#684): why the binary could not even print its version ("" = it ran).
-_llama_server_problem_cache: str = ""
+# macOS (#684): the answer of ``--version`` per binary path -- (version, problem, expires), where
+# *problem* is "" when it ran and *expires* is 0 (kept) or a monotonic time (a timeout: retry later).
+# Keyed by path so a broken bundled build never colours another binary (a Custom Homebrew one).
+_llama_probe_cache: "dict[str, tuple[str, str, float]]" = {}
 _llama_version_thread: "threading.Thread | None" = None
+_PROBE_RETRY_S = 60.0
+_PINNED_TAG_FILE = ".llama_tag"
 
 
 def _first_line(text: str) -> str:
@@ -488,10 +493,20 @@ def _first_line(text: str) -> str:
     return ""
 
 
-# Output a macOS binary prints when it was built for a newer macOS than the one
-# running it (dyld: "Symbol not found: ... (built for macOS 26.0 which is newer
-# than running OS)").  #684
-_NEEDS_NEWER_MACOS_MARKERS = ("symbol not found", "newer than running os", "built for macos")
+# What dyld prints for a binary made for a newer macOS than the running one:
+# "Symbol not found: ... (built for macOS 26.0 which is newer than running OS)".
+# A plain "Symbol not found" can be a half-upgraded Homebrew install, so it only
+# counts together with "built for macOS".  #684
+def _log_needs_newer_macos(text: str) -> bool:
+    """True when *text* (a log tail or error) is dyld saying the build is too new for this macOS."""
+    low = (text or "").lower()
+    return "newer than running os" in low or ("symbol not found" in low and "built for macos" in low)
+
+
+def _log_missing_library(text: str) -> bool:
+    low = (text or "").lower()
+    return "symbol not found" in low or "library not loaded" in low or "image not found" in low
+
 
 NEEDS_NEWER_MACOS_MESSAGE = (
     "This llama-server build needs a newer macOS than the one running Blender. "
@@ -500,11 +515,47 @@ NEEDS_NEWER_MACOS_MESSAGE = (
     "source in the Local panel and give /opt/homebrew/bin/llama-server."
 )
 
+# The pinned build itself cannot start: this Mac's macOS is older than the build's minimum.
+MACOS_TOO_OLD_MESSAGE = (
+    "This Mac's macOS is older than 13.3, which this llama.cpp build needs: update macOS, "
+    "or install llama.cpp yourself (brew install llama.cpp) and choose Custom as the source "
+    "in the Local panel."
+)
 
-def _log_needs_newer_macos(text: str) -> bool:
-    """True when *text* (a log tail or error) is dyld saying the build is too new for this macOS."""
-    low = (text or "").lower()
-    return any(m in low for m in _NEEDS_NEWER_MACOS_MARKERS)
+MISSING_LIBRARY_MESSAGE = (
+    "llama-server cannot load a library it needs. If it came from Homebrew, "
+    "run: brew reinstall llama.cpp"
+)
+
+
+def _is_pinned_build(server_exe: str) -> bool:
+    """True when *server_exe* sits in a folder this add-on unpacked from the current macOS pin."""
+    try:
+        tag = (Path(server_exe).parent / _PINNED_TAG_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return tag == llama_server_tag("darwin")
+
+
+def _classify_version_failure(server_exe: str, rc: int, stdout: str, stderr: str) -> str:
+    """macOS: the plain reason why ``server_exe --version`` failed (non-zero exit) (#684)."""
+    both = (stderr or "") + (stdout or "")
+    first = _first_line(stderr or stdout)
+    if _log_needs_newer_macos(both):
+        base = MACOS_TOO_OLD_MESSAGE if _is_pinned_build(server_exe) else NEEDS_NEWER_MACOS_MESSAGE
+        return "{:s} ({:s})".format(base, first[:160]) if first else base
+    if _log_missing_library(both):
+        return "{:s} ({:s})".format(MISSING_LIBRARY_MESSAGE, first[:160])
+    return first or "llama-server --version exited with code {:d}{:s}".format(rc, _describe_exit_code(rc))
+
+
+def _probe_cached(server_exe: str) -> "tuple[str, str] | None":
+    entry = _llama_probe_cache.get(server_exe)
+    if entry is None:
+        return None
+    if entry[2] and time.monotonic() >= entry[2]:
+        return None
+    return entry[0], entry[1]
 
 
 def llama_server_problem(server_exe: str) -> str:
@@ -516,7 +567,8 @@ def llama_server_problem(server_exe: str) -> str:
     if sys.platform != "darwin":
         return ""
     _llama_server_version(server_exe)
-    return _llama_server_problem_cache
+    hit = _probe_cached(server_exe)
+    return hit[1] if hit else ""
 
 
 def _llama_server_version(server_exe: str) -> str:
@@ -525,9 +577,30 @@ def _llama_server_version(server_exe: str) -> str:
     The version is logged at launch -- an outdated llama.cpp build is a common
     reason a brand-new preset fails to load (unknown model architecture).
     """
-    global _llama_server_version_cache, _llama_server_problem_cache
+    global _llama_server_version_cache
+    if sys.platform == "darwin":
+        return _probe_llama_server_macos(server_exe)
     if _llama_server_version_cache:
         return _llama_server_version_cache
+    try:
+        result = subprocess.run(
+            [server_exe, "--version"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+        output = (result.stdout or result.stderr or "").strip()
+        _llama_server_version_cache = output.splitlines()[0] if output else "unknown"
+    except Exception:  # pylint: disable=broad-exception-caught
+        _llama_server_version_cache = "unknown"
+    return _llama_server_version_cache
+
+
+def _probe_llama_server_macos(server_exe: str) -> str:
+    """macOS: ``--version`` once per path; a failure is kept as a plain reason (#684)."""
+    hit = _probe_cached(server_exe)
+    if hit is not None:
+        return hit[0]
+    expires = 0.0
     problem = ""
     try:
         result = subprocess.run(
@@ -537,20 +610,18 @@ def _llama_server_version(server_exe: str) -> str:
         )
         output = (result.stdout or result.stderr or "").strip()
         version = output.splitlines()[0] if output else "unknown"
-        if sys.platform == "darwin" and result.returncode != 0:
-            # The binary did not run: keep the first line it printed (#684).
-            raw = _first_line(result.stderr or result.stdout)
-            problem = NEEDS_NEWER_MACOS_MESSAGE if _log_needs_newer_macos(
-                (result.stderr or "") + (result.stdout or "")) else (
-                    raw or "llama-server --version exited with code {:d}".format(result.returncode))
+        if result.returncode != 0:
+            problem = _classify_version_failure(server_exe, result.returncode, result.stdout, result.stderr)
             version = "unknown"
+    except subprocess.TimeoutExpired:
+        # A slow first launch (cold disk, security scan) is not a broken binary: no problem, ask again later.
+        version = "unknown"
+        expires = time.monotonic() + _PROBE_RETRY_S
     except Exception as ex:  # pylint: disable=broad-exception-caught
         version = "unknown"
-        if sys.platform == "darwin":
-            problem = "llama-server could not be run: {:s}".format(str(ex) or type(ex).__name__)
-    _llama_server_problem_cache = problem
-    _llama_server_version_cache = version
-    return _llama_server_version_cache
+        problem = "llama-server could not be run: {:s}".format(str(ex) or type(ex).__name__)
+    _llama_probe_cache[server_exe] = (version, problem, expires)
+    return version
 
 
 _llama_install_problem: str = ""
@@ -569,7 +640,7 @@ def llama_server_version_nowait(server_exe: str) -> "str | None":
     10 s for it).  Everywhere else it is the plain blocking call.
     """
     global _llama_version_thread
-    if sys.platform != "darwin" or _llama_server_version_cache:
+    if sys.platform != "darwin" or _probe_cached(server_exe) is not None:
         return _llama_server_version(server_exe)
     thread = _llama_version_thread
     if thread is None or not thread.is_alive():
@@ -1712,6 +1783,7 @@ def invalidate_llama_server_cache() -> None:
     _find_llama_server_checked = False
     _find_llama_server_cache = None
     _gpu_backend_cache = None
+    _llama_probe_cache.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -3417,18 +3489,20 @@ def extract_llama_folder(tf: tarfile.TarFile, binary_name: str, unpack_dir: Path
 
 
 def _verify_unpacked_llama_server(binary: Path) -> str:
-    """Run ``binary --version`` once; "" when it works, else the first line of why not (#684)."""
+    """Run ``binary --version`` once; "" when it works, else the first line of why not (#684).
+
+    A timeout counts as working: a slow first launch is not a broken build.
+    """
     try:
         res = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=30,
                              creationflags=_CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return ""
     except Exception as ex:  # pylint: disable=broad-exception-caught
         return str(ex) or type(ex).__name__
     if res.returncode == 0:
         return ""
-    both = (res.stderr or "") + (res.stdout or "")
-    if _log_needs_newer_macos(both):
-        return "{:s} ({:s})".format(NEEDS_NEWER_MACOS_MESSAGE, _first_line(both)[:160])
-    return _first_line(both) or "llama-server --version exited with code {:d}".format(res.returncode)
+    return _classify_version_failure(str(binary), res.returncode, res.stdout, res.stderr)
 
 
 def download_llama_server(
@@ -3647,6 +3721,10 @@ def download_llama_server(
         global _llama_install_problem
         _llama_install_problem = ""
         if sys.platform == "darwin":
+            try:
+                (dest_binary.parent / _PINNED_TAG_FILE).write_text(tag, encoding="utf-8")
+            except OSError:
+                pass
             # Run it once before calling it installed: a build that cannot start
             # on this macOS must not show up as "Installed" (#684).
             problem = _verify_unpacked_llama_server(dest_binary)
@@ -3668,11 +3746,10 @@ def download_llama_server(
             progress_callback(msg)
         # Invalidate the cache so find_llama_server picks up the new binary.
         global _find_llama_server_checked, _find_llama_server_cache, _llama_server_version_cache
-        global _llama_server_problem_cache
         _find_llama_server_checked = False
         _find_llama_server_cache = None
         _llama_server_version_cache = ""
-        _llama_server_problem_cache = ""
+        _llama_probe_cache.clear()
         # Clear download progress so the bar disappears from preferences.
         _clear_download_progress()
         return str(dest_binary)
@@ -3744,11 +3821,10 @@ def remove_llama_server() -> bool:
 
     # Always invalidate cache so find_llama_server re-searches.
     global _find_llama_server_checked, _find_llama_server_cache, _llama_server_version_cache
-    global _llama_server_problem_cache
     _find_llama_server_checked = False
     _find_llama_server_cache = None
     _llama_server_version_cache = ""
-    _llama_server_problem_cache = ""
+    _llama_probe_cache.clear()
 
     if removed:
         print("{:s}: bundled llama-server removed".format(_log))
@@ -4186,6 +4262,9 @@ def start_local_llama(
                 preexec_fn=_process_guard.linux_preexec(),
                 env=env,        # HF_TOKEN / HF_HOME / HF_HUB_CACHE, as on Windows (#684)
             )
+        if log_handle is not None:
+            # The child holds its own copy of the handle (inherited / dup'd); ours would leak.
+            log_handle.close()
         print("[Coworker] start_local_llama:   Popen returned pid={:d}".format(proc.pid))
         # Tie the server's lifetime to Blender's: on Windows a kill-on-close
         # job object ends it even when Blender CRASHES (no Python runs then).
@@ -4399,7 +4478,9 @@ def wait_until_ready(timeout: float = 60.0, proc: "subprocess.Popen | None" = No
             if _needs_newer_macos:
                 # The real reason, ahead of the generic list of guesses (#684).
                 msg = ("llama-server exited during startup (exit code {:d}{:s}).\n\n{:s}").format(
-                    proc.returncode, _describe_exit_code(proc.returncode), NEEDS_NEWER_MACOS_MESSAGE)
+                    proc.returncode, _describe_exit_code(proc.returncode),
+                    MACOS_TOO_OLD_MESSAGE if _is_pinned_build(str((getattr(proc, "args", None) or [""])[0]))
+                    else NEEDS_NEWER_MACOS_MESSAGE)
             if not tail and sys.platform != "win32":
                 msg += ("\n\nNo server log was captured -- llama-server printed nothing "
                         "before it exited. Run it in Terminal to see why: "

@@ -89,7 +89,7 @@ def _redraw_preferences_soon(delay: float = 1.0) -> None:
                         area.tag_redraw()
         return None
 
-    bpy.app.timers.register(_redraw, first_interval=delay)
+    bpy.app.timers.register(_redraw, first_interval=delay, persistent=True)
 
 
 # The operating mode last switched to, so a refused switch (while running) can

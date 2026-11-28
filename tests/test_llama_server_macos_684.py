@@ -184,6 +184,9 @@ class TestNewerMacos(unittest.TestCase):
     def test_dyld_text_is_recognised(self):
         self.assertTrue(llm._log_needs_newer_macos(_DYLD))
         self.assertTrue(llm._log_needs_newer_macos("... which is newer than running OS"))
+        self.assertTrue(llm._log_needs_newer_macos("Symbol not found: _x (built for macOS 26.0)"))
+        # A plain missing symbol (a half-upgraded Homebrew install) is NOT "needs a newer macOS".
+        self.assertFalse(llm._log_needs_newer_macos("dyld: Symbol not found: __ZN5ggml (expected in libggml.dylib)"))
         self.assertFalse(llm._log_needs_newer_macos("error: failed to load model"))
         self.assertFalse(llm._log_needs_newer_macos(""))
 
@@ -228,6 +231,246 @@ class TestNewerMacos(unittest.TestCase):
         err = self._start_failure("darwin", "")
         self.assertNotIn("console window", err)
         self.assertIn("Terminal", err)
+
+
+class TestNarrowMarkers(unittest.TestCase):
+
+    def setUp(self):
+        llm._llama_probe_cache.clear()
+        self.addCleanup(llm._llama_probe_cache.clear)
+
+    def test_plain_symbol_not_found_gets_the_missing_library_text(self):
+        err = "dyld: Symbol not found: __ZN5ggml\n  Expected in: libggml.dylib\n"
+        run = lambda cmd, **k: subprocess.CompletedProcess(cmd, -6, stdout="", stderr=err)
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", run):
+            problem = llm.llama_server_problem("/opt/homebrew/bin/llama-server")
+        self.assertIn("brew reinstall llama.cpp", problem)
+        self.assertNotIn("newer macOS", problem)
+        self.assertIn("Symbol not found", problem)
+
+
+class TestPinnedBuildTooOld(unittest.TestCase):
+
+    def setUp(self):
+        llm._llama_probe_cache.clear()
+        self.addCleanup(llm._llama_probe_cache.clear)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+
+    def _problem(self, tag):
+        folder = self.tmp / tag
+        folder.mkdir()
+        if tag != "none":
+            (folder / ".llama_tag").write_text(tag)
+        exe = str(folder / "llama-server")
+        run = lambda cmd, **k: subprocess.CompletedProcess(cmd, -6, stdout="", stderr=_DYLD)
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", run):
+            return llm.llama_server_problem(exe)
+
+    def test_the_pinned_build_failing_says_the_mac_is_too_old(self):
+        problem = self._problem("b10268")
+        self.assertIn("older than 13.3", problem)
+        self.assertNotIn("Press Update", problem)
+
+    def test_an_older_build_still_says_update(self):
+        self.assertIn("Press Update", self._problem("b10154"))
+        self.assertIn("Press Update", self._problem("none"))
+
+    def test_download_of_the_pinned_build_that_cannot_start(self):
+        def run(cmd, **k):
+            return subprocess.CompletedProcess(cmd, -6, stdout="", stderr=_DYLD)
+        with _download_env(self), _urlopen(_Resp(_tar_bytes())), mock.patch.object(llm.subprocess, "run", run):
+            self.assertIsNone(llm.download_llama_server(backend="cpu"))
+            err = llm.get_state().error
+        self.assertIn("older than 13.3", err)
+        self.assertNotIn("Press Update", err)
+
+
+class TestTimeoutIsNotBroken(unittest.TestCase):
+
+    def setUp(self):
+        llm._llama_probe_cache.clear()
+        self.addCleanup(llm._llama_probe_cache.clear)
+
+    def test_slow_check_after_unpack_keeps_the_install(self):
+        def run(cmd, **k):
+            raise subprocess.TimeoutExpired(cmd, 30)
+        with _download_env(self) as root, _urlopen(_Resp(_tar_bytes())), mock.patch.object(llm.subprocess, "run", run):
+            path = llm.download_llama_server(backend="cpu")
+            self.assertEqual(Path(path), root / "llama-cpu" / "llama-server")
+            self.assertTrue(Path(path).is_file())
+            self.assertEqual(llm.llama_install_problem(), "")
+
+    def test_slow_version_is_no_problem_and_is_asked_again_later(self):
+        calls = []
+
+        def run(cmd, **k):
+            calls.append(cmd)
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(cmd, 10)
+            return _run_ok(cmd)
+
+        clock = [1000.0]
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", run), \
+                mock.patch.object(llm.time, "monotonic", lambda: clock[0]):
+            self.assertEqual(llm.llama_server_problem("/x/llama-server"), "")
+            self.assertEqual(llm._llama_server_version("/x/llama-server"), "unknown")
+            self.assertEqual(len(calls), 1)                # not asked again at once
+            clock[0] += llm._PROBE_RETRY_S + 1
+            self.assertEqual(llm._llama_server_version("/x/llama-server"), "version: 10268 (abc)")
+        self.assertEqual(len(calls), 2)
+
+
+class TestNoOutputFailure(unittest.TestCase):
+
+    def test_exit_code_is_named(self):
+        llm._llama_probe_cache.clear()
+        self.addCleanup(llm._llama_probe_cache.clear)
+        run = lambda cmd, **k: subprocess.CompletedProcess(cmd, -9, stdout="", stderr="")
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", run):
+            problem = llm.llama_server_problem("/x/llama-server")
+        self.assertIn("SIGKILL", problem)
+        self.assertIn("out of memory", problem)
+
+
+class TestCachePerPath(unittest.TestCase):
+
+    def setUp(self):
+        llm._llama_probe_cache.clear()
+        llm._llama_version_thread = None
+        self.addCleanup(llm._llama_probe_cache.clear)
+
+    def _run(self, cmd, **k):
+        if "bundled" in cmd[0]:
+            return subprocess.CompletedProcess(cmd, -6, stdout="", stderr=_DYLD)
+        return _run_ok(cmd)
+
+    def test_broken_bundled_build_does_not_colour_a_custom_homebrew_path(self):
+        bundled, brew = "/h/.cache/bundled/llama-server", "/opt/homebrew/bin/llama-server"
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", self._run):
+            self.assertTrue(llm.llama_server_problem(bundled))
+            self.assertEqual(llm.llama_server_problem(brew), "")
+            self.assertEqual(llm.llama_server_version_nowait(brew), "version: 10268 (abc)")
+            self.assertTrue(llm.llama_server_problem(bundled))        # still remembered for its own path
+
+    def test_invalidate_clears_the_answers(self):
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", self._run):
+            llm.llama_server_problem("/h/bundled/llama-server")
+            self.assertTrue(llm._llama_probe_cache)
+            llm.invalidate_llama_server_cache()
+        self.assertFalse(llm._llama_probe_cache)
+
+    def test_a_late_probe_of_the_old_path_does_not_answer_for_the_new_one(self):
+        import threading
+        release = threading.Event()
+
+        def run(cmd, **k):
+            if "bundled" in cmd[0]:
+                release.wait(5)
+                return subprocess.CompletedProcess(cmd, -6, stdout="", stderr=_DYLD)
+            return _run_ok(cmd)
+
+        with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", run):
+            self.assertIsNone(llm.llama_server_version_nowait("/h/bundled/llama-server"))   # probe A starts
+            self.assertIsNone(llm.llama_server_version_nowait("/opt/homebrew/bin/llama-server"))   # A still runs
+            release.set()
+            llm._llama_version_thread.join(5)                                               # A ends late
+            self.assertEqual(llm.llama_server_version_nowait("/opt/homebrew/bin/llama-server") or
+                             (llm._llama_version_thread.join(5) or
+                              llm.llama_server_version_nowait("/opt/homebrew/bin/llama-server")),
+                             "version: 10268 (abc)")
+            self.assertEqual(llm.llama_server_problem("/opt/homebrew/bin/llama-server"), "")
+            self.assertTrue(llm.llama_server_problem("/h/bundled/llama-server"))
+
+
+class TestOperatorAlwaysFinishes(unittest.TestCase):
+
+    def _execute(self, download):
+        import ast
+        import textwrap
+        import types
+        src = (Path(llm.__file__).parent / "operators_llm.py").read_text(encoding="utf-8")
+        cls = next(n for n in ast.parse(src).body
+                   if isinstance(n, ast.ClassDef) and n.name == "_BFACW_OT_download_llama_server")
+        fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "execute")
+        fn.returns = None
+        for a in fn.args.args:
+            a.annotation = None
+        ns = {}
+        fake_llm = types.SimpleNamespace(download_llama_server=download, remove_llama_server=lambda: True,
+                                         find_llama_server=lambda: None,
+                                         get_state=lambda: types.SimpleNamespace(error=""))
+
+        class _Thread:
+            def __init__(self, target=None, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        bpy = types.SimpleNamespace(app=types.SimpleNamespace(timers=types.SimpleNamespace(
+            register=lambda *a, **k: 1)))
+        ns.update(get_llm_manager=lambda: fake_llm, threading=types.SimpleNamespace(Thread=_Thread), bpy=bpy,
+                  _make_llama_download_poll=lambda op: None, __package__="pkg")
+        exec(compile(ast.fix_missing_locations(ast.Module([fn], [])), "operators_llm", "exec"), ns)
+        prefs = types.SimpleNamespace(llama_backend="auto")
+        context = types.SimpleNamespace(
+            preferences=types.SimpleNamespace(addons={"pkg": types.SimpleNamespace(preferences=prefs)}),
+            window_manager=types.SimpleNamespace(modal_handler_add=lambda op: None))
+        op = types.SimpleNamespace(force=False, _done=False, _error="", _latest_progress="", report=lambda *a: None)
+        result = ns["execute"](op, context)
+        return op, result
+
+    def test_a_raising_download_still_sets_done(self):
+        def boom(backend=None):
+            raise tarfile.ReadError("not a gzip file")
+        op, result = self._execute(boom)
+        self.assertTrue(op._done)
+        self.assertIn("not a gzip file", op._error)
+        self.assertEqual(result, {"RUNNING_MODAL"})
+
+    def test_a_failed_download_sets_done_with_the_error(self):
+        op, _ = self._execute(lambda backend=None: None)
+        self.assertTrue(op._done)
+        self.assertEqual(op._error, "Download failed")
+
+
+class TestPanelNeverBlocks(unittest.TestCase):
+
+    def test_preferences_draw_only_uses_the_nowait_version_call(self):
+        import ast
+        src = (Path(llm.__file__).parent / "preferences.py").read_text(encoding="utf-8")
+        called = [n.func.attr for n in ast.walk(ast.parse(src))
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertNotIn("_llama_server_version", called)
+        self.assertEqual(called.count("llama_server_version_nowait"), 2)
+
+    def test_find_llama_server_path_never_probes_directly_on_macos(self):
+        # _check_llama_version (called from find_llama_server) goes through the nowait call on macOS.
+        import inspect
+        src = inspect.getsource(llm._check_llama_version)
+        self.assertIn("llama_server_version_nowait", src)
+
+
+class TestKillReapsOurChild(unittest.TestCase):
+
+    def test_waitpid_is_called_for_the_wait_loop(self):
+        reaped = []
+        alive = [True]
+
+        def kill(pid, sig):
+            if sig == 0 and not alive[0]:
+                raise ProcessLookupError()
+
+        def waitpid(pid, flags):
+            reaped.append(pid)
+            alive[0] = False            # reaping the zombie makes it vanish
+            return (pid, 0)
+
+        with mock.patch.object(pg.sys, "platform", "darwin"), mock.patch.object(pg.os, "kill", kill), \
+                mock.patch.object(pg.os, "waitpid", waitpid), mock.patch.object(pg.os, "WNOHANG", 1, create=True):
+            self.assertTrue(pg._wait_gone(4242, 1.0))
+        self.assertEqual(reaped, [4242])
 
 
 def _download_env(case, machine="arm64", platform="darwin"):
@@ -355,7 +598,7 @@ class TestVerifyAfterUnpack(unittest.TestCase):
         self.assertIsNone(result)
         self.assertFalse(folder_left)                 # the broken build is gone: no "Installed"
         self.assertIn("cannot start", err)
-        self.assertIn("needs a newer macOS", err)
+        self.assertIn("older than 13.3", err)         # it is the pinned build: this Mac is too old
         self.assertIn("Symbol not found", err)        # the first line dyld printed
         self.assertEqual(problem, err)
 
@@ -398,13 +641,13 @@ class TestVersionProblem(unittest.TestCase):
     @staticmethod
     def _reset():
         llm._llama_server_version_cache = ""
-        llm._llama_server_problem_cache = ""
+        llm._llama_probe_cache.clear()
         llm._llama_version_thread = None
 
     def test_an_existing_broken_install_is_reported(self):
         run = lambda cmd, **k: subprocess.CompletedProcess(cmd, -6, stdout="", stderr=_DYLD)
         with mock.patch.object(llm.sys, "platform", "darwin"), mock.patch.object(llm.subprocess, "run", run):
-            self.assertEqual(llm.llama_server_problem("/x/llama-server"), llm.NEEDS_NEWER_MACOS_MESSAGE)
+            self.assertTrue(llm.llama_server_problem("/x/llama-server").startswith(llm.NEEDS_NEWER_MACOS_MESSAGE))
             self.assertEqual(llm._llama_server_version("/x/llama-server"), "unknown")
 
     def test_a_working_binary_has_no_problem(self):

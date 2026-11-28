@@ -130,10 +130,9 @@ def _editor_kind(context: Any) -> str:
     return kind if kind in SIDEBAR_TYPES else ""
 
 
-def _agent_mode_state() -> dict[str, str]:
-    """The chat's External Agent mode-sync state (ui_chat), so a restore can skip the sync."""
-    from .ui_chat import _AGENT_MODE
-    return _AGENT_MODE
+def send_in_mode(props: Any, mode: str, send: Any) -> None:
+    from .ui_chat import send_in_mode as _send_in_mode
+    _send_in_mode(props, mode, send)
 
 
 def _ask(context: Any, text: str, mode: str, thread_id: str = "") -> bool:
@@ -145,25 +144,14 @@ def _ask(context: Any, text: str, mode: str, thread_id: str = "") -> bool:
     # The mode is for this request only (#670): chat_send copies it into the prompt it
     # submits (a queued one carries it too), so the chat goes back to the user's mode
     # when the send returns, also when it raises or is refused.
-    before = props.chat_mode
-    props.chat_mode = mode
-    try:
-        # The text goes as is: the target thread's half-typed draft stays (#417).
-        if thread_id:
+    # The text goes as is: the target thread's half-typed draft stays (#417).
+    if thread_id:
+        def send() -> None:
             bpy.ops.bfacw.chat_send(thread_id=thread_id, text=text)
-        else:
+    else:
+        def send() -> None:
             bpy.ops.bfacw.chat_send(editor=_editor_kind(context), text=text)
-    finally:
-        if props.chat_mode != before:
-            # Not an agent mode switch (#670): in External Agent the mode box change would
-            # flip the agent while the Ask turn starts. The next send syncs it (wait=True).
-            state = _agent_mode_state()
-            was = state["syncing"]
-            state["syncing"] = "1"
-            try:
-                props.chat_mode = before
-            finally:
-                state["syncing"] = was
+    send_in_mode(props, mode, send)
     return True
 
 

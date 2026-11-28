@@ -121,13 +121,15 @@ class _FakeLlm(types.ModuleType):
         super().__init__(_PKG + ".llm_manager")
         self.proc: "_Proc | None" = None
         self.starts: list = []
-        self.cfg = types.SimpleNamespace(mode="remote", local_port=0)
+        self.cfg = types.SimpleNamespace(mode="remote", local_port=0, model_filename="m.gguf")
+        self.downloading = False
 
     def get_llama_process(self):
         return self.proc
 
     def get_state(self):
-        return types.SimpleNamespace(is_running=self.proc is not None and self.proc.poll() is None, error="")
+        return types.SimpleNamespace(is_running=self.proc is not None and self.proc.poll() is None, error="",
+                                     download_active=self.downloading)
 
     def stop_local_llama(self) -> None:
         if self.proc is not None:
@@ -386,15 +388,46 @@ class TestRestartLocalServer(_RestartCase):
         self.assertIsNotNone(b.llm.proc)
         self.assertEqual(b.props.chat_status, "Connected")
 
-    def test_local_mode_leaves_a_stopped_model_off_and_says_so(self):
+    def test_local_mode_starts_a_server_that_died_on_its_own(self):
+        """#670: it was not running before Restart; Restart starts it and says so."""
         b = self.blender("LOCAL_LLM")
         b.start()
-        b.llm.stop_local_llama()        # the model was off before Restart
+        b.llm.stop_local_llama()        # llama-server died (out of memory)
+        b.restart()
+        self.assertEqual(len(b.llm.starts), 2)
+        self.assertEqual(b.llm.starts[1]["model_path"], str(self.model))
+        self.assertIsNotNone(b.llm.proc)
+        self.assertTrue(b.ac._agent_state.mcp_server_running)
+        self.assertEqual(b.props.chat_status, "Connected")
+        self.assertTrue(any("Restart starts it" in text for _kind, text in b.reports))
+
+    def test_a_running_server_is_restarted_not_started_twice(self):
+        b = self.blender("LOCAL_LLM")
+        b.start()
+        b.restart()
+        self.assertEqual(len(b.llm.starts), 2)      # stopped by Restart, started again once
+        self.assertFalse(any("Restart starts it" in text for _kind, text in b.reports))
+
+    def test_a_dead_server_is_left_off_with_the_reason_when_a_download_runs(self):
+        b = self.blender("LOCAL_LLM")
+        b.start()
+        b.llm.stop_local_llama()
+        b.llm.downloading = True
         b.restart()
         self.assertEqual(len(b.llm.starts), 1)
         self.assertTrue(b.ac._agent_state.mcp_server_running)
-        self.assertIn("Local model off", b.props.chat_status)
-        self.assertNotIn("Connected", b.props.chat_status)
+        self.assertIn("download is running", b.props.chat_status)
+        self.assertIn("press Start Coworker", b.props.chat_status)
+
+    def test_a_dead_server_is_left_off_with_the_reason_when_no_model_is_chosen(self):
+        b = self.blender("LOCAL_LLM")
+        b.start()
+        b.llm.stop_local_llama()
+        b.prefs.existing_model_path = ""
+        b.llm.cfg.model_filename = ""
+        b.restart()
+        self.assertEqual(len(b.llm.starts), 1)
+        self.assertIn("no model is chosen", b.props.chat_status)
 
     def test_other_modes_bring_a_running_local_server_back(self):
         b = self.blender("REMOTE_API")

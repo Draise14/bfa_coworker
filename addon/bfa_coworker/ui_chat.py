@@ -427,6 +427,26 @@ def _on_chat_mode(self, _context) -> None:
         _sync_agent_mode(self.chat_mode)
 
 
+def send_in_mode(props, mode: str, send) -> None:
+    """Call *send* with the chat on *mode* for this one request (#670): chat_send copies the
+    mode into the prompt it submits (a queued one carries it too), so the chat goes back to
+    the user's mode when *send* returns, also when it raises."""
+    before = props.chat_mode
+    props.chat_mode = mode
+    try:
+        send()
+    finally:
+        if props.chat_mode != before:
+            # Not an agent mode switch: in External Agent the mode box change would flip
+            # the agent while the turn starts. The next send syncs it (wait=True).
+            was = _AGENT_MODE["syncing"]
+            _AGENT_MODE["syncing"] = "1"
+            try:
+                props.chat_mode = before
+            finally:
+                _AGENT_MODE["syncing"] = was
+
+
 def _agent_follows_approval(engine, mode: str) -> None:
     engine.ask_coworker_tools = mode == "ASK"
     engine.never_ask = mode == "AUTO"
@@ -2810,9 +2830,9 @@ class BFACW_OT_queue_item(Operator):  # type: ignore[misc]
             if self.action == "EDIT":
                 props.chat_input = text
             elif self.action == "SEND":
-                props.chat_mode = mode
                 props.chat_input = text
-                bpy.ops.bfacw.chat_send()
+                # The item's own mode for this send only; the mode box stays the user's (#670).
+                send_in_mode(props, mode, bpy.ops.bfacw.chat_send)
         _redraw_areas(context)
         return {"FINISHED"}
 
@@ -4263,8 +4283,8 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
         if llm_cfg.mode == "local" and not self.with_local_model and not llm_manager.get_state().is_running:
             # Restart (#564) brings back what ran: the Local server was off, so it stays off.
             _restore_chat_history()
-            props.chat_status = ("Local model off: it was not running before Restart. "
-                                 "Stop and Start Coworker to load it")
+            props.chat_status = _restart_state["local_note"] or (
+                "Local model off: it was not running before Restart. Press Start Coworker to load it")
             _redraw_areas(context)
             return {"FINISHED"}
 
@@ -4466,7 +4486,20 @@ def _local_server_running() -> bool:
 
 # Restart's pending second half: one timer function, so a second press can't queue
 # another start and the add-on can remove it when disabled (#564).
-_restart_state = {"local_was_running": False}
+_restart_state = {"local_was_running": False, "local_note": ""}
+
+
+def _local_restart_blocker(prefs) -> str:
+    """Why Restart can't start a Local server that is off (#670), with what to press; "" if it can.
+    (A model that is not on disk is not a blocker: the start asks to confirm its download.)"""
+    state = llm_manager.get_state()
+    if state.download_active:
+        return "Local model off: a model download is running. Wait for it, then press Start Coworker"
+    cfg = llm_manager.get_config()
+    path = getattr(prefs, "existing_model_path", "")
+    if not (path and os.path.isfile(path)) and not cfg.model_filename:
+        return "Local model off: no model is chosen. Choose one in the preferences, then press Start Coworker"
+    return ""
 
 
 def _restart_timer() -> None:
@@ -4500,6 +4533,18 @@ class BFACW_OT_agent_restart(Operator):  # type: ignore[misc]
 
         # What ran before, so the start brings back exactly that (#564).
         _restart_state["local_was_running"] = _local_server_running()
+        _restart_state["local_note"] = ""
+        prefs = context.preferences.addons[__package__].preferences
+        if not _restart_state["local_was_running"] and prefs.operating_mode == "LOCAL_LLM":
+            # The server died on its own (#670): Restart starts it, like Start does, unless
+            # there is a real reason not to (the reason is shown instead).
+            _sync_prefs_to_config(prefs)
+            reason = _local_restart_blocker(prefs)
+            if reason:
+                _restart_state["local_note"] = reason
+            else:
+                _restart_state["local_was_running"] = True
+                self.report({"INFO"}, "Local model was not running: Restart starts it")
         props.chat_status = "Stopping..."
         _stop_coworker()
 

@@ -468,6 +468,57 @@ def _imports_module(code: str, module: str) -> bool:
     return False
 
 
+def _uncatchable_exit_calls(code: str) -> list[str]:
+    """Names of the calls in *code* that end Blender and cannot be caught (#680).
+
+    ``os._exit()`` and ``os.abort()`` end the process on the spot, and
+    ``bpy.ops.wm.quit_blender()`` starts the quit; no ``except`` can stop them, so the script is
+    refused before it runs.  (``exit()``, ``quit()``, ``sys.exit()`` and ``raise SystemExit`` can be
+    caught: see :func:`_run_model_code`.)  An AST walk that follows ``import os as o``,
+    ``from os import _exit`` and ``q = os._exit``; it does NOT see a call hidden behind ``getattr``, ``__import__``,
+    ``eval`` or a name built from strings.  A script that does not parse returns ``[]``: running
+    it reports the syntax error.
+    """
+    import ast
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    refused = ("os._exit", "os.abort", "bpy.ops.wm.quit_blender")
+    names: dict[str, str] = {}          # local name -> what it stands for (``o`` -> ``os``)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update((alias.asname, alias.name) for alias in node.names if alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.update((alias.asname or alias.name, node.module + "." + alias.name) for alias in node.names)
+
+    def full(node: ast.AST) -> str:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return ""
+        parts.append(node.id)
+        root, _dot, rest = ".".join(reversed(parts)).partition(".")
+        return names.get(root, root) + ("." + rest if rest else "")
+
+    # A plain assignment of a callable to a name (``q = os._exit`` / ``q(0)``), in source order.
+    for node in sorted((n for n in ast.walk(tree) if isinstance(n, ast.Assign)),
+                       key=lambda n: (n.lineno, n.col_offset)):
+        value = full(node.value)
+        for target in node.targets:
+            if value and isinstance(target, ast.Name):
+                names[target.id] = value
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = full(node.func)
+            if name in refused and name not in found:
+                found.append(name)
+    return found
+
+
 # --- Main-thread execution guard -------------------------------------------
 # Blender's Python context counter (``py_call_level`` in bpy_interface.cc) is a
 # single global, and ``bpy_context_set`` / ``bpy_context_clear`` only balance on
@@ -519,6 +570,15 @@ def _preflight_check(code: str) -> list[tuple[str, str]]:
     total cost is <1ms.
     """
     issues: list[tuple[str, str]] = []
+
+    # 0. Calls that end Blender and cannot be caught (#680).
+    _quits = _uncatchable_exit_calls(code)
+    if _quits:
+        issues.append((
+            "ends_blender",
+            "{:s} ends Blender and cannot be caught, so this script was NOT run. Never quit, abort or "
+            "exit the program from a script: use return or an if instead.".format(", ".join(_quits)),
+        ))
 
     # 1. Missing bpy import -- most common first-time failure.
     uses_bpy = re.search(r"\bbpy\.", code) or "bpy.ops." in code
@@ -940,6 +1000,62 @@ def _stop_prefetch_for(code: str) -> int:
         return 0
 
 
+class _ScriptQuit(Exception):
+    """Model code tried to end the program (``exit()``, ``sys.exit()``, ``KeyboardInterrupt``...); #680."""
+
+
+def _script_exit(code: object = None) -> None:
+    """The ``exit()`` / ``quit()`` a model script sees: raises ``SystemExit`` and closes nothing."""
+    raise SystemExit(code)
+
+
+def _guarded_check(check_fn: Callable[[], dict[str, object] | None]) -> Callable[[], dict[str, object] | None]:
+    """The model's own ``check_is_finished``: the poller calls it later on the server timer under
+    ``except Exception`` only, so a quit in it would end Blender (#680).  It answers with the error."""
+    import functools
+
+    @functools.wraps(check_fn)
+    def guarded() -> dict[str, object] | None:
+        try:
+            return check_fn()
+        except Exception:               # pylint: disable=broad-exception-caught
+            raise
+        except SystemExit:
+            return {"status": "error", "message": "The script asked to quit; that is not allowed: use "
+                    "return or an if instead. Blender keeps running."}
+        except BaseException as ex:     # pylint: disable=broad-exception-caught
+            return {"status": "error", "message": "The script raised {:s}, which would stop Coworker's "
+                    "bridge; that is not allowed: use return or an if instead. Blender keeps "
+                    "running.".format(type(ex).__name__)}
+    return guarded
+
+
+def _run_model_code(code: str, namespace: dict[str, object]) -> None:
+    """``exec`` the model's *code*; anything that is not an ``Exception`` (``SystemExit`` from
+    ``exit()`` / ``quit()`` / ``sys.exit()``, ``KeyboardInterrupt``, ...) becomes a
+    :class:`_ScriptQuit`, so it comes back as an ordinary tool error and Blender keeps running (#680).
+    Only the script's own execution is wrapped: a Ctrl+C or quit that reaches Blender outside it is
+    untouched."""
+    # Python's own ``exit`` / ``quit`` close ``sys.stdin`` before they raise: the script gets ones
+    # that only raise, so the session's stdin stays open.
+    namespace.setdefault("exit", _script_exit)
+    namespace.setdefault("quit", _script_exit)
+    try:
+        exec(code, namespace)       # pylint: disable=exec-used
+    except Exception:               # pylint: disable=broad-exception-caught
+        raise
+    except SystemExit:
+        raise _ScriptQuit(
+            "The script asked to quit; that is not allowed: use return or an if instead. "
+            "Blender keeps running."
+        ) from None
+    except BaseException as ex:     # pylint: disable=broad-exception-caught
+        raise _ScriptQuit(
+            "The script raised {:s}, which would stop Coworker's bridge; that is not allowed: use "
+            "return or an if instead. Blender keeps running.".format(type(ex).__name__)
+        ) from None
+
+
 def _execute_code(
         code: str,
         strict_json: bool,
@@ -1044,7 +1160,7 @@ def _execute_code(
                 if not is_toolcode:
                     _stop_prefetch_for(code)    # #558: before agent code removes or splits strips
                 try:
-                    exec(code, namespace)
+                    _run_model_code(code, namespace)
                 except Exception as _e:
                     _exec_error[0] = _e
             else:
@@ -1052,7 +1168,7 @@ def _execute_code(
                 # hangs.  Safe because it never enters Blender's C API.
                 def _run_code():
                     try:
-                        exec(code, namespace)
+                        _run_model_code(code, namespace)
                     except Exception as _e:
                         _exec_error[0] = _e
                 _exec_thread = threading.Thread(target=_run_code, daemon=True)
@@ -1087,6 +1203,16 @@ def _execute_code(
             # when materials are in an inconsistent state (e.g. rapid object
             # creation with scatter operations).  The update_tag() strategy
             # in _safe_depsgraph_sync already handles this safely.
+        except _ScriptQuit as _quit:
+            # #680: a failed script like any other (the loop undoes it the same way), with a short answer.
+            response = {"status": "error", "message": str(_quit)}
+            if preflight_notes:
+                response["preflight_notes"] = list(preflight_notes)
+            if captured.stdout:
+                response["stdout"] = captured.stdout
+            if captured.stderr:
+                response["stderr"] = captured.stderr
+            return _ExecResult(response)
         except Exception:  # pylint: disable=broad-exception-caught
             # Truncate traceback to last 3 frames + exception message.
             # Full tracebacks are verbose and eat context window space.
@@ -1265,6 +1391,8 @@ def _execute_code(
     check_fn_raw = namespace.get("check_is_finished")
     if check_fn_raw is not None and callable(check_fn_raw):
         check_fn: Callable[[], dict[str, object] | None] = check_fn_raw
+        if not is_toolcode:
+            check_fn = _guarded_check(check_fn)         # #680: its exit() would end Blender on the timer
         response = {}
         if captured.stdout:
             response["stdout"] = captured.stdout

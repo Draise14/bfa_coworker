@@ -281,7 +281,7 @@ class TestBridge(unittest.TestCase):
         branch = body.index("if is_toolcode or _code_uses_bpy(code):")
         guard = body.index("_stop_prefetch_for(code)")
         self.assertLess(branch, guard)
-        self.assertLess(guard, body.index("exec(code, namespace)", branch))
+        self.assertLess(guard, body.index("_run_model_code(code, namespace)", branch))
         self.assertIn("if not is_toolcode:", body[branch:guard])
 
 

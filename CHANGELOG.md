@@ -74,6 +74,7 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **A script that calls `exit()` no longer closes Blender (#680, #686).** `exit()`, `quit()`, `sys.exit()` and `raise SystemExit` return an ordinary tool error; `os._exit`, `os.abort` and `bpy.ops.wm.quit_blender` are refused before the script runs.
 - **`three_point_lighting_rig` no longer fails (#681, #689).** It failed on every call since it was added. An agent run found it; every tool's code template is now tested.
 - **A queued wand keeps the chat's mode; Restart starts a crashed Local server (#670, #678).** A server you stopped yourself stays off.
+- **Restart pressed during a Start no longer launches a second Local server (#712).** Restart is refused with one line until the server has launched; two launches never run at once.
 - **The build stops instead of using the wrong Python (#683, #687)** and checks the zip's package tags (for people who build the add-on).
 - **On a Mac the Local server starts or says why not (#684, #690).** macOS gets llama.cpp b10268 (the pinned b10154 could not start on Apple Silicon with macOS 15 or older); Windows and Linux keep b10154. Nothing in it was run on a Mac.
 - **Transcribing a long video on a slow disk keeps its work and no longer looks dead (#693, #700).** The sound is read in slices of 2 to 30 seconds sized to the disk (a clip under 30 s in one call), with a progress line ("Reading the sound: 12:30 of 2:12:48") and Esc between slices; each slice is read from 0.1 s early so the level does not dip at the joins. The wait for the speech server follows the server (still loading: up to 15 minutes; exited: it fails at once with its last log line). A failure keeps the read sound and the finished pieces in `~/.cache/bfa_coworker_whisper/sound_cache` (about 115 MB per hour of video; removed on success or Stop, after 7 days, over 1 GB, or when the drive would have under 2 GB free; **Clear Kept Sound** in Preferences > Speech), so Auto Captions again carries on where it stopped. An agent compared old and new read on the real episode: 72 word-level differences in about 8,850 words, new better 20, old better 16; no speech lost, no drift. Not solved: one slice holds the window until the disk has delivered it; a warm 2-hour file reads about 40 % slower; the sound can sit up to 0.4 ms early or late; the cold, busy hard disk was not reproduced.
@@ -96,7 +97,6 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **Stop cannot cancel a running render or bake (#419).**
 - **Speed Up (#704):** chapter markers and the chapter list are not moved by a later Cut or Speed Up; Cut, Edit by Transcript and Make Short refuse a sped piece.
 - **Carried over from 1.1.44:** Local checkpoints still re-read the conversation (#545); an unattended Local run crash is not confirmed fixed (#591).
-- **Restart pressed during a Start (#712)** can launch a second Local server.
 - **Real-model and by-hand checks are in progress (#652):** picks, chapters and Follow Subject on faces are not rated by hand.
 
 ## [v1.1.44] - 2026-11-27

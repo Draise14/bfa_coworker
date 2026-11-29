@@ -4309,6 +4309,9 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                         proc = llm_manager.start_local_llama()
                     if proc is None:
                         _err = llm_manager.get_state().error or "llama-server failed to start"
+                        if _err in (llm_manager.START_BUSY_ERROR, "llama-server is already running"):
+                            # Another start owns the server (#712): it ends the status itself.
+                            return
                         agent_controller._agent_state.error = _err
                         _set_chat_status("Error: " + _err)
                         return
@@ -4538,6 +4541,13 @@ class BFACW_OT_agent_restart(Operator):  # type: ignore[misc]
             # the first press's answer about the Local server (now stopped, so a second
             # look would say "was not running").
             return {"FINISHED"}
+
+        if llm_manager.start_in_progress():
+            # A Start has not launched the Local server yet (#712): stopping now would not stop it,
+            # and Restart's own start would be a second one. Nothing is stopped; the status stays.
+            self.report({"WARNING"}, "Coworker is still starting: wait until it says Connected, "
+                                     "then press Restart Coworker")
+            return {"CANCELLED"}
 
         # What ran before, so the start brings back exactly that (#564).
         _restart_state["local_was_running"] = _local_server_running()

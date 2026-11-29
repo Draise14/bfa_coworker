@@ -3870,7 +3870,42 @@ def stopped_by_user(proc: "subprocess.Popen | None") -> bool:
     return pid is not None and pid in _user_stopped_pids
 
 
+# #712: a launch is under way (from the call to the Popen, or its failure). Two launches
+# racing for the port and the graphics memory are refused: the second one gets this error.
+_launching = False
+START_BUSY_ERROR = "llama-server is already starting"
+
+
+def start_in_progress() -> bool:
+    """True while a launch of ``llama-server`` is between its call and its Popen (#712)."""
+    return _launching
+
+
 def start_local_llama(
+    model_path: Path | str | None = None,
+    port: int | None = None,
+    allow_download: bool = False,
+) -> "subprocess.Popen | None":
+    """Launch ``llama-server`` (see :func:`_start_local_llama`); never two launches at once (#712).
+
+    A call while another launch is under way returns ``None`` with ``START_BUSY_ERROR`` and
+    launches nothing. The mark is cleared on every way out, so a failed or stopped start
+    leaves nothing behind."""
+    global _launching
+    with _lock:
+        if _launching:
+            print("[Coworker] start_local_llama: another start is under way, returning None")
+            _state.error = START_BUSY_ERROR
+            return None
+        _launching = True
+    try:
+        return _start_local_llama(model_path, port, allow_download)
+    finally:
+        with _lock:
+            _launching = False
+
+
+def _start_local_llama(
     model_path: Path | str | None = None,
     port: int | None = None,
     allow_download: bool = False,

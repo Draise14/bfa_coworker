@@ -4374,13 +4374,7 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                     _bridge_port, _mcp_port, _llm_port = effective_ports(prefs)
                     actual_mcp = agent_controller._agent_state.mcp_port_actual
                     warmup_mcp = actual_mcp if actual_mcp else _mcp_port
-                    agent_controller.warmup_agent(
-                        on_status=lambda s: bpy.app.timers.register(
-                            lambda s=s: setattr(props, "chat_status", s) or _redraw_areas_safe(),
-                            first_interval=0.0,
-                        ),
-                        mcp_port=warmup_mcp,
-                    )
+                    agent_controller.warmup_agent(on_status=_say, mcp_port=warmup_mcp)   # dropped once stopped (#719)
                     # Mark connected on the main thread after warmup completes.
                     _say("Connected")
 
@@ -4512,6 +4506,7 @@ def _stop_coworker() -> None:
             bpy.app.timers.unregister(execute_interactive.run)
 
     agent_controller._agent_state.mcp_server_running = False
+    BFACW_OT_agent_start._start_seq[0] += 1     # Stop / Restart: every older start's late status is dropped (#719)
     # Stopping the agent ends the working session -- clear the token
     # accounting so the context bar does not stay pinned at its old value.
     agent_controller._agent_state.reset_usage()

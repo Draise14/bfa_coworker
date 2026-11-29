@@ -64,7 +64,9 @@ CHAPTER_NAME = "video_highlights.md"
 KINDS = ("podcast", "tutorial", "talk")          # "auto" decides one of these
 DEFAULT_KIND = "podcast"
 MAX_SECONDS = 60.0
-MAX_CANDIDATES_PER_WINDOW = 3
+MAX_CANDIDATES_PER_WINDOW = 3      # asked of the model for each part when the wanted number is small (the least)
+MAX_CANDIDATES_CAP = 6             # the most asked for each part (#694: asking for 8 picks of 4 parts gave 6)
+POOL_FACTOR = 2.0                  # about this many candidates for each pick wanted: some are refused, merged or overlap
 OVER_FACTOR = 1.25            # a range up to this much over the length is trimmed back, longer is refused
 OVERLAP_MERGE = 0.5           # two candidates sharing this much of the shorter one are the same piece
 LABEL_WORDS = 8
@@ -78,8 +80,10 @@ MAX_RANK_GROUP = 20
 ANSWER_TOKENS_PER_CANDIDATE = 150
 OPENING_WORDS = 120           # what the ranker reads of the start of the video when the kind is Auto
 MAX_RANK_ROUNDS = 8            # a safety cap; every round at least halves the pool, so it is rarely reached
-FIND_MAX_TOKENS = 400
+FIND_MAX_TOKENS = 400         # for three candidates; each further one adds FIND_TOKENS_EACH
+FIND_TOKENS_EACH = 110
 SCORE_MAX = 3
+_NUMBER_WORDS = {3: "three", 4: "four", 5: "five", 6: "six"}
 _FULL_STOP = (".", "!", "?")
 _CLOSERS = "\"')]}"
 
@@ -379,8 +383,64 @@ def _keep(count: int, groups: int, group: int) -> int:
 
 # -- the passes --------------------------------------------------------------------------------------
 
-def _find_messages(chapter: dict, window_sentences: Sequence[dict], max_s: float, min_s: float) -> list[dict]:
-    prompt = _fill(chapter["find_prompt"], max_seconds=round(max_s), min_seconds=round(min_s))
+def candidates_per_window(count: int, windows: int) -> int:
+    """How many candidates the Find request asks for in each part: three, or more when the wanted number of
+    picks would not be reached from three per part (about :data:`POOL_FACTOR` candidates for each pick),
+    at most :data:`MAX_CANDIDATES_CAP` (#694)."""
+    need = int(math.ceil(max(1, int(count)) * POOL_FACTOR / max(1, int(windows))))
+    return max(MAX_CANDIDATES_PER_WINDOW, min(MAX_CANDIDATES_CAP, need))
+
+
+_REFUSED_PHRASE = (
+    ("too_long", "longer than the {max} s limit"),
+    ("too_short", "shorter than the {min} s minimum"),
+)
+_INVALID = ("not_a_range", "outside_window", "no_such_sentence", "backwards")
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return "{:d} {:s}".format(n, one if n == 1 else many)
+
+
+def shortfall_text(report: Mapping[str, Any], wanted: int) -> str:
+    """Why fewer picks came back than were asked, with numbers (``""`` when the wanted number was reached):
+    "6 of 8 picks: 3 candidates were longer than the 60 s limit, 1 overlapped a better pick."  From the counts
+    the run keeps: the candidates refused and why, those merged, the picks left out for sharing frames (#694).  A part that could not be read is said once, by the run's own message."""
+    got = int(report.get("picks") or 0)
+    wanted = int(wanted)
+    if got >= wanted or wanted < 1:
+        return ""
+    rej = report.get("rejected") or {}
+    parts: list[str] = []
+    for key, phrase in _REFUSED_PHRASE:
+        n = int(rej.get(key) or 0)
+        if n:
+            text = phrase.format(max=int(round(float(report.get("max_seconds") or MAX_SECONDS))),
+                                 min=int(round(float(report.get("min_seconds") or 0))))
+            parts.append("{:s} {:s}".format(_plural(n, "candidate was", "candidates were"), text))
+    bad = sum(int(rej.get(k) or 0) for k in _INVALID)
+    if bad:
+        parts.append("{:s} named sentences that do not exist or are out of order".format(_plural(bad, "candidate", "candidates")))
+    merged = int(report.get("merged") or 0)
+    if merged:
+        parts.append("{:s} the same piece as another (merged)".format(_plural(merged, "candidate was", "candidates were")))
+    overlap = int(report.get("overlapped") or 0)
+    if overlap:
+        parts.append("{:s} a better pick (a short never shares frames with another)".format(
+            _plural(overlap, "candidate overlapped", "candidates overlapped")))
+    explained = sum(int(v or 0) for v in rej.values()) + merged + overlap
+    named = int(report["raw"]) if report.get("raw") is not None else int(report.get("candidates") or 0)
+    if got + explained < wanted:       # what is counted above does not make up the difference: the model did not name enough
+        parts.append("the model named only {:s} in all".format(_plural(named, "candidate", "candidates")))
+    if not parts:
+        parts.append("some candidates were left out")
+    return "{:d} of {:d} picks: {:s}.".format(got, wanted, ", ".join(parts))
+
+
+def _find_messages(chapter: dict, window_sentences: Sequence[dict], max_s: float, min_s: float,
+                   per_window: int = MAX_CANDIDATES_PER_WINDOW) -> list[dict]:
+    prompt = _fill(chapter["find_prompt"], max_seconds=round(max_s), min_seconds=round(min_s),
+                   max_candidates=_NUMBER_WORDS.get(per_window, per_window))
     return [{"role": "system", "content": prompt},
             {"role": "user", "content": "Transcript part:\n" + sr.format_sentences(window_sentences)}]
 
@@ -446,20 +506,22 @@ class _Run:
 
 
 def _find_pass(run: _Run, chapter: dict, by_n: dict[int, dict], fps: float,
-               wins: Sequence[dict], min_s: float, max_s: float, stats: dict) -> list[dict]:
+               wins: Sequence[dict], min_s: float, max_s: float, stats: dict,
+               per_window: int = MAX_CANDIDATES_PER_WINDOW) -> list[dict]:
     schema = find_schema()
+    tokens = FIND_MAX_TOKENS + FIND_TOKENS_EACH * max(0, per_window - MAX_CANDIDATES_PER_WINDOW)
     found: list[dict] = []
     for w in wins:
         if run.stop():
             break
         run.progress("Reading part {:d} of {:d}".format(w["index"], len(wins)))
         part = [by_n[n] for n in range(w["first"], w["last"] + 1) if n in by_n]
-        result = run.call(_find_messages(chapter, part, max_s, min_s), schema, "find", FIND_MAX_TOKENS)
+        result = run.call(_find_messages(chapter, part, max_s, min_s, per_window), schema, "find", tokens)
         if result is None:
             stats["windows_failed"] += 1
             continue
         raw = result.value.get("candidates") or []
-        for item in raw[:MAX_CANDIDATES_PER_WINDOW]:
+        for item in raw[:per_window]:
             stats["raw"] += 1
             cand, why = check_candidate(item, by_n, fps, min_s, max_s, (w["first"], w["last"]))
             if cand is None:
@@ -592,7 +654,7 @@ def find_highlights(sentences: Sequence[dict], fps: float, ask: Callable[..., An
     count = max(1, int(count))
     kind = kind if kind in KINDS else "auto"
     stats: dict[str, Any] = {"windows": 0, "windows_failed": 0, "raw": 0, "rejected": {}, "trimmed": 0,
-                             "merged": 0, "rank_failed": 0}
+                             "merged": 0, "rank_failed": 0, "overlapped": 0}
     report: dict[str, Any] = {"sentences": len(sentences), "max_seconds": max_s, "min_seconds": min_s,
                               "kind_asked": kind, "context": int(context) if context else sr.DEFAULT_CONTEXT}
     messages: list[str] = []
@@ -612,6 +674,10 @@ def find_highlights(sentences: Sequence[dict], fps: float, ask: Callable[..., An
                 stats["rank_failed"]))
         if run.stopped:
             messages.append("Stopped: the list is what was found so far.")
+        elif picks:
+            why = shortfall_text(report, count)
+            if why:
+                messages.append(why)
         report["messages"] = messages
         return {"picks": picks, "report": report}
 
@@ -623,9 +689,12 @@ def find_highlights(sentences: Sequence[dict], fps: float, ask: Callable[..., An
         messages.append("The engine's context is too small for this ({:d} tokens).".format(report["context"]))
         return finish([])
     stats["windows"] = len(wins)
-    found = _find_pass(run, chapter, by_n, fps, wins, min_s, max_s, stats)
+    per_window = candidates_per_window(count, len(wins))
+    stats["per_window"] = per_window
+    found = _find_pass(run, chapter, by_n, fps, wins, min_s, max_s, stats, per_window)
     cands = merge_candidates(found, by_n, fps, max_s)
     stats["merged"] = len(found) - len(cands)
+    stats["candidates"] = len(cands)
     if not cands:
         if not run.stopped and not stats["windows_failed"]:
             messages.append("Nothing in this edit stands on its own as a short of this length.")
@@ -635,6 +704,7 @@ def find_highlights(sentences: Sequence[dict], fps: float, ask: Callable[..., An
     picks: list[dict] = []
     for p in ranked:
         if any(min(p["end"], q["end"]) > max(p["start"], q["start"]) for q in picks):
+            stats["overlapped"] += 1
             continue                                         # no two shorts share the same frames
         a, b = by_n[p["first"]], by_n[p["last"]]
         p["first_word"], p["last_word"] = dict(a["first"]), dict(b["last"])

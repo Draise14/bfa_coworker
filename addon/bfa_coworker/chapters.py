@@ -37,6 +37,10 @@ __all__ = (
     "MARKER_PREFIX",
     "MIN_SECONDS",
     "PROP",
+    "auto_count",
+    "auto_phrase",
+    "lowerable_words",
+    "span_seconds",
     "chapter_schema",
     "check",
     "dumps",
@@ -45,6 +49,8 @@ __all__ = (
     "loads",
     "marker_name",
     "marker_plan",
+    "sentence_case",
+    "sentence_case_titles",
     "youtube_text",
 )
 
@@ -64,6 +70,10 @@ MARKER_BYTES = 63                 # a marker's name is 64 bytes in Blender, the 
 OVER_FACTOR = 1.5                 # more than this many times the wanted number: the closest ones go
 ANSWER_TOKENS = 700
 MIN_FOR_SITES = 3                 # YouTube needs at least three chapters
+AUTO_MINUTES = 8.0                # Auto (#694): about one chapter every this many minutes (6 to 10 is what a description holds)
+AUTO_FROM_MINUTES = 40.0          # shorter than this Auto sets no number: the model decides, as it always did
+AUTO_MIN = 5                      # from AUTO_FROM_MINUTES on: at least this many chapters
+AUTO_MAX = 20                     # and never more than this: a description of 67 chapters is not read
 VERSION = 1
 
 _PROMPT = (
@@ -72,7 +82,8 @@ _PROMPT = (
     "in brackets, then the sentence.\n\n"
     "Name the sentences where a new topic or step begins. Answer with the number of that sentence and a title of "
     "two to six words that says what the chapter is about, in the words of the video, in the language of the "
-    "transcript, with no numbering and no quotation marks.\n"
+    "transcript, with no numbering and no quotation marks. Write each title in sentence case: only its first word and names get a "
+    "capital, keeping the capitalisation the language itself uses (for example German nouns).\n"
     "Use only the numbers shown, in increasing order, and never give times. {how_many}"
     "A chapter is at least {min_seconds} seconds long. Do not make a chapter of a single remark or an aside. "
     "{position}"
@@ -132,12 +143,38 @@ def check(raw: Any, by_n: Mapping[int, dict], first_n: int, frame_start: int, en
     return out
 
 
+def auto_count(seconds: float) -> int:
+    """The number of chapters Auto aims for in a video of *seconds* (#694): from :data:`AUTO_FROM_MINUTES` minutes on, about
+    one every :data:`AUTO_MINUTES` minutes, at least :data:`AUTO_MIN` and at most :data:`AUTO_MAX`; 0 (no target) for a
+    shorter video, where the model's own number fits a description.  40 minutes: 5; 2 hours: 15."""
+    minutes = max(0.0, float(seconds)) / 60.0
+    if minutes < AUTO_FROM_MINUTES:
+        return 0
+    return max(AUTO_MIN, min(AUTO_MAX, int(round(minutes / AUTO_MINUTES))))
+
+
+def span_seconds(sentences: Sequence[dict], frame_start: int, end_frame: int, fps: float) -> float:
+    """The length Auto goes by: the scene's range, or the span of the speech when that is longer (the scene's End stays
+    at 250 after Add Movie, while the reader reads every strip)."""
+    span = max(0, int(end_frame) - int(frame_start))
+    if sentences:
+        span = max(span, int(sentences[-1]["end"]) - int(sentences[0]["start"]))
+    return span / float(fps)
+
+
+def auto_phrase(target: int) -> str:
+    """What Auto's number means, for a message or a tooltip: ``about one every 8 minutes, at most 20``."""
+    return "about one every {:d} minutes for a description, at most {:d}; you can set a number instead".format(
+        int(AUTO_MINUTES), AUTO_MAX) if target else "the model decides"
+
+
 def settle(chapters: Sequence[dict], by_n: Mapping[int, dict], first_n: int, frame_start: int, end_frame: int,
            fps: float, min_seconds: float = MIN_SECONDS, count: int = 0,
-           stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
+           stats: dict[str, int] | None = None, keep: int = 0) -> list[dict[str, Any]]:
     """The chapter list of an edit from the checked chapters of all its parts (see the module's text):
     sorted and without repeats, the first at the start, none shorter than *min_seconds*, no more than one and a
-    half times *count* (0: no limit).  Titles that repeat are left (a site accepts them)."""
+    half times *count* (0: no limit), or no more than *keep* (0: no limit; Auto's number, #694: the same way, the
+    chapters closest together go first).  Titles that repeat are left (a site accepts them)."""
     stats = stats if stats is not None else {}
     min_frames = max(1, int(round(float(min_seconds) * float(fps))))
     rows = sorted(({"sentence": c["sentence"], "title": c["title"], "frame": int(c["frame"])} for c in chapters),
@@ -163,8 +200,10 @@ def settle(chapters: Sequence[dict], by_n: Mapping[int, dict], first_n: int, fra
     if len(out) > 1 and end_frame - out[-1]["frame"] < min_frames:
         out.pop()
         stats["tail_dropped"] = stats.get("tail_dropped", 0) + 1
-    if count and len(out) > max(1, int(math.ceil(count * OVER_FACTOR))):
-        limit = max(1, int(math.ceil(count * OVER_FACTOR)))
+    limit = max(1, int(math.ceil(count * OVER_FACTOR))) if count else 0
+    if keep:
+        limit = max(1, int(keep)) if not limit else min(limit, max(1, int(keep)))
+    if limit and len(out) > limit:
         while len(out) > limit:
             gaps = [(out[i]["frame"] - out[i - 1]["frame"], i) for i in range(1, len(out))]
             _gap, i = min(gaps)
@@ -298,6 +337,7 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
         report["messages"] = messages
         return {"chapters": [], "report": report}
     first_n = sentences[0]["n"]
+    target = 0 if count else auto_count(span_seconds(sentences, frame_start, end_frame, fps))    # Auto only: an explicit number is the artist's
     wins = sr.windows(sentences, context)
     if not wins:
         messages.append("The engine's context is too small for this ({:d} tokens).".format(
@@ -317,7 +357,7 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
         limit = max(3, int(math.ceil(max(1.0, (w["t1"] - w["t0"]) / 60.0) * 1.5)) + 2)
         report["requests"] += 1
         try:
-            result = ask(_messages(part, count, share, w["index"], len(wins), min_seconds, w["index"] == 1),
+            result = ask(_messages(part, count or target, share, w["index"], len(wins), min_seconds, w["index"] == 1),
                          chapter_schema(limit), name="chapters", max_tokens=ANSWER_TOKENS)
         except aj.AskFailed:
             report["requests"] += 1
@@ -328,7 +368,15 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
             report["retries"] += 1
         found.extend(check(result.value.get("chapters"), by_n, first_n, frame_start, end_frame, fps, min_seconds,
                            (w["first"], w["last"]), stats))
-    chapters = settle(found, by_n, first_n, frame_start, end_frame, fps, min_seconds, count, stats) if found else []
+    chapters = settle(found, by_n, first_n, frame_start, end_frame, fps, min_seconds, count, stats, keep=target) if found else []
+    chapters = sentence_case_titles(chapters, sentences)
+    report["auto_target"] = target
+    report["capped"] = int(stats.get("capped", 0))
+    report["found"] = len(chapters) + report["capped"]
+    report["kept"] = len(chapters)
+    if target and report["capped"]:
+        messages.append("Auto: {:d} found, {:d} kept ({:s}); the ones closest together were dropped.".format(
+            report["found"], report["kept"], auto_phrase(target)))
     if not found and not report["parts_failed"] and not report["stopped"]:
         messages.append("The model found no change of topic to make a chapter of.")
     report["dropped"] = {k: v for k, v in stats.items() if k not in ("intro_added", "first_moved")}
@@ -343,3 +391,88 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
         messages.append("Video sites need at least {:d} chapters; this edit got {:d}.".format(MIN_FOR_SITES, len(chapters)))
     report["messages"] = messages
     return {"chapters": chapters, "report": report}
+
+
+# -- letter case (#694) --------------------------------------------------------------------------------
+
+_WORD = re.compile(r"[^\W_](?:[^\W_]|['\u2019-])*", re.UNICODE)
+
+
+def _core(word: str) -> tuple[str, str, str]:
+    """``(lead, core, tail)``: *word* without the punctuation round it."""
+    a, b = 0, len(word)
+    while a < b and not word[a].isalnum():
+        a += 1
+    while b > a and not word[b - 1].isalnum():
+        b -= 1
+    return word[:a], word[a:b], word[b:]
+
+
+def _plain(core: str) -> bool:
+    """Whether *core* is a plain word (letters, hyphens and apostrophes only): the only kind that is ever changed."""
+    return bool(core) and all(c.isalpha() or c in "-'\u2019" for c in core) and any(c.isalpha() for c in core)
+
+
+def _capitalised(core: str) -> bool:
+    """A Capitalised word (``Lighting``, ``Re-Lighting``): every part starts with a capital, the rest is small.  ``HDRI``,
+    ``iPhone``, ``4K`` and a single letter are not."""
+    if not _plain(core):
+        return False
+    parts = [p for p in re.split(r"[-'\u2019]", core) if p]
+    return all(len(p) > 1 and p[0].isupper() and p[1:].islower() for p in parts)
+
+
+def _upper_first(word: str) -> str:
+    lead, core, tail = _core(word)
+    if not _plain(core) or core != core.lower():
+        return word                       # already a capital, a name like iPhone, a digit or something unclear: left
+    return lead + core[0].upper() + core[1:] + tail
+
+
+def lowerable_words(texts: Sequence[str]) -> frozenset[str]:
+    """The words (lower case) the transcript shows in small letters somewhere and never with a capital inside a sentence
+    (#694).  Only those are ever lowered in a title: a name (``Iris``), a noun a language writes with a capital (German),
+    ``Cycles`` or ``Blender`` is seen capitalised in the middle of a sentence, or is not in the transcript at all, and is
+    left as the model wrote it.  No language is assumed."""
+    small: set[str] = set()
+    capital: set[str] = set()
+    for text in texts:
+        text = str(text)
+        start = True
+        for m in _WORD.finditer(text):
+            word = m.group(0)
+            key = word.lower()
+            if word == key:
+                small.add(key)
+            elif not start and _capitalised(word):
+                capital.add(key)
+            start = bool(re.match(r"[\"'”’)\]]*[.!?…。](?:\s|$)", text[m.end():]))
+    return frozenset(small - capital)
+
+
+def sentence_case(title: str, lowerable: frozenset[str] = frozenset()) -> str:
+    """*title* with its first letter a capital, and a later word that is Capitalised lowered when it is one of *lowerable*
+    (:func:`lowerable_words`: the transcript has it in small letters and never capitalised in a sentence).  Everything
+    else stays as the model wrote it: names, words in capitals (``HDRI``), with a capital inside (``iPhone``), with digits,
+    words not in the transcript, and the first word after a colon (``Part 2: The Rig``)."""
+    words = str(title).split(" ")
+    first = next((i for i, w in enumerate(words) if w), None)
+    if first is None:
+        return str(title)
+    out = list(words)
+    out[first] = _upper_first(words[first])
+    for i in range(first + 1, len(words)):
+        if not words[i] or words[i - 1].endswith(":"):
+            continue
+        lead, core, tail = _core(words[i])
+        if _capitalised(core) and core.lower() in lowerable:
+            out[i] = lead + core.lower() + tail
+    return " ".join(out)
+
+
+def sentence_case_titles(chapters: Sequence[dict], sentences: Sequence[dict] = ()) -> list[dict[str, Any]]:
+    """The chapters with their titles in sentence case where the transcript *sentences* show it (:func:`sentence_case`).  The
+    model is asked for sentence case; this only lowers what the transcript proves is a common word, so a list can still
+    be mixed.  The chapters are copied, not changed."""
+    lowerable = lowerable_words([str(s.get("text", "")) for s in sentences])
+    return [dict(c, title=sentence_case(str(c.get("title", "")), lowerable)) for c in chapters]

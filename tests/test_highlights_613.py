@@ -711,7 +711,7 @@ class TestEdges(unittest.TestCase):
         self.assertIn("Stopped", " ".join(out["report"]["messages"]))
         self.assertTrue(seen[0].startswith("Reading part 1 of"))
 
-    def test_extra_fields_and_more_than_three_are_ignored(self):
+    def test_extra_fields_and_more_than_asked_are_ignored(self):
         ss = simple_sentences(30)
         cands = [{"first": 2 + k, "last": 5 + k, "label": "x", "extra": 1} for k in range(6)]
 
@@ -720,7 +720,8 @@ class TestEdges(unittest.TestCase):
                 return reply({"candidates": cands, "note": "ignored"})
             return reply({"picks": []})
         out = HL.find_highlights(ss, FPS, self.ask(transport))
-        self.assertEqual(out["report"]["raw"], HL.MAX_CANDIDATES_PER_WINDOW)
+        self.assertEqual(out["report"]["raw"], HL.candidates_per_window(5, 1))        # #694: asked 6, the cap
+        self.assertEqual(out["report"]["raw"], HL.MAX_CANDIDATES_CAP)
 
 
 if __name__ == "__main__":

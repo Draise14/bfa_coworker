@@ -298,6 +298,33 @@ class TestSocketRoundTrip(unittest.TestCase):
             self.assertTrue(route.call("result = 1").startswith("Error calling " + route.TOOL))
 
 
+class TestBridgeAddress506(unittest.TestCase):
+    """The bridge listens on IPv4 only: "localhost" made every call wait ~2 s on ::1 first."""
+
+    def _address(self, host, port=9876):
+        with mock.patch.object(bridge, "_actual_host", host), mock.patch.object(bridge, "_actual_port", port):
+            return route._bridge_address()
+
+    def test_loopback_names_become_ipv4(self):
+        for host in ("localhost", "LOCALHOST", "LocalHost", "", "0.0.0.0", "::"):
+            self.assertEqual(self._address(host), ("127.0.0.1", 9876), host)
+
+    def test_a_real_address_is_left_alone(self):
+        for host in ("127.0.0.1", "192.168.1.20", "my-box.lan", "::1"):
+            self.assertEqual(self._address(host, 1234), (host, 1234), host)
+
+    def test_call_connects_to_the_ipv4_address(self):
+        seen = []
+
+        def refuse(address, timeout=None):
+            seen.append(address)
+            raise ConnectionRefusedError("test")
+
+        with mock.patch.object(bridge, "_actual_host", "localhost"), mock.patch.object(bridge, "_actual_port", 4321),                 mock.patch.object(route.socket, "create_connection", refuse):
+            self.assertTrue(route.call("result = 1").startswith("Error calling " + route.TOOL))
+        self.assertEqual(seen, [("127.0.0.1", 4321)])
+
+
 class TestNoMaintenanceCodeAsModelCode(unittest.TestCase):
 
     def test_no_execute_blender_code_payloads_left(self):

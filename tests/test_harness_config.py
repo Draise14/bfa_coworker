@@ -281,6 +281,25 @@ class TestValidateMcpClientConfig(unittest.TestCase):
         self.assertFalse(result["bridge_ok"])
         self.assertIn("Start Bridge", result["summary"])
 
+    def test_bridge_probe_connects_to_ipv4_loopback_506(self):
+        """The probe of the IPv4-only bridge never asks for "localhost" (::1 first, 2 s)."""
+        import unittest.mock as mock
+        fake = mock.Mock(returncode=0, stdout="usage: blmcp ...", stderr="")
+        for given, wanted in (("localhost", "127.0.0.1"), ("LocalHost", "127.0.0.1"),
+                              ("192.168.1.20", "192.168.1.20")):
+            seen = []
+
+            def connect(address, timeout=None, _seen=seen):
+                _seen.append(address)
+                return mock.MagicMock()
+
+            with mock.patch.object(ac, "_get_blender_python_for_config",
+                                   return_value=(sys.executable, "")),                     mock.patch.object(ac.subprocess, "run", return_value=fake),                     mock.patch.object(ac.socket, "create_connection", connect):
+                result = ac.validate_mcp_client_config(
+                    use_blender_python=True, blender_host=given, blender_port=9876, check_bridge=True)
+            self.assertTrue(result["bridge_ok"])
+            self.assertEqual(seen, [(wanted, 9876)])
+
     def test_import_failure_is_reported(self):
         """When the probe fails, import_ok is False and a hint is set."""
         import unittest.mock as mock

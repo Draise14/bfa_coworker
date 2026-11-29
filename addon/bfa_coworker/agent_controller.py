@@ -4757,7 +4757,10 @@ def validate_mcp_client_config(
     # the bridge is stopped, so this is reported separately.
     if check_bridge:
         try:
-            with socket.create_connection((blender_host, blender_port), timeout=3.0):
+            # The bridge listens on IPv4 only: "localhost" would first try ::1 (2 s on Windows, #506).
+            from . import mcp_to_blender_server as _bridge_mod
+            with socket.create_connection(
+                    (_bridge_mod.connect_host(blender_host), blender_port), timeout=3.0):
                 result["bridge_ok"] = True
         except (OSError, socket.error):
             result["bridge_ok"] = False

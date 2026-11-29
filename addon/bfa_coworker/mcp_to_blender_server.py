@@ -26,6 +26,7 @@ __all__ = (
     "timer_internal_vars_calc",
     "use_log",
     "log_level",
+    "connect_host",
     "get_actual_host",
     "get_actual_port",
 )
@@ -103,6 +104,19 @@ def get_actual_port() -> int:
 def get_actual_host() -> str:
     """Return the host the bridge server bound, or "" when not started."""
     return _actual_host
+
+
+def connect_host(host: str) -> str:
+    """The address to *connect* to for a bridge bound on *host* (#506).
+
+    The bridge listens on IPv4 only.  On Windows ``create_connection(("localhost", port))``
+    tries ``::1`` first, which is refused only after about 2 s, then falls back to IPv4.
+    So a wildcard or loopback name becomes ``127.0.0.1``; a real address is returned as it is.
+    What is bound, shown or saved does not change."""
+    host = str(host or "")
+    if host in ("", "0.0.0.0", "::") or host.lower() == "localhost":
+        return "127.0.0.1"
+    return host
 
 
 # How far start() looks past the wanted port for a free one.

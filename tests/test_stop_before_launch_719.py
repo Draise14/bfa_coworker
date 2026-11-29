@@ -188,37 +188,6 @@ class TestStopCancelsAStartThatHasNotLaunched(_Real):
         self.assertTrue(self.m.last_start_was_cancelled())
         self.assertEqual(_Proc.made, [])
 
-    def test_stop_during_the_popen_finds_the_process(self):
-        """The window between the check and the Popen: the check, the Popen and the handle are one
-        step under the lock, so Stop (blocked until it ends) finds the process and stops it."""
-        self.block = False
-        in_popen = threading.Event()
-        stopped = threading.Event()
-        order: list = []
-
-        def slow_popen_hook():
-            if len(_Proc.made) == 1 and not in_popen.is_set():
-                in_popen.set()
-                threading.Event().wait(0.3)     # Stop is pressed now and has to wait
-                order.append("popen done")
-        _Proc.in_popen = slow_popen_hook
-
-        def stopper():
-            self.assertTrue(in_popen.wait(10))
-            self.m.stop_local_llama()
-            order.append("stop done")
-            stopped.set()
-        s = threading.Thread(target=stopper)
-        s.start()
-        proc = self.m.start_local_llama(model_path=str(self.model))
-        self.assertTrue(stopped.wait(10))
-        s.join(10)
-        self.assertEqual(order, ["popen done", "stop done"])
-        self.assertIsNotNone(proc)
-        self.assertFalse(proc.alive)                        # Stop stopped it
-        self.assertIsNone(self.m.get_llama_process())
-        self.assertTrue(self.m.stopped_by_user(proc))
-
     def test_stop_after_the_launch_during_the_load_works_as_before(self):
         proc = self._start_now()
         self.assertTrue(proc.alive)
@@ -268,6 +237,118 @@ class TestStopCancelsAStartThatHasNotLaunched(_Real):
         self.m.stop_local_llama()
         self.assertTrue(self.m.stop_requested_since(tok))
         self.assertFalse(self.m.stop_requested_since(self.m.stop_token()))
+
+
+class TestPopenOutsideTheLock(_Real):
+    """#719 review: the Popen runs outside ``_lock`` (the UI thread takes it to draw); a Stop that lands
+    during it is caught when the handle is stored."""
+
+    def test_a_stop_during_a_slow_popen_ends_with_no_process_alive_and_no_handle(self):
+        self.block = False
+        in_popen = threading.Event()
+        release = threading.Event()
+
+        def hook():
+            if len(_Proc.made) == 1 and not in_popen.is_set():
+                in_popen.set()
+                self.assertTrue(release.wait(10))
+        _Proc.in_popen = hook
+        t = self._start_in_thread()
+        self.assertTrue(in_popen.wait(10))
+        self.m.stop_local_llama()               # does not wait for the Popen; cannot see the process yet
+        self.assertIsNone(self.m.get_llama_process())
+        release.set()
+        t.join(10)
+        self.assertEqual(t.result, [(None, True)])
+        self.assertEqual(len(_Proc.made), 1)
+        self.assertFalse(_Proc.made[0].alive)           # stopped by the start itself
+        self.assertTrue(self.m.stopped_by_user(_Proc.made[0]))
+        self.assertIsNone(self.m.get_llama_process())
+        self.assertFalse(self.m.start_in_progress())
+        self.assertFalse(self.m.get_state().is_running)
+        self.assertEqual(self.m.get_state().error, "")
+        self.m._process_guard.bind_to_parent.assert_not_called()
+
+    def test_the_ui_thread_never_waits_for_a_slow_popen(self):
+        self.block = False
+        import time
+        _Proc.in_popen = lambda: time.sleep(0.5) if len(_Proc.made) == 1 else None
+        waits: list = []
+        stop = [False]
+
+        def ui():
+            while not stop[0]:
+                t0 = time.perf_counter()
+                self.m.get_state()
+                waits.append(time.perf_counter() - t0)
+                time.sleep(0.001)
+        u = threading.Thread(target=ui, daemon=True)
+        u.start()
+        try:
+            proc = self.m.start_local_llama(model_path=str(self.model))
+        finally:
+            stop[0] = True
+            u.join(5)
+        self.assertIsNotNone(proc)
+        self.assertGreater(len(waits), 50)
+        self.assertLess(max(waits), 0.1)        # main with a 0.5 s Popen: 0.2 ms; under the lock: ~500 ms
+        self.assertTrue(self.m._lock.acquire(False))
+        self.m._lock.release()
+
+    def _popen_raises(self, exc) -> None:
+        self.block = False
+
+        def boom():
+            raise exc
+        _Proc.in_popen = boom
+        res = self.m.start_local_llama(model_path=str(self.model))
+        self.assertIsNone(res)
+        self.assertFalse(self.m.start_in_progress())
+        self.assertTrue(self.m._lock.acquire(False))        # the lock is free
+        self.m._lock.release()
+        _Proc.in_popen = None
+        self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
+
+    def test_popen_raising_oserror_leaves_the_lock_free_and_the_mark_cleared(self):
+        self._popen_raises(OSError("blocked by a scanner"))
+
+    def test_popen_raising_valueerror_leaves_the_lock_free_and_the_mark_cleared(self):
+        with self.assertRaises(ValueError):
+            self.block = False
+
+            def boom():
+                raise ValueError("bad args")
+            _Proc.in_popen = boom
+            self.m.start_local_llama(model_path=str(self.model))
+        self.assertFalse(self.m.start_in_progress())
+        self.assertTrue(self.m._lock.acquire(False))
+        self.m._lock.release()
+        _Proc.in_popen = None
+        self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
+
+
+class TestCancelledStartLeavesTheLogs(_Real):
+
+    def test_a_cancelled_start_does_not_rotate_or_truncate_the_logs(self):
+        log = self.tmp / "log.txt"
+        prev = self.tmp / "llama-server.prev.log"
+        log.write_text("the crash of the last launch")
+        prev.write_text("older")
+        with mock.patch.object(self.m, "_rotate_llama_server_log", wraps=self.m._rotate_llama_server_log) as rot:
+            tok = self.m.stop_token()
+            self.m.stop_local_llama()
+            self.block = False
+            self.assertIsNone(self.m.start_local_llama(model_path=str(self.model), stop_token=tok))
+            self.block = True
+            t = self._start_in_thread()             # and one that is cancelled in its first phase
+            self.assertTrue(self.inside.wait(10))
+            self.m.stop_local_llama()
+            self.gate.set()
+            t.join(10)
+            rot.assert_not_called()
+        self.assertEqual(log.read_text(), "the crash of the last launch")
+        self.assertEqual(prev.read_text(), "older")
+        self.assertEqual(_Proc.made, [])
 
 
 class TestChatStartEndToEnd(_Real):
@@ -407,7 +488,9 @@ class TestChatStartEndToEnd(_Real):
         b.props.chat_status = "Stopped"
         self._settle(b, before)
         statuses.append(b.props.chat_status)
-        self.assertEqual(statuses, ["Stopped"])
+        # (a stop from code leaves the agent up: the true status; Stop Coworker would have written "Stopped")
+        self.assertEqual(statuses, ["Local model off: it was stopped before it started. "
+                                    "Press Stop and Start Coworker to load it"])
         self.assertFalse(_Proc.made[0].alive)
 
 
@@ -420,8 +503,32 @@ class TestUiFakes(_t712._Case):
         b.llm.last_start_was_cancelled = lambda: True
         b.start()
         b.run_timers()
-        self.assertEqual(b.props.chat_status, "Starting LLM backend...")     # nobody wrote on top of it
+        self.assertEqual(b.props.chat_status, "Local model off: it was stopped before it started. Press Stop and Start Coworker to load it")     # the agent is still up: a true status
         self.assertEqual(b.ac._agent_state.error, "")
+
+    def test_a_cancelled_start_after_stop_coworker_leaves_stopped_alone(self):
+        b = self.blender("LOCAL_LLM")
+        b.llm.start_local_llama = lambda **kw: (b.ns["_stop_coworker"](), None)[1]
+        b.llm.last_start_was_cancelled = lambda: True
+        b.props.chat_status = "Stopped"
+        b.start()
+        b.run_timers()
+        self.assertFalse(b.props.chat_status.startswith(("Local model off", "Error")))
+        self.assertFalse(b.ac._agent_state.mcp_server_running)
+
+    def test_a_stop_then_another_failure_does_not_show_an_error_over_it(self):
+        """s19: Stop in the first phase, then the start fails for another reason."""
+        b = self.blender("LOCAL_LLM")
+
+        def fail_after_stop(**kw):
+            b.llm.stop_local_llama()
+            b.llm.error = "llama-server not found"
+            return None
+        b.llm.start_local_llama = fail_after_stop
+        b.start()
+        b.run_timers()
+        self.assertFalse(b.props.chat_status.startswith("Error"))
+        self.assertEqual(b.props.chat_status, "Local model off: it was stopped before it started. Press Stop and Start Coworker to load it")
 
     def test_a_following_start_ends_quietly_when_a_stop_came(self):
         b = self.blender("LOCAL_LLM")
@@ -434,8 +541,7 @@ class TestUiFakes(_t712._Case):
         b.llm.owner_done = stop_and_end
         b.start()
         b.run_timers()
-        self.assertEqual(b.props.chat_status, "Starting LLM backend...")
-        self.assertNotIn("Error", b.props.chat_status)
+        self.assertEqual(b.props.chat_status, "Local model off: it was stopped before it started. Press Stop and Start Coworker to load it")
 
     def test_no_loading_status_after_a_stop_that_landed_after_the_launch(self):
         b = self.blender("LOCAL_LLM")
@@ -450,6 +556,7 @@ class TestUiFakes(_t712._Case):
         b.run_timers()
         self.assertNotIn("Loading model", b.props.chat_status)
         self.assertNotEqual(b.props.chat_status, "Connected")
+        self.assertEqual(b.props.chat_status, "Local model off: it was stopped before it started. Press Stop and Start Coworker to load it")
 
 
 class TestSource(unittest.TestCase):

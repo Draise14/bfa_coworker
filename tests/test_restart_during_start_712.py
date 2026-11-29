@@ -329,7 +329,9 @@ class TestRestartDuringStart(_Case):
 
     def test_restart_in_the_gap_before_the_start_thread_launches_ends_on_one_server(self):
         """The press lands after the Start button but before its thread reached the launch: not
-        refused (nothing is marked yet), but one launch only, and the status ends on Connected."""
+        refused (nothing is marked yet). With THIS stand-in manager (no stop count) one launch results
+        and the status ends on Connected. The real manager differs (#719): Restart's Stop cancels that
+        Start, and the status ends on "Local model off" (test_stop_before_launch_719)."""
         b = self.blender("LOCAL_LLM")
         b.start()
         b.run_timers()

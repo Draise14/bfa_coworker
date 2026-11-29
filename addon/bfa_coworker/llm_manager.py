@@ -4244,6 +4244,12 @@ def _start_local_llama(
         # of a crash survives the restart that follows it (#543).  The
         # server's stdout/stderr are redirected to this file below (both
         # platforms), so a startup crash is always visible.
+        with _lock:
+            _gone = _stop_gen != getattr(_tls, "start_gen", _stop_gen)
+        if _gone:       # #719: a Stop came: leave the logs (an earlier crash's evidence) alone
+            print("[Coworker] start_local_llama: Stop was pressed before the launch, not launching")
+            _tls.cancelled = True
+            return None
         _rotate_llama_server_log()
 
         # -- Drop flags this binary does not accept ---------------------
@@ -4325,8 +4331,9 @@ def _start_local_llama(
             stdio_target = log_handle if log_handle is not None else subprocess.DEVNULL
         print("[Coworker] start_local_llama:   args = {:s}".format(str(args)))
         print("[Coworker] start_local_llama:   log = {:s}".format(str(_llama_server_log_path())))
-        # #719: the Stop check and the Popen are one step under the lock, and the handle is stored in
-        # it. A Stop either came first (counted: nothing launches) or finds the process (and stops it).
+        # #719: a Stop is counted under the lock. Checked here (no needless launch), and again when the
+        # handle is stored: the Popen itself runs outside the lock (a slow CreateProcess, e.g. a virus
+        # scan, must not freeze the UI thread, which takes the lock to draw).
         with _lock:
             if _stop_gen != getattr(_tls, "start_gen", _stop_gen):
                 if log_handle is not None:
@@ -4334,6 +4341,7 @@ def _start_local_llama(
                 print("[Coworker] start_local_llama: Stop was pressed before the launch, not launching")
                 _tls.cancelled = True
                 return None
+        try:
             if sys.platform == "win32":
                 # CREATE_NO_WINDOW (default): silent, every line captured for the
                 # failure tail.  CREATE_NEW_CONSOLE (Debug mode): visible console.
@@ -4358,10 +4366,33 @@ def _start_local_llama(
                     preexec_fn=_process_guard.linux_preexec(),
                     env=env,        # HF_TOKEN / HF_HOME / HF_HUB_CACHE, as on Windows (#684)
                 )
-            _llama_process = proc
+        except BaseException:
+            if log_handle is not None:      # a failed launch must not leave the log file open
+                log_handle.close()
+            raise
         if log_handle is not None:
             # The child holds its own copy of the handle (inherited / dup'd); ours would leak.
             log_handle.close()
+            log_handle = None
+        with _lock:
+            _late = _stop_gen != getattr(_tls, "start_gen", _stop_gen)
+            if not _late:
+                _llama_process = proc
+        if _late:
+            # A Stop came during the Popen and could not see the process: stop it here, as Stop would.
+            print("[Coworker] start_local_llama: Stop was pressed during the launch, stopping pid {:d}".format(proc.pid))
+            _user_stopped_pids.add(proc.pid)
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except Exception:  # pylint: disable=broad-exception-caught
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
+            _tls.cancelled = True
+            return None
         print("[Coworker] start_local_llama:   Popen returned pid={:d}".format(proc.pid))
         # Tie the server's lifetime to Blender's: on Windows a kill-on-close
         # job object ends it even when Blender CRASHES (no Python runs then).

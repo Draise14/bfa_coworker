@@ -364,11 +364,11 @@ APPROVAL_MODE_ITEMS: list[tuple[str, str, str, str, int]] = [
     # keep working).  The tooltips carry the detail.
     ("ASK", "Strict",
      "Strict: it asks before each change to the scene (Allow once, Allow this turn, or Deny). Looking "
-     "around never asks", "LOCKED", 0),
+     "around never asks; reading a web page does (searching Poly Haven doesn't yet, in Coworker's own chat)", "LOCKED", 0),
     ("RISKY", "Permissive",
      "Permissive: changes to the scene run on their own; it asks only before saving or opening files, "
      "quitting, deleting, exporting, running another program, writing outside the project folder or "
-     "connecting to the internet", "UNLOCKED", 1),
+     "connecting to the internet (searching Poly Haven doesn't ask yet in Coworker's own chat)", "UNLOCKED", 1),
     ("AUTO", "Auto",               # not "Free": that reads as the price
      "Auto: nothing asks, everything runs straight away (the agent's own tools still follow Only "
      "Coworker Tools)", "AUTO", 2),

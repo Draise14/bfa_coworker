@@ -499,6 +499,8 @@ class TestRegistration(unittest.TestCase):
             text = (_TOOLS / (name + ".py")).read_text(encoding="utf-8")
             if name == "set_strip_frame_range":
                 self.assertIn("destructiveHint=True", text)
+            elif name == "render_vse_preview":      # a render that writes an image file: not read-only (#702)
+                self.assertIn("readOnlyHint=False", text)
             else:
                 self.assertIn("readOnlyHint=True", text)
 

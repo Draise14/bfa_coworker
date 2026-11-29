@@ -26,7 +26,8 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="Render Viewport to Path",
-            readOnlyHint=True,
+            # Renders and writes an image file (up to hours with quality="final"): not read-only (#702).
+            readOnlyHint=False,
         )
     )
     def render_viewport_to_path(

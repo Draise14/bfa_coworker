@@ -111,7 +111,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="List Blender Templates",
-            destructiveHint=False,
+            readOnlyHint=True,
         )
     )
     def list_blender_templates() -> dict[str, object]:

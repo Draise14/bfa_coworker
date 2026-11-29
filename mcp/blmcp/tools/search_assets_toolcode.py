@@ -191,43 +191,45 @@ def _matches_query(blend_path: str, asset_name: str, asset_type: str, query_lowe
     try:
         import bpy  # pylint: disable=import-error
 
-        with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-            # Load the specific datablock to inspect asset_data.
-            if asset_type == "MATERIAL":
-                data_to.materials = [asset_name]
-                datablock = data_to.materials[0]
-            elif asset_type == "NODETREE":
-                data_to.node_groups = [asset_name]
-                datablock = data_to.node_groups[0]
-            elif asset_type == "OBJECT":
-                data_to.objects = [asset_name]
-                datablock = data_to.objects[0]
-            elif asset_type == "WORLD":
-                data_to.worlds = [asset_name]
-                datablock = data_to.worlds[0]
-            elif asset_type == "COLLECTION":
-                data_to.collections = [asset_name]
-                datablock = data_to.collections[0]
-            elif asset_type == "ACTION":
-                data_to.actions = [asset_name]
-                datablock = data_to.actions[0]
-            else:
+        # Appended to be read, removed again at once: the open file is left as it was (#702).
+        with _blmcp_remove_appended(bpy):
+            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
+                # Load the specific datablock to inspect asset_data.
+                if asset_type == "MATERIAL":
+                    data_to.materials = [asset_name]
+                    datablock = data_to.materials[0]
+                elif asset_type == "NODETREE":
+                    data_to.node_groups = [asset_name]
+                    datablock = data_to.node_groups[0]
+                elif asset_type == "OBJECT":
+                    data_to.objects = [asset_name]
+                    datablock = data_to.objects[0]
+                elif asset_type == "WORLD":
+                    data_to.worlds = [asset_name]
+                    datablock = data_to.worlds[0]
+                elif asset_type == "COLLECTION":
+                    data_to.collections = [asset_name]
+                    datablock = data_to.collections[0]
+                elif asset_type == "ACTION":
+                    data_to.actions = [asset_name]
+                    datablock = data_to.actions[0]
+                else:
+                    return False
+
+            if datablock is None:
                 return False
 
-        if datablock is None:
-            return False
+            # Check description.
+            if hasattr(datablock, "description") and datablock.description:
+                if query_lower in datablock.description.lower():
+                    return True
 
-        # Check description.
-        if hasattr(datablock, "description") and datablock.description:
-            if query_lower in datablock.description.lower():
-                return True
-
-        # Check tags.
-        if hasattr(datablock, "asset_data") and datablock.asset_data:
-            if hasattr(datablock.asset_data, "tags"):
-                for tag in datablock.asset_data.tags:
-                    if query_lower in tag.name.lower():
-                        return True
+            # Check tags.
+            if hasattr(datablock, "asset_data") and datablock.asset_data:
+                if hasattr(datablock.asset_data, "tags"):
+                    for tag in datablock.asset_data.tags:
+                        if query_lower in tag.name.lower():
+                            return True
 
     except Exception:
         pass

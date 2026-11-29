@@ -38,7 +38,8 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="Get Blend-File Path Info Summary for Command-Line",
-            readOnlyHint=True,
+            # Starts another Blender on a file path and may save a temporary copy of the open file: not read-only (#702).
+            readOnlyHint=False,
         )
     )
     def get_blendfile_summary_path_info_for_cli(blend_file: str) -> dict[str, object]:

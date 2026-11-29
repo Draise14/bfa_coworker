@@ -1164,8 +1164,7 @@ class TestWav(unittest.TestCase):
         self.assertEqual(sum(p[2] for p in odd[:-1]), round(odd[-1][0] * 16000), "no drift at the joins")
 
     def test_a_44k_stereo_wav_becomes_16k_mono_without_sound_write(self):
-        with _whole_pieces(300.0):          # #693: the reads are slices of a few seconds otherwise
-            spec, frames = self.wav()
+        spec, frames = self.wav()
         self.assertEqual(spec, (16000, 1, 2))
         self.assertEqual(frames, int(1059660 / 44100 * 16000))
         self.assertEqual(self.log, [("file", "talk.wav"), ("rechannel", 1),
@@ -1177,9 +1176,10 @@ class TestWav(unittest.TestCase):
         with _whole_pieces(600.0):
             _spec, frames = self.wav("long.mp4")
         self.assertEqual([e for e in self.log if e[0] == "limit"],
-                         [("limit", 0.0, 600.0), ("limit", 600.0, 1200.0), ("limit", 1200.0, -1.0)])
+                         [("limit", 0.0, 600.0), ("limit", 599.9, 1200.0), ("limit", 1199.9, -1.0)])      # #693: 0.1 s pre-roll
         # Each full piece is cut to its exact frames (the stand-in gives one more); the last runs to the end.
-        self.assertEqual(frames, 2 * 9600000 + int(300.5 * 16000))
+        # (the stand-in's float rounding gives one frame less once the 0.1 s pre-roll is read and dropped)
+        self.assertAlmostEqual(frames, 2 * 9600000 + int(300.5 * 16000), delta=1)
 
     def test_sound_format_for_messages(self):
         self.assertEqual(speech.sound_format("C:/a/Talk.WAV", (44100.0, 2)), ".wav, 44.1 kHz stereo")

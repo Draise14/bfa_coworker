@@ -18,8 +18,10 @@ server's files are in), and every piece whisper answered goes to ``<key>.<settin
   (:func:`valid_wav`).  A piece's record is written to a temporary name and renamed too.
 * **Size and clean-up**: about 115 MB per hour of sound (255 MB for 2 h 13 min).  :func:`cleanup` runs
   after every read and every finished transcription: files not touched for 7 days go, then the oldest
-  until all together are under 2 GiB (the one just made stays).  A ``.part`` file nobody wrote to for a
-  day goes too.  A transcription that finishes removes its own WAV and pieces.
+  until all together are under 1 GiB and the disk keeps 2 GiB free (the one just made stays).  A ``.part``
+  file nobody wrote to for a day goes too.  A transcription that finishes or is stopped removes its own WAV
+  and pieces, unless another job (also in another Blender window) used the sound in the last 10 minutes:
+  each job leaves a ``.use`` marker next to the WAV and touches it as it works (:func:`mark_use`).
 """
 
 from __future__ import annotations
@@ -32,7 +34,14 @@ __all__ = (
     "PieceStore",
     "cleanup",
     "drop",
+    "MIN_FREE_BYTES",
+    "clear",
+    "free_bytes",
     "keep",
+    "mark_use",
+    "others_using",
+    "room_for",
+    "summary",
     "part_path",
     "reusable",
     "root",
@@ -51,7 +60,9 @@ from pathlib import Path
 from typing import Any
 
 FOLDER = "sound_cache"
-MAX_BYTES = 2 * 1024 ** 3
+MAX_BYTES = 1024 ** 3
+MIN_FREE_BYTES = 2 * 1024 ** 3
+USE_FRESH_S = 600.0
 MAX_AGE_S = 7 * 24 * 3600.0
 PART_AGE_S = 24 * 3600.0
 _FORMAT = "16k-mono-s16-whole-v1"
@@ -132,6 +143,67 @@ def drop(base: Path, key: str, store: "PieceStore | None" = None) -> None:
         store.clear()
 
 
+def free_bytes(base: Path) -> int:
+    try:
+        return int(shutil.disk_usage(str(base)).free)
+    except OSError:
+        return 1 << 62
+
+
+def mark_use(base: Path, key: str, tag: str) -> Path:
+    """The marker of one job using the sound *key* (*tag*: its process and job); touch it to say "still here"."""
+    path = base / "{:s}.{:s}.use".format(key, tag)
+    try:
+        path.write_text("", encoding="utf-8")
+    except OSError:
+        pass
+    return path
+
+
+def others_using(base: Path, key: str, tag: str, now: float | None = None, within: float = USE_FRESH_S) -> bool:
+    """Another job (maybe in another Blender window) touched its marker for *key* within *within* seconds."""
+    now = time.time() if now is None else now
+    me = "{:s}.{:s}.use".format(key, tag)
+    try:
+        for p in base.glob(key + ".*.use"):
+            if p.name != me and now - p.stat().st_mtime < within:
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def room_for(base: Path, need: int, protect: str | os.PathLike | None = None) -> bool:
+    """Is there room for *need* bytes and still :data:`MIN_FREE_BYTES` free?  Old kept files are removed
+    (oldest first, never *protect*) to make room; ``False`` when that is not enough."""
+    if free_bytes(base) - need >= MIN_FREE_BYTES:
+        return True
+    cleanup(base, protect=protect, min_free=MIN_FREE_BYTES + need)
+    return free_bytes(base) - need >= MIN_FREE_BYTES
+
+
+def summary(base: Path) -> tuple[int, int]:
+    """``(files and folders, bytes)`` kept."""
+    rows = _entries(base) if base.is_dir() else []
+    return len(rows), sum(r[1] for r in rows)
+
+
+def clear(base: Path) -> int:
+    """Remove everything kept except what a running job used in the last minutes; how many entries went."""
+    n = 0
+    now = time.time()
+    for newest, _size, p in _entries(base):
+        # "<media key>.<sound key>" is the first two parts of every name
+        key = ".".join(p.name.split(".")[:2])
+        if p.suffix == ".use" and now - newest < USE_FRESH_S:
+            continue
+        if any(now - q.stat().st_mtime < USE_FRESH_S for q in base.glob(key + ".*.use") if q != p):
+            continue
+        _remove(p)
+        n += 1
+    return n
+
+
 def _entries(base: Path) -> list[tuple[float, int, Path]]:
     out = []
     try:
@@ -163,17 +235,18 @@ def _remove(p: Path) -> None:
 
 
 def cleanup(base: Path, protect: str | os.PathLike | None = None, now: float | None = None,
-            max_bytes: int = MAX_BYTES, max_age: float = MAX_AGE_S) -> list[str]:
+            max_bytes: int = MAX_BYTES, max_age: float = MAX_AGE_S, min_free: int | None = None) -> list[str]:
     """Apply the age and size rules; the names removed.  *protect*: a file (and the pieces of its key)
     that stays whatever the rules say."""
     now = time.time() if now is None else now
+    min_free = MIN_FREE_BYTES if min_free is None else min_free
     name = Path(protect).name if protect else ""
     stem = name[:-len(".16k.wav")] if name.endswith(".16k.wav") else name.split(".")[0]
     removed: list[str] = []
     rows = _entries(base)
     keep_rows = []
     for newest, size, p in rows:
-        limit = PART_AGE_S if p.suffix == ".part" else max_age
+        limit = PART_AGE_S if p.suffix in (".part", ".use") else max_age
         if now - newest > limit and not (stem and p.name.startswith(stem + ".")):
             _remove(p)
             removed.append(p.name)
@@ -188,6 +261,14 @@ def cleanup(base: Path, protect: str | os.PathLike | None = None, now: float | N
         _remove(p)
         removed.append(p.name)
         total -= size
+    if min_free:
+        for newest, size, p in sorted(r for r in keep_rows if r[2].exists()):
+            if free_bytes(base) >= min_free:
+                break
+            if stem and p.name.startswith(stem + "."):
+                continue
+            _remove(p)
+            removed.append(p.name)
     return removed
 
 

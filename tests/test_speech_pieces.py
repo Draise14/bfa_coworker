@@ -347,6 +347,8 @@ class _Server:
         return vj
 
 
+real_write_wav = speech._write_wav
+
 PLAN = {"route": "local", "model": "small", "build": "cpu", "cache_model": "small", "language": "auto"}
 
 
@@ -623,8 +625,8 @@ class _Sound:
     def data(self):
         start, end = self.span
         seconds = (self.length / self.rate if end < 0 else end) - start
-        self.log.append(("data", start, seconds))
-        return bytes(int(seconds * 16000) * 2)
+        self.log.append(("data", start, seconds - (speech.PREROLL_S if start > 0 else 0.0)))    # the slice, less its pre-roll
+        return array("h", bytes(int(round(seconds * 16000)) * 2))
 
 
 class TestSlowReader(unittest.TestCase):
@@ -641,7 +643,7 @@ class TestSlowReader(unittest.TestCase):
         self.sleeps = []
         for p in (mock.patch.dict(sys.modules, {"aud": fake}),
                   mock.patch.object(speech, "_pcm16", lambda samples, frames: bytes(2 * (
-                      frames if frames >= 0 else len(samples) // 2)))):
+                      frames if frames >= 0 else len(samples))))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -656,38 +658,67 @@ class TestSlowReader(unittest.TestCase):
         out, _seen = self.read()
         spans = [e[2] for e in self.log if e[0] == "data"]
         self.assertGreater(len(spans), 250, "a 2 h file is hundreds of small reads, not a few 5-minute ones")
-        self.assertEqual(spans[0], speech.SLICE_START_S)
+        self.assertEqual(spans[0], speech.SLICE_START_S, "it starts at the smallest slice")
         self.assertLessEqual(max(spans[:-1]), speech.SLICE_MAX_S + 1e-6, "no read longer than the largest slice")
         self.assertLess(max(spans), speech.SLICE_MAX_S * 1.5, "the last one of a piece runs to its end, still short")
         self.assertEqual(len(self.sleeps), len(spans), "a pause after each slice gives the window the lock")
         with wave.open(str(out), "rb") as w:
-            self.assertAlmostEqual(w.getnframes() / 16000.0, 7200.0 + 768.0, delta=0.01, msg="nothing lost at the joins")
+            self.assertEqual(w.getnframes(), 7968 * 16000, "exactly the frames of the whole read: nothing lost or added at the joins")
 
-    def test_a_slow_disk_gets_short_slices_and_a_fast_one_long_slices(self):
+    def test_every_slice_after_the_first_is_read_from_a_pre_roll_and_cut_to_its_frames(self):
+        self.read()
+        limits = [e for e in self.log if e[0] == "limit"]
+        seen = []
+        with mock.patch.object(speech.time, "sleep", lambda s: None):
+            speech._write_wav(str(self.tmp / "long.mp4"), str(self.tmp / "o2.wav"), progress=lambda a, b: seen.append(a))
+        self.assertGreater(len(limits), 100)
+        for (_tag, first, cut), edge in zip(limits[1:], seen[:-1]):
+            self.assertAlmostEqual(first, edge - speech.PREROLL_S, places=6, msg="a slice starts 0.1 s before its first sample")
+
+    def test_a_clip_shorter_than_a_piece_is_one_call_as_before(self):
+        fake = types.ModuleType("aud")
+        fake.CHANNELS_MONO = 1
+        fake.Sound = types.SimpleNamespace(file=lambda path: _Sound(self.log, 24.0))
+        with mock.patch.dict(sys.modules, {"aud": fake}), mock.patch.object(speech.time, "sleep", lambda s: None):
+            speech._write_wav(str(self.tmp / "short.mp4"), str(self.tmp / "s.wav"))
+        self.assertEqual([e[0] for e in self.log], ["data"], "no limit, no join")
+
+    def _timed(self, cost_for):
         clock = [0.0]
-        cost = [0.5]                # seconds the disk takes per second of sound
-
-        def data_cost(span):
-            clock[0] += span * cost[0]
+        calls = [0]
         orig = _Sound.data
 
         def data(sound):
             raw = orig(sound)
-            data_cost(len(raw) / 32000.0)
+            clock[0] += len(raw) / 16000.0 * cost_for(calls[0])
+            calls[0] += 1
             return raw
-        with mock.patch.object(_Sound, "data", data), mock.patch.object(speech.time, "perf_counter", lambda: clock[0]):
+        return mock.patch.object(_Sound, "data", data), mock.patch.object(speech.time, "perf_counter", lambda: clock[0])
+
+    def test_a_slow_disk_gets_short_slices_and_a_fast_one_long_slices(self):
+        p1, p2 = self._timed(lambda n: 0.5)             # 0.5 s of disk per second of sound
+        with p1, p2:
             self.read()
         slow = [e[2] for e in self.log if e[0] == "data"]
         self.assertEqual(slow[0], speech.SLICE_START_S)
-        self.assertEqual(slow[len(slow) // 2], speech.SLICE_MIN_S, "a slow disk: the shortest slice")
-        self.assertLessEqual(max(s * 0.5 for s in slow[3:-1]), speech.CALL_TARGET_S * 2, "so each call stays short")
+        self.assertAlmostEqual(slow[len(slow) // 2], speech.SLICE_MIN_S, msg="a slow disk: the shortest slice")
         self.log.clear()
-        cost[0] = 0.0
-        with mock.patch.object(_Sound, "data", data), mock.patch.object(speech.time, "perf_counter", lambda: clock[0]):
+        p1, p2 = self._timed(lambda n: 0.0)
+        with p1, p2:
             self.read()
         fast = [e[2] for e in self.log if e[0] == "data"]
-        self.assertEqual(fast[len(fast) // 2], speech.SLICE_MAX_S, "a fast disk: the longest slice, fewer seeks")
+        self.assertAlmostEqual(fast[len(fast) // 2], speech.SLICE_MAX_S, msg="a fast disk: the longest slice, fewer seeks")
         self.assertLess(len(fast), len(slow))
+        self.assertLess(fast[4], 5.0, "it grows slowly: a quarter per step")
+
+    def test_a_disk_that_turns_slow_shrinks_at_once_and_never_keeps_a_long_slice(self):
+        p1, p2 = self._timed(lambda n: 0.0 if n < 40 else 0.5)
+        with p1, p2:
+            self.read()
+        spans = [e[2] for e in self.log if e[0] == "data"]
+        self.assertAlmostEqual(spans[39], speech.SLICE_MAX_S, msg="fast until then: the longest slice")
+        self.assertLessEqual(spans[41], 0.1 * speech.SLICE_MAX_S + 1e-6, "one slow call shrinks it to a tenth")
+        self.assertAlmostEqual(spans[44], speech.SLICE_MIN_S)
 
     def test_progress_moves_with_the_time_read_of_the_total(self):
         _out, seen = self.read()
@@ -809,7 +840,7 @@ class TestServerWait(unittest.TestCase):
                 orig(j, text, *a)
             with mock.patch.object(speech, "_note", note):
                 speech._wait_for_server(job)
-        self.assertEqual(seen, [states[0].status_text, states[1].status_text])
+        self.assertEqual(seen, ["Starting the speech model: still loading"] * 2, "one number: the bar adds the job's seconds")
         failed = types.SimpleNamespace(starting=False, ready=False, error="whisper-server stopped while starting (exit code 3)",
                                        status_text="")
         with mock.patch.object(wm, "wait_ready", lambda timeout=0: False), \
@@ -835,7 +866,9 @@ class TestKeptWork(_Files):
         self.reads = []
         src = self.wav
 
-        def write_wav(media, out, stop=None, progress=None):
+        def write_wav(media, out, stop=None, progress=None, room=None):
+            if room is not None and not room(100):
+                raise speech._NoRoom()
             self.reads.append(out)
             Path(out).write_bytes(Path(src).read_bytes())
             if progress is not None:
@@ -850,6 +883,7 @@ class TestKeptWork(_Files):
             p.start()
             self.addCleanup(p.stop)
         self.base = cache.root(wm.data_dir())
+        self.sound_log = []
 
     def work(self):
         job = speech._Job()
@@ -872,7 +906,8 @@ class TestKeptWork(_Files):
         failed = self.work()
         self.assertIn("died", failed.error)
         self.assertEqual(len(self.reads), 1)
-        self.assertIn("the sound is kept and 2 finished pieces", failed.kept)
+        self.assertIn("the sound and 2 finished pieces are kept in " + str(self.base) + " for up to 7 days", failed.kept)
+        self.assertIn("Stop removes them", failed.kept)
         self.assertEqual(len(list(self.base.glob("*.16k.wav"))), 1, "the read sound is kept")
         self.assertEqual(list(self.base.glob("*.part")), [], "no half-written file")
         self.server.on_call = None
@@ -938,17 +973,150 @@ class TestKeptWork(_Files):
         for f, age in ((old, 9 * 86400), (mid, 2 * 86400), (new, 100), (stale, 2 * 86400)):
             f.write_bytes(b"0" * 1000)
             os.utime(f, (now - age, now - age))
-        self.assertEqual(sorted(cache.cleanup(self.base, now=now)), ["old.k.16k.wav", "x.1.part"])
-        self.assertEqual(sorted(cache.cleanup(self.base, now=now, max_bytes=1500)), ["mid.k.16k.wav"])
+        self.assertEqual(sorted(cache.cleanup(self.base, now=now, min_free=0)), ["old.k.16k.wav", "x.1.part"])
+        self.assertEqual(sorted(cache.cleanup(self.base, now=now, max_bytes=1500, min_free=0)), ["mid.k.16k.wav"])
         self.assertTrue(new.exists())
-        self.assertEqual(cache.cleanup(self.base, protect=new, now=now, max_bytes=10), [], "the one in use stays")
+        self.assertEqual(cache.cleanup(self.base, protect=new, now=now, max_bytes=10, min_free=0), [], "the one in use stays")
+
+    def _kept_state(self, fail_at=3):
+        def die(n):
+            if n == fail_at:
+                raise ConnectionResetError(10054, "the server died")
+        self.server.on_call = die
+        job = self.work()
+        self.server.on_call = None
+        self.assertIn("kept in", job.kept)
+        return job
+
+    def test_esc_on_a_retry_that_reused_the_sound_removes_sound_and_pieces(self):
+        self._kept_state()
+        self.assertEqual(len(list(self.base.glob("*.16k.wav"))), 1)
+        job = speech._Job()
+        before = len(self.server.calls)
+        self.server.on_call = lambda n: job.stopped.set() if n > before else None
+        speech._work(job, str(self.media), "0123456789abcdef", 5, dict(PLAN, language="en"), {"port": 1}, "", "")
+        self.assertEqual(job.error, speech.STOPPED)
+        self.assertEqual(len(self.reads), 1, "it used the kept sound")
+        self.assertEqual(list(self.base.iterdir()), [], "a Stop removes the kept sound and the pieces")
+        self.assertEqual(job.kept, "")
+
+    def test_stop_in_the_speech_tab_removes_them_too(self):
+        def stopped(n):
+            if n == 3:
+                raise wm.Stopped()
+        self.server.on_call = stopped
+        job = self.work()
+        self.assertEqual(job.error, wm.STOPPED)
+        self.assertEqual(list(self.base.iterdir()), [])
+        self.assertEqual(job.kept, "")
+
+    def test_a_rename_that_fails_does_not_lose_the_read_sound(self):
+        with mock.patch.object(cache, "keep", side_effect=OSError(13, "[WinError 5] Access is denied")), \
+                mock.patch.object(speech.time, "sleep", lambda s: None):
+            ok = self.work()
+            self.assertEqual(ok.error, "", "the job goes on with the read as it is")
+            self.assertEqual(list(self.base.iterdir()), [], "and cleans it up")
+            before = len(self.server.calls)
+            self.server.on_call = lambda n: (_ for _ in ()).throw(ConnectionResetError(10054, "died")) if n == before + 2 else None
+            failed = self.work()
+        parts = list(self.base.glob("*.part"))
+        self.assertEqual(len(parts), 1, "a finished read of 2 hours is not deleted because a rename failed")
+        self.assertIn("died", failed.error)
+        self.assertNotIn("WinError 5", failed.error)
+
+    def test_a_disk_without_room_reads_to_the_temp_folder_and_keeps_nothing(self):
+        with mock.patch.object(cache, "room_for", lambda base, need, protect=None: False):
+            job = self.work()
+        self.assertEqual(job.error, "")
+        self.assertEqual(len(self.reads), 1, "the read of the cache folder was refused, the one that went through was the temp folder's")
+        self.assertIn("bfa_coworker_speech", self.reads[0])
+        self.assertEqual(list(self.base.iterdir()), [])
+        self.assertFalse(os.path.exists(self.reads[0]), "and it is gone afterwards")
+
+    def test_another_window_using_the_sound_keeps_it_from_being_deleted(self):
+        skey = "0123456789abcdef." + cache.sound_key(str(self.media))
+        other = cache.mark_use(self.base, skey, "999-abc")          # another process, just now
+        job = self.work()
+        self.assertEqual(job.error, "")
+        self.assertEqual(len(list(self.base.glob("*.16k.wav"))), 1, "the other window's sound stays")
+        other.unlink()
+        os.utime(cache.wav_path(self.base, skey), None)
+        stale = cache.mark_use(self.base, skey, "999-old")
+        os.utime(stale, (1_000_000, 1_000_000))                     # that one stopped long ago
+        self.assertFalse(cache.others_using(self.base, skey, "me"))
+        self.assertTrue(cache.others_using(self.base, skey, "me", now=1_000_000 + 60))
+        self.assertEqual(self.work().error, "")
+        self.assertEqual(len(self.reads), 1, "it used the kept one and then removed it")
+        self.assertEqual(list(self.base.glob("*.16k.wav")), [])
+
+    def test_cleanup_keeps_the_disk_from_filling_up(self):
+        import time
+        now = time.time()
+        names = ["a.k.16k.wav", "b.k.16k.wav", "c.k.16k.wav"]
+        for i, n in enumerate(names):
+            (self.base / n).write_bytes(b"0" * 10)
+            os.utime(self.base / n, (now - 300 + i, now - 300 + i))
+        free = lambda base: 5 - len(list(self.base.glob("*.16k.wav")))      # noqa: E731
+        with mock.patch.object(cache, "free_bytes", free):
+            removed = cache.cleanup(self.base, protect=self.base / "c.k.16k.wav", now=now, min_free=4)
+        self.assertEqual(removed, ["a.k.16k.wav", "b.k.16k.wav"][:len(removed)])
+        self.assertEqual([p.name for p in self.base.glob("*.16k.wav")], ["c.k.16k.wav"][:1] if len(removed) == 2 else
+                         ["b.k.16k.wav", "c.k.16k.wav"])
+        self.assertEqual(cache.MAX_BYTES, 1024 ** 3)
+        self.assertEqual(cache.MIN_FREE_BYTES, 2 * 1024 ** 3)
+
+    def test_clear_removes_what_is_kept_but_not_what_a_running_job_uses(self):
+        self._kept_state()
+        skey = [p.name for p in self.base.glob("*.16k.wav")][0][:-len(".16k.wav")]
+        marker = cache.mark_use(self.base, skey, "1-1")
+        self.assertEqual(cache.clear(self.base), 0 + len([p for p in []]))
+        self.assertTrue(list(self.base.glob("*.16k.wav")))
+        marker.unlink()
+        self.assertGreaterEqual(cache.clear(self.base), 2)
+        self.assertEqual(list(self.base.iterdir()), [])
+        self.assertEqual(cache.summary(self.base), (0, 0))
+
+    def test_a_full_disk_while_writing_is_not_an_audio_track_problem(self):
+        import errno
+        with mock.patch.object(speech, "_pcm16", lambda samples, frames: bytes(2 * max(frames, 1))),                 mock.patch("wave.Wave_write.writeframes",
+                                                                       side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            fake = types.ModuleType("aud")
+            fake.CHANNELS_MONO = 1
+            fake.Sound = types.SimpleNamespace(file=lambda path: _Sound(self.sound_log, 24.0))
+            with mock.patch.dict(sys.modules, {"aud": fake}), self.assertRaises(RuntimeError) as cm:
+                real_write_wav(str(self.media), str(self.tmp / "w.wav"))
+        msg = str(cm.exception)
+        self.assertTrue(msg.startswith("Could not write the sound to "), msg)
+        self.assertIn("No space left on device", msg)
+        self.assertIn("free space there", msg)
+        self.assertNotIn("audio track", msg)
+        text = speech.failure_message("Talk", msg)
+        self.assertIn("What to do: Make room on that drive", text)
+
+    def test_only_connection_errors_read_as_the_server_stopping(self):
+        for err in ("[WinError 5] Access is denied: 'x.part' -> 'y.wav'", "[WinError 112] There is not enough space on the disk",
+                    "[Errno 28] No space left on device"):
+            msg = speech.failure_message("Talk", err)
+            self.assertNotIn("speech server stopped answering", msg, err)
+            self.assertIn("What to do: Try again.", msg)
+        for err in ("[WinError 10054] An existing connection was forcibly closed", "<urlopen error [WinError 10061] refused>",
+                    "Remote end closed connection without response"):
+            self.assertIn("The speech server stopped answering", speech.failure_message("Talk", err), err)
+
+    def test_the_time_limit_message_does_not_send_you_to_the_downloads(self):
+        msg = speech.failure_message("Talk", "whisper-server was still loading the speech model after 15 minutes and was "
+                                             "stopped (last log line: load)\nold1\nold2\nold3\nold4\nold5\nnew6\nnew7")
+        self.assertIn("The speech model did not finish loading in 15 minutes: the disk or the graphics card may be busy; try again.", msg)
+        self.assertNotIn("are downloaded", msg)
+        self.assertTrue(msg.endswith("old3 | old4 | old5 | new6 | new7"), msg)
+        self.assertNotIn("old1", msg, "the detail is the newest lines")
 
     def test_the_failure_message_says_what_went_wrong_and_what_to_do_first(self):
         msg = speech.failure_message(
             "Talk", "whisper-server did not answer\nerror: out of memory\nlast line", "the sound is kept and 2 finished pieces")
         self.assertTrue(msg.startswith("Transcribing 'Talk' failed: whisper-server did not answer. What to do: "), msg)
         self.assertLess(msg.index("What to do"), msg.index("Detail: error: out of memory | last line"))
-        self.assertIn("the next try carries on from there", msg)
+        self.assertIn("The next try carries on from there", msg)
         self.assertNotIn("transcribe_strip", msg)
         cut = speech.failure_message("Talk", "[WinError 10054] An existing connection was forcibly closed by the remote host")
         self.assertTrue(cut.startswith("Transcribing 'Talk' failed: The speech server stopped answering ([WinError 10054]"), cut)

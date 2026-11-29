@@ -50,6 +50,9 @@ __all__ = (
 )
 
 import os
+import re
+import shutil
+import tempfile
 import threading
 import time
 from typing import Any, Callable
@@ -70,8 +73,6 @@ _jobs: dict[tuple[str, str, str], "_Job"] = {}
 # Held while a worker checks "stopped?" and starts whisper-server, and while stop_jobs stops
 # it: a Stop can't fall between the two and leave a server started after it (#516).
 _start_lock = threading.Lock()
-# How many jobs use a kept sound (key -> count, under _jobs_lock): the last one out removes it (#693).
-_sound_users: dict[str, int] = {}
 STOPPED = "Stopped before it finished; nothing was saved."
 
 # Who waits for a transcription (#522): a chat's turn ("chat:" + its tag; the bridge says which
@@ -249,16 +250,23 @@ def strip_timing(scene: Any, strip: Any) -> dict[str, float]:
 
 
 WAV_RATE = 16000            # what whisper takes: 16 kHz mono 16-bit PCM
-# #693: one read is one blocking call into Blender's sound library, and the window can't repaint or take Esc
-# while it runs (5 minutes at a time froze it for 68 to 316 s on a slow disk).  The planned pieces
-# (PIECE_S, 30 s) are read in slices whose length follows how long the last call took, so each call lasts about
-# CALL_TARGET_S: short slices (down to SLICE_MIN_S) where the disk is slow, long ones (up to SLICE_MAX_S) where
-# it is fast, where every slice costs a seek.  PIECE_PAUSE_S after each gives the main thread the lock.
+# #693: one read is one call into Blender's sound library, and that call holds Python's lock from start to
+# end: the window can't repaint or take Esc until it returns (5 minutes at a time froze it for 68 to 316 s on a
+# slow disk).  A long file is read in slices whose length follows how long the last call took, so each call lasts
+# about CALL_TARGET_S: it starts at the smallest slice, shrinks fast (a tenth per step at most) when the disk
+# turns slow and grows slowly (a quarter per step) when it is fast, where every slice costs a seek.  The window
+# still stops for as long as the disk takes to deliver ONE slice; the call can't be cut short.  A clip shorter
+# than a transcription piece (PIECE_S) is read in one call, as before.  Each slice is read from PREROLL_S
+# before its start and that much is dropped: the decoder's first milliseconds after a seek are 2.5 to 4.6 dB
+# quieter, and they fall in the dropped part.  PIECE_PAUSE_S after each slice gives the main thread the lock.
 PIECE_S = 30.0
-SLICE_START_S = 8.0
+SLICE_START_S = 2.0
 SLICE_MIN_S = 2.0
 SLICE_MAX_S = 30.0
+SLICE_SHRINK_MIN = 0.1
+SLICE_GROW_MAX = 1.25
 CALL_TARGET_S = 0.6
+PREROLL_S = 0.1
 PIECE_PAUSE_S = 0.002
 _RESAMPLE_QUALITY = 2       # aud's resampler: 0 fastest .. 3 best
 
@@ -308,7 +316,27 @@ def _pcm16(samples: Any, frames: int) -> bytes:
     return mono.astype("<i2").tobytes()
 
 
-def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float, float], None] | None = None) -> None:
+class _WriteError(Exception):
+    """The WAV couldn't be written (a full disk, a folder that is gone): not Blender's fault."""
+
+
+class _NoRoom(Exception):
+    """The disk has no room for the read sound next to what must stay free."""
+
+
+def _write_error(out: str, ex: BaseException) -> "_WriteError":
+    folder = os.path.dirname(os.path.abspath(out))
+    try:
+        free = "{:.1f} GB".format(shutil.disk_usage(folder).free / 1e9)
+    except OSError:
+        free = "not known"
+    return _WriteError("Could not write the sound to {:s} ({:s}); free space there: {:s}. Free some space on that "
+                       "drive and try again; the video itself is fine.".format(
+                           folder, str(ex).strip() or type(ex).__name__, free))
+
+
+def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float, float], None] | None = None,
+               room: Callable[[int], bool] | None = None) -> None:
     """The whole media file as a 16 kHz mono 16-bit WAV, for whisper (#520).
 
     Blender's audaspace reads the file (no ffmpeg of our own) and converts it in the reader
@@ -317,13 +345,14 @@ def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float
     the end of the sound, which depends on the length, the rate and the codec -- most 44.1 kHz
     files, FLAC / MP3 / Ogg / AAC, and some MP4s -- on 5.2 to 5.4 alike.
 
-    *stop* (a ``threading.Event``, #522): set, the next piece isn't read (``_Stopped``), so a
-    long file stops within one piece; the caller removes the partial WAV.
+    *stop* (a ``threading.Event``, #522): set, the next slice isn't read (``_Stopped``); the caller removes
+    the partial WAV.  *progress* ``(seconds read, seconds in all)`` after each slice (#693; the total is 0 when
+    Blender doesn't know the length).  *room* ``(bytes)``: asked once, when the length is known; ``False``
+    raises ``_NoRoom`` before anything is written.
 
-    *progress* ``(seconds read, seconds in all)`` after each slice (#693; the total is 0 when Blender
-    doesn't know the length).  A slice is a few seconds, sized so that one call into Blender lasts about
-    :data:`CALL_TARGET_S`, with a short pause after it (:data:`PIECE_PAUSE_S`): the window repaints and takes Esc
-    between slices.  Stop is looked at before each slice."""
+    A file longer than :data:`PIECE_S` is read in slices (see the constants): the window repaints and takes
+    Esc between them, but not during one: a slice is one call that holds Python's lock until the disk has
+    delivered it.  A shorter clip is one call.  Errors writing the WAV are ``_WriteError``, not "no audio track"."""
     import wave
     import aud  # pylint: disable=import-error,import-outside-toplevel
     name = os.path.basename(media)
@@ -331,43 +360,70 @@ def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float
     try:
         src = aud.Sound.file(media)
         specs = src.specs
-        pieces = wav_pieces(int(getattr(src, "length", 0) or 0), float(specs[0]))
-        with wave.open(out, "wb") as wav:
+        length = int(getattr(src, "length", 0) or 0)
+        pieces = wav_pieces(length, float(specs[0]))
+        total_s = (length / float(specs[0])) if float(specs[0]) > 0 else 0.0
+        if room is not None and total_s > 0 and not room(int(total_s * WAV_RATE * 2) + 44):
+            raise _NoRoom()
+        whole = len(pieces) == 1 and pieces[0][1] < 0 and (total_s <= PIECE_S)
+        try:
+            wav = wave.open(out, "wb")
+        except OSError as ex:
+            raise _write_error(out, ex) from None
+        with wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
             wav.setframerate(WAV_RATE)
-            total_s = (int(getattr(src, "length", 0) or 0) / float(specs[0])) if float(specs[0]) > 0 else 0.0
-            size = SLICE_START_S
-            for start, end, frames in pieces:
-                pos = start
-                while True:
-                    if stop is not None and stop.is_set():
-                        raise _Stopped()
-                    size = max(SLICE_MIN_S, min(SLICE_MAX_S, size))
-                    sub_end = pos + size
-                    if end >= 0.0:
-                        last = sub_end >= end - 0.25 * size
-                        cut, out_frames = (end, int(round(end * WAV_RATE)) - int(round(pos * WAV_RATE))) if last else (
-                            sub_end, int(round(sub_end * WAV_RATE)) - int(round(pos * WAV_RATE)))
-                    else:
-                        last = total_s <= 0.0 or sub_end >= total_s - 0.25 * size
-                        cut, out_frames = (-1.0, -1) if last else (
-                            sub_end, int(round(sub_end * WAV_RATE)) - int(round(pos * WAV_RATE)))
-                    t_call = time.perf_counter()
-                    part = src if pos <= 0.0 and cut < 0.0 else src.limit(pos, cut)
-                    wav.writeframes(_pcm16(part.rechannel(aud.CHANNELS_MONO).resample(WAV_RATE, _RESAMPLE_QUALITY).data(),
-                                           out_frames))
-                    took = time.perf_counter() - t_call
-                    if progress is not None:
-                        progress(cut if cut >= 0.0 else max(total_s, pos), total_s)
-                    if PIECE_PAUSE_S > 0:
-                        time.sleep(PIECE_PAUSE_S)
-                    if last:
-                        break
-                    size *= max(0.5, min(2.0, CALL_TARGET_S / max(took, 0.02)))
-                    pos = cut
-    except _Stopped:
+
+            def put(sound: Any, drop: int, frames: int) -> None:
+                data = sound.rechannel(aud.CHANNELS_MONO).resample(WAV_RATE, _RESAMPLE_QUALITY).data()
+                if drop:
+                    data = data[drop:]
+                pcm = _pcm16(data, frames)
+                try:
+                    wav.writeframes(pcm)
+                except OSError as ex:
+                    raise _write_error(out, ex) from None
+
+            if whole:
+                if stop is not None and stop.is_set():
+                    raise _Stopped()
+                put(src, 0, -1)
+                if progress is not None:
+                    progress(total_s, total_s)
+            else:
+                size = SLICE_START_S
+                for start, end, frames in pieces:
+                    pos = start
+                    while True:
+                        if stop is not None and stop.is_set():
+                            raise _Stopped()
+                        size = max(SLICE_MIN_S, min(SLICE_MAX_S, size))
+                        sub_end = pos + size
+                        if end >= 0.0:
+                            last = sub_end >= end - 0.25 * size
+                            cut = end if last else sub_end
+                        else:
+                            last = total_s <= 0.0 or sub_end >= total_s - 0.25 * size
+                            cut = -1.0 if last else sub_end
+                        out_frames = -1 if cut < 0 else int(round(cut * WAV_RATE)) - int(round(pos * WAV_RATE))
+                        t_call = time.perf_counter()
+                        first = max(0.0, pos - PREROLL_S)
+                        drop = int(round(pos * WAV_RATE)) - int(round(first * WAV_RATE))
+                        put(src if first <= 0.0 and cut < 0.0 else src.limit(first, cut), drop, out_frames)
+                        took = time.perf_counter() - t_call
+                        if progress is not None:
+                            progress(cut if cut >= 0.0 else max(total_s, pos), total_s)
+                        if PIECE_PAUSE_S > 0:
+                            time.sleep(PIECE_PAUSE_S)
+                        size *= max(SLICE_SHRINK_MIN, min(SLICE_GROW_MAX, CALL_TARGET_S / max(took, 0.02)))
+                        if last:
+                            break
+                        pos = cut
+    except (_Stopped, _NoRoom):
         raise
+    except _WriteError as ex:
+        raise RuntimeError(str(ex)) from None
     except Exception as ex:  # pylint: disable=broad-exception-caught
         why = str(ex).strip().rstrip(".") or type(ex).__name__
         raise RuntimeError("Blender could not read the sound of {:s} ({:s}): {:s}. It may have no audio track; "
@@ -613,12 +669,30 @@ def _wait_for_server(job: _Job) -> None:
             return          # it answered just after the last wait ended (seen live: "did not start" at 237.8 s)
         if not st.starting:
             raise RuntimeError(st.error or "whisper-server did not start")
-        _note(job, st.status_text or "Starting whisper-server")
+        # One number on the status bar: Auto Captions adds the job's own seconds, so the model's are left out.
+        _note(job, re.sub(r", \d+ s$", "", st.status_text) if st.status_text else "Starting whisper-server")
 
 
 def _settings_text(p: dict[str, Any], prompt: str) -> str:
     """What changes a piece's answer (the key of the kept pieces)."""
     return "|".join((p["model"], str(p["language"]), prompt, str(transcripts.PIECES_SCHEME)))
+
+
+KEPT_DAYS = 7
+
+
+def _kept_text(base: Any, pieces: int, sound: bool) -> str:
+    """What a failure left on disk, for the failure message: what, where, for how long."""
+    parts = []
+    if sound:
+        parts.append("the sound")
+    if pieces:
+        parts.append("{:d} finished piece{:s}".format(pieces, "" if pieces == 1 else "s"))
+    if not parts:
+        return ""
+    verb = "is" if len(parts) == 1 and (sound or pieces == 1) else "are"
+    return "{:s} {:s} kept in {:s} for up to {:d} days, or until the next successful run (Stop removes them)".format(
+        " and ".join(parts), verb, str(base), KEPT_DAYS)
 
 
 def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], settings: dict[str, Any],
@@ -627,32 +701,45 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
     stops = None
     base: Any = None
     skey = ""
+    tag = "{:d}-{:x}".format(os.getpid(), id(job))
     wav = ""
     part = ""
+    part_complete = False
+    marker: Any = None
+    keeping = True              # False: no room in the cache folder, the sound is read to the temp folder
     store: speech_cache.PieceStore | None = None
     done = False
+    last_touch = [0.0]
+
+    def touch() -> None:
+        # Tell other jobs (another Blender window too) the kept sound is in use: they won't remove it.
+        now = time.monotonic()
+        if marker is not None and now - last_touch[0] > 30.0:
+            last_touch[0] = now
+            try:
+                os.utime(marker, None)
+            except OSError:
+                pass
     try:
         # #693: the read sound lives in the add-on's cache folder, keyed by the file's path, size and time, and
         # stays when the transcription fails after it: a retry finds it (and the pieces already transcribed).
-        # Per job: the part file; one that was stopped may still be writing while the next one starts (#516).
         base = speech_cache.root(whisper_manager.data_dir())
         # "<media key>.<path, size, time key>": the first part is what the transcript is cached by, the second
         # says which read of the file this is (a file replaced under the same name is another sound).
         skey = "{:s}.{:s}".format(key, speech_cache.sound_key(media))
-        with _jobs_lock:
-            _sound_users[skey] = _sound_users.get(skey, 0) + 1
+        marker = speech_cache.mark_use(base, skey, tag)
         store = speech_cache.PieceStore(base, skey, _settings_text(p, prompt))
         found = speech_cache.reusable(base, skey)
         if found is not None:
             wav = str(found)
             _note(job, "Using the sound of {:s} read before".format(os.path.basename(media)))
         else:
-            part = str(speech_cache.part_path(base, skey, "{:x}".format(id(job))))
             name = os.path.basename(media)
             _note(job, "Reading the sound of {:s}".format(name))
             last = [0.0]
 
             def reading(seconds: float, total: float) -> None:
+                touch()
                 now = time.monotonic()
                 if now - last[0] < 0.5 and seconds < total:
                     return
@@ -660,12 +747,37 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
                 _note(job, "Reading the sound: {:s} of {:s}".format(_clock_text(seconds), _clock_text(total))
                       if total > 0 else "Reading the sound of {:s}: {:s}".format(name, _clock_text(seconds)))
 
-            _write_wav(media, part, stop=job.stopped, progress=reading)
+            part = str(speech_cache.part_path(base, skey, tag))
+            try:
+                _write_wav(media, part, stop=job.stopped, progress=reading,
+                           room=lambda need: speech_cache.room_for(base, need))
+            except _NoRoom:
+                # Not enough free space for the kept copy (the drive must keep ~2 GB free): read it to the temp
+                # folder as before, use it once and don't keep it.
+                keeping = False
+                part = os.path.join(tempfile.gettempdir(), "bfa_coworker_speech", "{:s}.{:x}.16k.wav".format(key, id(job)))
+                os.makedirs(os.path.dirname(part), exist_ok=True)
+                print("[Coworker] transcription: not enough free space in {:s} to keep the sound; reading it to "
+                      "{:s} and not keeping it".format(str(base), os.path.dirname(part)))
+                _write_wav(media, part, stop=job.stopped, progress=reading)
+            part_complete = True
             if job.stopped.is_set():
                 raise _Stopped()
-            wav = str(speech_cache.keep(base, skey, part))
-            part = ""
-            speech_cache.cleanup(base, protect=wav)
+            wav = part
+            if keeping:
+                for attempt in range(4):
+                    try:
+                        wav = str(speech_cache.keep(base, skey, part))
+                        part = ""
+                        break
+                    except OSError as ex:       # e.g. [WinError 5]: another window has the file open
+                        if attempt == 3:
+                            print("[Coworker] transcription: could not keep the sound ({:s}); using the read as it is".format(
+                                str(ex)))
+                        else:
+                            time.sleep(0.5)
+                if not part:
+                    speech_cache.cleanup(base, protect=wav)
         if job.stopped.is_set():
             raise _Stopped()
         if p["route"] == "remote":
@@ -688,6 +800,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             _note(job, "Transcribing with {:s} ({:s})".format(p["model"], label))
 
             def progress(n: int, m: int, where: str) -> None:
+                touch()
                 if m > 1:
                     _note(job, "Transcribing {:s} with {:s} ({:s})".format(where, p["model"], label),
                           (n - 1) / float(m), "piece {:d} of {:d}".format(n, m))
@@ -721,60 +834,80 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             job.error = STOPPED
     finally:
         job.seconds = time.monotonic() - job.t0
-        if part:
-            try:
-                os.remove(part)         # a half-written read is never kept
-            except OSError:
-                pass
-        with _jobs_lock:
-            if skey:
-                left = _sound_users.get(skey, 1) - 1
-                if left > 0:
-                    _sound_users[skey] = left
-                else:
-                    _sound_users.pop(skey, None)
-            else:
-                left = 0
-        if base is not None and wav and os.path.isfile(wav):
-            if left > 0:
-                pass                                        # another job still reads it
-            elif done:
-                speech_cache.drop(base, skey, store)        # the transcript is stored: the sound isn't needed
-            elif not job.stopped.is_set() and job.error != STOPPED:
-                pieces = store.count() if store is not None else 0
-                job.kept = "the sound is kept{:s}".format(
-                    " and {:d} finished piece{:s}".format(pieces, "" if pieces == 1 else "s") if pieces else "")
-            else:
-                speech_cache.drop(base, skey, store)        # a Stop saves nothing
-        if base is not None:
-            try:
-                speech_cache.cleanup(base, protect=wav if job.kept else None)
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
+        stopped = job.stopped.is_set() or job.error in (STOPPED, whisper_manager.STOPPED)
+        try:
+            if base is not None:
+                if marker is not None:
+                    try:
+                        os.remove(marker)
+                    except OSError:
+                        pass
+                busy = bool(skey) and speech_cache.others_using(base, skey, tag)
+                keep_it = not done and not stopped and not busy
+                if part and os.path.isfile(part):
+                    if part_complete and not done and not stopped and keeping:
+                        try:
+                            speech_cache.keep(base, skey, part)         # a finished read is never thrown away
+                            wav, part = str(speech_cache.wav_path(base, skey)), ""
+                        except OSError:
+                            part = ""                                   # left where it is: still the user's read
+                    else:
+                        os.remove(part)
+                if wav and os.path.isfile(wav):
+                    if busy:
+                        pass                                            # another job (or window) still uses it
+                    elif done or stopped or not keeping:
+                        speech_cache.drop(base, skey, store)
+                    if not keeping:
+                        try:
+                            os.remove(wav)
+                        except OSError:
+                            pass
+                elif (done or stopped) and store is not None and not busy:
+                    store.clear()
+                if keep_it:
+                    pieces = store.count() if store is not None else 0
+                    sound = bool(wav) and keeping and os.path.isfile(wav) and wav == str(speech_cache.wav_path(base, skey))
+                    job.kept = _kept_text(base, pieces, sound)
+                elif done and store is not None and not busy:
+                    store.clear()
+                speech_cache.cleanup(base, protect=wav if job.kept and wav else None)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
         job.done.set()
 
 
 def failure_message(name: str, error: str, kept: str = "") -> str:
     """What the artist reads when a transcription failed (#693): what went wrong and what to do first, the
-    detail (a log's lines) last.  *error*: the cause; *kept*: what the failed try left for the next one."""
+    detail (the newest lines of a log) last.  *error*: the cause; *kept*: what the failed try left for the
+    next one (:func:`_kept_text`)."""
     lines = [ln.strip() for ln in str(error or "").strip().splitlines() if ln.strip()]
     head = (lines[0] if lines else "no result").rstrip(".:")
     low = head.lower()
-    died = "whisper-server" not in low and any(k in low for k in ("winerror", "urlopen", "connection", "timed out"))
+    died = "whisper-server" not in low and any(k in low for k in _CONNECTION_LOST)
     if died:
         head = "The speech server stopped answering ({:s})".format(head)       # a socket's own words alone say little
         todo = "Try again: the speech server is started again by itself."
+    elif "still loading the speech model" in low:
+        todo = ("The speech model did not finish loading in {:d} minutes: the disk or the graphics card may be busy; "
+                "try again.".format(int(whisper_manager.READY_HARD_CAP // 60)))
     elif "whisper-server" in low or "speech server" in low or "speech model" in low:
         todo = ("Check that the speech model and server are downloaded (Preferences > Add-ons > Coworker > Speech), "
                 "then try again.")
     elif "could not read the sound" in low or "has no sound" in low:
         todo = "Check that the file has an audio track, or use a WAV, FLAC or MP3 of it."
+    elif "could not write the sound" in low:
+        todo = "Make room on that drive, then try again."
     else:
         todo = "Try again."
     if kept:
-        todo += " Nothing is lost: {:s}, so the next try carries on from there.".format(kept)
-    detail = " Detail: " + " | ".join(lines[1:6]) if len(lines) > 1 else ""
+        todo += " Nothing is lost: {:s}. The next try carries on from there.".format(kept)
+    detail = " Detail: " + " | ".join(lines[1:][-5:]) if len(lines) > 1 else ""
     return "Transcribing '{:s}' failed: {:s}. What to do: {:s}{:s}".format(name, head, todo, detail)
+
+
+_CONNECTION_LOST = ("10053", "10054", "10060", "10061", "urlopen error", "forcibly closed", "connection reset",
+                    "connection refused", "connection aborted", "remote end closed", "remotedisconnected")
 
 
 def _prefs() -> Any:

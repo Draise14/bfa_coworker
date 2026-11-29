@@ -4307,6 +4307,20 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                         proc = llm_manager.start_local_llama(model_path=existing_path)
                     else:
                         proc = llm_manager.start_local_llama()
+                    if proc is None and (llm_manager.last_start_was_busy()
+                                         or llm_manager.get_state().error == "llama-server is already running"):
+                        # Another start owns the launch (#712; it may be Preferences' Start Local LLM,
+                        # which never ends this status): follow it, stop following on Stop.
+                        while llm_manager.start_in_progress() and agent_controller._agent_state.mcp_server_running:
+                            time.sleep(0.25)
+                        if not agent_controller._agent_state.mcp_server_running:
+                            return
+                        proc = llm_manager.get_llama_process()
+                        if proc is None or proc.poll() is not None:
+                            _err = llm_manager.get_state().error or "llama-server did not start"
+                            agent_controller._agent_state.error = _err
+                            _set_chat_status("Error: " + _err)
+                            return
                     if proc is None:
                         _err = llm_manager.get_state().error or "llama-server failed to start"
                         agent_controller._agent_state.error = _err
@@ -4538,6 +4552,13 @@ class BFACW_OT_agent_restart(Operator):  # type: ignore[misc]
             # the first press's answer about the Local server (now stopped, so a second
             # look would say "was not running").
             return {"FINISHED"}
+
+        if llm_manager.start_in_progress():
+            # A Start has not launched the Local server yet (#712): stopping now would not stop it,
+            # and Restart's own start would be a second one. Nothing is stopped; the status stays.
+            self.report({"WARNING"}, "Coworker is still starting: wait until it says Loading model or "
+                                     "Connected, then press Restart Coworker")
+            return {"CANCELLED"}
 
         # What ran before, so the start brings back exactly that (#564).
         _restart_state["local_was_running"] = _local_server_running()

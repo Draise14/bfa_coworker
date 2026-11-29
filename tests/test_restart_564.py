@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import types
 import unittest
 from pathlib import Path
@@ -128,6 +129,9 @@ class _FakeLlm(types.ModuleType):
 
     def get_llama_process(self):
         return self.proc
+
+    def start_in_progress(self) -> bool:      # #712: no launch is under way in these tests
+        return False
 
     def get_state(self):
         return types.SimpleNamespace(is_running=self.proc is not None and self.proc.poll() is None, error="",
@@ -240,7 +244,7 @@ class _Blender:
             "bpy": bpy, "Operator": object,
             "BoolProperty": lambda **kw: dict(kw, _prop="bool"),
             "agent_controller": self.ac, "llm_manager": self.llm, "mcp_to_blender_server": self.bridge,
-            "effective_ports": self.shared.effective_ports, "os": os, "re": re,
+            "effective_ports": self.shared.effective_ports, "os": os, "re": re, "time": time,
             "threading": types.SimpleNamespace(Thread=_SyncThread),
             "_acp": None, "_sync_prefs_to_config": _sync,
             "_restore_chat_history": lambda: None,

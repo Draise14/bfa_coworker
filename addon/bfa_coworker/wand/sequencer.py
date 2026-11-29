@@ -88,6 +88,7 @@ from .. import short_plan
 from . import cut_plan, icons, silences
 from .scene import poll as _sequencer_poll, sequencer_scene
 from .spec import OperatorSpec, Param, Place, agent_line
+from ..wand_progress import WandProgress, about_text as _estimate_text, video_panel_lines
 
 CATEGORY = "Coworker"
 PANEL = "Video"
@@ -635,6 +636,8 @@ def _retimed_notes(names: list[str]) -> list[str]:
 
 
 def _status(context: Any, text: str | None) -> None:
+    from ..wand_progress import StatusBar
+    StatusBar.note_other(text)          # #694: the shared progress lines know this text is not theirs to clear
     try:
         context.workspace.status_text_set(text)
     except (AttributeError, RuntimeError):
@@ -1446,6 +1449,48 @@ def move_frames(scene: Any, first: int, end: int, to: int, what: str = "Edit by 
 
 # -- the operator ------------------------------------------------------------------
 
+# -- the notice before Speed Up holds the window (#694) -----------------------------------
+# Speed Up retimes one piece per silence per movie or sound strip with Blender's own retiming tools, in one block that holds
+# the window.  Estimate: seconds = pieces * (PER_STRIP * strips in the edit + PER_PIECE * pieces), at least 1.  The cost of
+# a piece grows with the strips in the edit and with the pieces already made.  Fitted (rounded up, so it is on the long side)
+# on six runs of Bforartists 5.2.3 on one generated 10-minute clip: pieces / strips / measured s -> estimate s:
+# 884/2/24.4 -> 25, 520/2/4.9 -> 9, 520/2002/18.4 -> 29, 884/1502/49.0 -> 52, 884/802/41.7 -> 39, 884/302/34.7 -> 30
+# (within 6 to 12% on the four big ones, about twice too long on the two smaller).  Nothing here is measured on the real
+# episode, where 469 pieces took 54 s: the formula gives that for about 4,800 strips in the edit, a number nobody has counted.
+SPEED_PER_STRIP_S = 2.0e-5
+SPEED_PER_PIECE_S = 3.2e-5
+_SPEED_PROGRESS = WandProgress("Speed Up", "", video_panel=True)
+_SPEED_PENDING: dict[str, Any] = {"on": False, "token": None}
+
+
+@getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda fn: fn)
+def _speed_on_load(*_args: Any) -> None:
+    """A file is loading: a Speed Up that was about to start must not start in the next file, and its line ends."""
+    _SPEED_PENDING.update(on=False, token=None)
+    _SPEED_PROGRESS.reset()
+
+
+def speed_up_estimate(pieces: int, strips: int) -> float:
+    """About how many seconds the Speed Up block holds the window for *pieces* retimed pieces in an edit of *strips* (at
+    least 1)."""
+    pieces, strips = max(0, pieces), max(0, strips)
+    return max(1.0, pieces * (SPEED_PER_STRIP_S * strips + SPEED_PER_PIECE_S * pieces))
+
+
+def speed_up_notice(cuts: int, members: int, strips: int) -> tuple[int, str]:
+    """``(pieces, the sentence)`` for Speed Up over *cuts* silences with *members* movie or sound strips in an edit of
+    *strips*: "retiming 469 pieces. The window will not respond for about 50 s"."""
+    pieces = cuts * max(1, members)
+    return pieces, "retiming {:d} piece{:s}. The window will not respond for {:s}".format(
+        pieces, "" if pieces == 1 else "s", _estimate_text(speed_up_estimate(pieces, strips)))
+
+
+def _members_and_strips(scene: Any) -> tuple[int, int]:
+    editor = scene.sequence_editor
+    every = list(_level(editor)[0]) if editor is not None else []
+    return sum(1 for s in every if s.type in ("MOVIE", "SOUND")), len(every)
+
+
 def _prop(name: str, kind: Any, **extra: Any) -> Any:
     p = SPEC.param(name)
     kwargs = {"name": p.label, "description": p.description, "default": p.default}
@@ -1479,6 +1524,12 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     min_keep: _prop("min_keep", FloatProperty, min=0.0, max=10.0, precision=2)  # type: ignore[valid-type]
     ripple: _prop("ripple", BoolProperty)  # type: ignore[valid-type]
     update_scene_end: _prop("update_scene_end", BoolProperty)  # type: ignore[valid-type]
+    from_dialog: BoolProperty(  # type: ignore[valid-type]
+        name="From Dialog", default=False, options={"SKIP_SAVE", "HIDDEN"},
+        description="Started from the dialog by the user (a script, the redo panel and the agent run in one go)")
+    notified: BoolProperty(  # type: ignore[valid-type]
+        name="Notified", default=False, options={"SKIP_SAVE", "HIDDEN"},
+        description="Speed Up said it will hold the window and is now running (set by Speed Up itself)")
 
     @classmethod
     def poll(cls, context):
@@ -1509,6 +1560,7 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     def invoke(self, context, _event):
         if self._prepare(context) is None:
             return {"CANCELLED"}
+        self.from_dialog = True              # the user is at the dialog: Speed Up may announce itself before it holds the window
         wm = context.window_manager
         return wm.invoke_props_dialog(self, width=360, title=SPEC.label, confirm_text=SPEC.label)
 
@@ -1539,6 +1591,9 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
                 len(cuts), "" if len(cuts) == 1 else "s", silences.format_duration(silences.removed_frames(cuts) / fps),
                 silences.format_duration(sum(lengths) / fps), factor, strips).strip(), icon="INFO")
             box.label(text="Picture and sound together; the sound keeps its pitch", icon="SPEAKER")
+            members, strips = _members_and_strips(_scene(_context))
+            box.label(text="The window will not respond for {:s} while it retimes".format(
+                _estimate_text(speed_up_estimate(len(cuts) * max(1, members), strips))), icon="TIME")
         elif cuts:
             box.label(text="{:s} {:s}".format(silences.summary(len(cuts), silences.removed_frames(cuts), fps),
                                               strips).strip(), icon="INFO")
@@ -1548,9 +1603,65 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
             box.label(text="{:d} sound{:s} quiet all through: not listened to".format(
                 len(quiet), "" if len(quiet) == 1 else "s"), icon="ERROR")
 
+    def _announce(self, context) -> bool:
+        """Speed Up holds the window for as long as the retiming takes: say so first (status bar and report), let the
+        window draw it, and start the work on the next timer tick.  ``False``: no window to tell (a script): go on."""
+        if _SPEED_PENDING["on"] or _SPEED_PROGRESS.running:
+            self.report({"WARNING"}, "Speed Up is already running")
+            return True
+        scene = _scene(context)
+        infos = _PREVIEW.get("groups") or []
+        cuts = _common(infos, _PREVIEW.get("blocked") or [], self._settings())[0] if infos else []
+        members, strips = _members_and_strips(scene)
+        pieces, text = speed_up_notice(len(cuts), members, strips) if cuts else (
+            0, "retiming. The window will not respond until it is done")
+        _SPEED_PROGRESS.begin(text, seconds=False)
+        _SPEED_PROGRESS.refresh()
+        self.report({"INFO"}, "Speed Up: " + text)
+        keep = dict(mode=self.mode, speed=self.speed, threshold_db=self.threshold_db, min_silence=self.min_silence,
+                    padding=self.padding, min_keep=self.min_keep, ripple=self.ripple,
+                    update_scene_end=self.update_scene_end, notified=True)
+        where = dict(window=context.window, area=getattr(context, "area", None), region=getattr(context, "region", None))
+        token, scene_name = object(), scene.name
+        _SPEED_PENDING.update(on=True, token=token)
+
+        def go() -> None:
+            if _SPEED_PENDING["token"] is not token:         # a file was loaded meanwhile: the line was ended there
+                return None
+            _SPEED_PENDING.update(on=False, token=None)
+            try:
+                if where["window"] not in list(bpy.context.window_manager.windows):
+                    raise RuntimeError("the window is gone")
+                with bpy.context.temp_override(**{k: v for k, v in where.items() if v is not None}):
+                    if getattr(_scene(bpy.context), "name", None) != scene_name:
+                        raise RuntimeError("the Sequencer now shows another scene")
+                    result = bpy.ops.coworker.sequencer_remove_silences("EXEC_DEFAULT", **keep)
+                    if "FINISHED" in result:
+                        # an operator run from a timer pushes no undo step of its own (live check, Bforartists 5.2.3: the
+                        # history held only "Original"): one step, as the dialog's run has, so one Ctrl+Z takes it back
+                        _push_undo("Remove Silences")
+            except Exception as ex:  # pylint: disable=broad-exception-caught
+                print("[Coworker] Speed Up did not start: {!s}".format(ex))
+                _SPEED_PROGRESS.finish("stopped after {elapsed}: it did not start (" + str(ex).replace("{", "(").replace("}", ")") + "), nothing was changed")
+            return None
+        bpy.app.timers.register(go, first_interval=0.15)      # one redraw passes before the block starts
+        return True
+
     def execute(self, context):
-        out = remove_silences(_scene(context), self._settings(), None, self.ripple, self.update_scene_end,
-                              context=context, mode=self.mode, speed=float(self.speed))
+        from_dialog, self.from_dialog = bool(self.from_dialog), False       # said once; a redo or a repeat runs in one go
+        if (self.mode == "SPEED" and from_dialog and not self.notified and getattr(context, "window", None) is not None
+                and self._announce(context)):
+            return {"CANCELLED"}                 # nothing is changed yet; the work starts on the next tick
+        try:
+            out = remove_silences(_scene(context), self._settings(), None, self.ripple, self.update_scene_end,
+                                  context=context, mode=self.mode, speed=float(self.speed))
+        except Exception:
+            if self.notified:
+                _SPEED_PROGRESS.finish("stopped after {elapsed}: it failed")
+            raise
+        if self.notified:
+            _SPEED_PROGRESS.finish("done in {elapsed}" if out["status"] == "ok" else
+                                   "ended after {elapsed}: nothing was sped up, see the report")
         for text in out.get("problems", []) + out.get("notes", []):
             self.report({"WARNING"}, text)
         status = out["status"]
@@ -1760,6 +1871,38 @@ class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
         col.scale_y = 1.4
         for entry in _entries():
             entry.draw(col, as_icon=False)
+        _draw_progress_box(self.layout, context)
+
+
+PROGRESS_LINES = 3          # the box under the buttons is always this tall, so nothing below it moves
+
+
+def _label_lines(col: Any, lines: list[str]) -> None:
+    for line in lines:
+        col.label(text=line)
+
+
+def _draw_progress_box(layout: Any, context: Any) -> None:
+    """The progress line of the wands that run now and have no panel of their own (Make Chapters, Follow Subject, Speed Up):
+    the same text the status bar shows (#694), in a box of a fixed height (a quiet "Idle" when nothing runs) so the panels
+    below do not jump as the text changes."""
+    import textwrap
+    from ..shared import icon as safe_icon
+    lines = video_panel_lines()
+    region = getattr(context, "region", None)
+    width = max(16, int((region.width - 64) / 7)) if region else 40
+    wrapped = [w for text in lines for w in (textwrap.wrap(text, width) or [""])]
+    if len(wrapped) > PROGRESS_LINES:
+        wrapped = wrapped[:PROGRESS_LINES]
+        wrapped[-1] = wrapped[-1][:max(1, width - 3)] + "..."
+    wrapped += [""] * (PROGRESS_LINES - len(wrapped))
+    box = layout.box()
+    head = box.row()
+    head.active = bool(lines)
+    head.label(text="Working" if lines else "Idle", icon=safe_icon("SORTTIME"))
+    col = box.column(align=True)
+    col.scale_y = 0.85
+    _label_lines(col, wrapped)
 
 
 def _draw_strip_menu(self: Any, context: Any) -> None:
@@ -1795,6 +1938,9 @@ _HOOKED: list[tuple[Any, Callable]] = []
 
 
 def register() -> None:
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    if handlers is not None and _speed_on_load not in handlers:
+        handlers.append(_speed_on_load)
     classes = [COWORKER_OT_sequencer_remove_silences, COWORKER_PT_sequencer_sidebar]
     if _has_toolshelf_tabs():               # Bforartists only: Blender refuses a TOOLS category
         classes.append(COWORKER_PT_sequencer_toolshelf)
@@ -1810,6 +1956,10 @@ def register() -> None:
 
 
 def unregister() -> None:
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    while handlers is not None and _speed_on_load in handlers:
+        handlers.remove(_speed_on_load)
+    _speed_on_load()
     for menu, fn in _HOOKED:
         try:
             menu.remove(fn)

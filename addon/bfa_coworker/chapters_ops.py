@@ -43,6 +43,7 @@ from bpy.types import Operator  # pylint: disable=import-error
 from . import chapters as ch
 from . import scene_reader_ops
 from .shared import icon as safe_icon
+from .wand_progress import WandProgress
 from .wand import scene as _seq
 from .wand import sequencer as _wand
 from .wand.spec import agent_line
@@ -119,6 +120,11 @@ def _idle_job() -> dict[str, Any]:
 
 
 _JOB: dict[str, Any] = _idle_job()
+# #694: the one line the status bar and the Video panel show while the chapters are made ("Make Chapters: reading part
+# 2 of 4, 14 s. Esc stops.").  The wand has no panel of its own (it starts from a dialog that closes), so
+# the Sequencer's Video panel (where its button is) draws the same line under the buttons while it runs, and the status
+# bar carries it; reopening Make Chapters shows it again with the Stop button.
+_PROGRESS = WandProgress("Make Chapters", "Stop: reopen Make Chapters.", video_panel=True)
 
 
 def _reset_job() -> None:
@@ -130,6 +136,7 @@ def _reset_job() -> None:
     new["id"] = int(_JOB["id"]) + 1
     _JOB.clear()
     _JOB.update(new)
+    _PROGRESS.reset()
 
 
 def _clear_dead_job() -> None:
@@ -138,15 +145,6 @@ def _clear_dead_job() -> None:
     thread = _JOB["thread"]
     if _JOB["running"] and (thread is None or not thread.is_alive()):
         _reset_job()
-
-
-def _status(text: str | None) -> None:
-    wm = bpy.context.window_manager
-    for win in wm.windows if wm else ():
-        try:
-            win.workspace.status_text_set(text)
-        except (AttributeError, RuntimeError):
-            pass
 
 
 def _redraw() -> None:
@@ -162,17 +160,20 @@ def finish() -> tuple[set[str], str]:
     box = _JOB["box"] or {}
     stopped = _JOB["stop"] is not None and _JOB["stop"].is_set()
     _JOB.update(running=False, thread=None, progress="")
-    _status(None)
     scene = bpy.data.scenes.get(_JOB["scene"])
     if scene is None:
+        _PROGRESS.finish("the scene is gone: nothing was written")
         return {'WARNING'}, "The scene is gone: nothing was written"
     fps = _wand._fps(scene)       # pylint: disable=protected-access
     if stopped:
         _JOB.update(message="Stopped: nothing was written", level="warn")
+        _PROGRESS.finish("stopped after {elapsed}: nothing was written")
     elif box.get("error"):
         _JOB.update(message=box["error"], level="error")
+        _PROGRESS.finish("stopped after {elapsed}: the search failed")
     elif "result" not in box:
         _JOB.update(message="The search ended without an answer. Try Make Chapters again.", level="error")
+        _PROGRESS.finish("stopped after {elapsed}: no answer")
     else:
         out = box["result"]
         notes = " ".join(out["report"].get("messages") or [])
@@ -187,8 +188,11 @@ def finish() -> tuple[set[str], str]:
                 pass
             line = _report_text(out["chapters"], info, fps, scene.frame_start, copied)
             _JOB.update(message=(line + ". " + notes).strip() if notes else line, level="ok")
+            _PROGRESS.finish("done in {{elapsed}}: {:d} chapter{:s} on the timeline".format(
+                len(out["chapters"]), "" if len(out["chapters"]) == 1 else "s"))
         else:
             _JOB.update(message=notes or "No chapters were made.", level="warn")
+            _PROGRESS.finish("done in {elapsed}: no chapters were made")
     _redraw()
     return {"ok": {'INFO'}, "warn": {'WARNING'}}.get(_JOB["level"], {'ERROR'}), _JOB["message"]
 
@@ -199,7 +203,7 @@ def _job_tick() -> float | None:
         return None
     thread = _JOB["thread"]
     if thread is not None and thread.is_alive():
-        _status("Make Chapters: " + (_JOB["progress"] or "working..."))
+        _PROGRESS.refresh()
         return TICK
     finish()
     return None
@@ -209,6 +213,7 @@ def _work(box: dict[str, Any], asker: Any, opts: dict[str, Any], stop: Any, job_
     def progress(text: Any) -> None:
         if _JOB["id"] == job_id:           # a worker from a job that was reset must not write into the next one
             _JOB["progress"] = str(text)
+            _PROGRESS.step(str(text))
     try:
         box["result"] = ch.find_chapters(
             box["sentences"], opts["fps"], opts["frame_start"], opts["end_frame"], asker, count=opts["count"],
@@ -247,6 +252,8 @@ def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
     thread = threading.Thread(target=_work, args=(box, asker, opts, stop, job_id), name="bfacw-chapters", daemon=True)
     _JOB.update(running=True, progress="Reading the transcript...", stop=stop, thread=thread, id=job_id,
                 scene=scene.name, box=box, message="", level="ok")
+    _PROGRESS.hint = "Stop: reopen Make Chapters."
+    _PROGRESS.begin("reading the transcript")
     thread.start()
     return ""
 
@@ -286,7 +293,8 @@ def _draw_dialog(layout: Any, op: Any) -> None:
 
 def _draw_progress(layout: Any) -> None:
     box = layout.box()
-    box.label(text=_JOB["progress"] or "Working...", icon=safe_icon("SORTTIME"))
+    box.label(text="Making chapters", icon=safe_icon("SORTTIME"))
+    _wrapped(box, _PROGRESS.line() or _JOB["progress"] or "Working...", 56)
     box.operator("bfacw.make_chapters_stop", icon=safe_icon("CANCEL"))
 
 
@@ -354,6 +362,7 @@ class BFACW_OT_make_chapters_watch(Operator):
         wm = context.window_manager
         self._timer = wm.event_timer_add(TICK, window=context.window)
         wm.modal_handler_add(self)
+        _PROGRESS.hint = "Esc stops."            # this watcher takes Esc (only while the chapters are made)
         return {'RUNNING_MODAL'}
 
     def _end(self, context: Any) -> None:
@@ -368,12 +377,13 @@ class BFACW_OT_make_chapters_watch(Operator):
         if event.type == 'ESC' and _JOB["stop"] is not None:
             _JOB["stop"].set()
             _JOB["progress"] = "Stopping after the current request..."
+            _PROGRESS.step("stopping after this request")
             return {'RUNNING_MODAL'}
         if event.type != 'TIMER':
             return {'PASS_THROUGH'}
         thread = _JOB["thread"]
         if thread is not None and thread.is_alive():
-            _status("Make Chapters: {:s} (Esc stops)".format(_JOB["progress"] or "working..."))
+            _PROGRESS.refresh()
             return {'PASS_THROUGH'}
         self._end(context)
         level, line = finish()
@@ -399,6 +409,7 @@ class BFACW_OT_make_chapters_stop(Operator):
                 _clear_dead_job()           # nobody is left to take the answer: forget the job
             else:
                 _JOB["progress"] = "Stopping after the current request..."
+                _PROGRESS.step("stopping after this request")
         return {'FINISHED'}
 
 

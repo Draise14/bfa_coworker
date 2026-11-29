@@ -595,6 +595,60 @@ class TestOperators(unittest.TestCase):
         self.assertIsNone(self.ops._job_tick())
         self.assertFalse(self.ops._JOB["running"])
 
+    def test_the_line_counts_the_parts_and_the_seconds_and_the_done_line_comes_once(self):
+        """#694: one line for the status bar and the panel: part N of M, seconds that move, a plain done line once."""
+        shown, gate, mid = [], threading.Event(), threading.Event()
+        clock = [100.0]
+        self.ops._PROGRESS.clock = lambda: clock[0]
+        self.ops._PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                        show_for=lambda t, s=0, owner=None: shown.append("DONE " + t))
+        self.addCleanup(setattr, self.ops._PROGRESS, "sink", None)
+
+        def finder(sentences, fps, ask, progress=None, **kw):
+            progress("Reading part 2 of 4")
+            mid.set()
+            gate.wait(5)
+            progress("Ranking 6 pieces")
+            return {"picks": [], "report": {"messages": []}}
+        self._start_find(finder)
+        self.assertTrue(mid.wait(5))
+        self.assertEqual(self.ops._PROGRESS.line(), "Find Highlights: reading part 2 of 4, 0 s. Stop: Highlights panel.")
+        clock[0] += 14
+        self.ops._job_tick()
+        self.assertEqual(shown[-1], "Find Highlights: reading part 2 of 4, 14 s. Stop: Highlights panel.")
+        gate.set()
+        self.ops._JOB["thread"].join(5)
+        self.ops._job_tick()
+        done = [s for s in shown if s and s.startswith("DONE")]
+        self.assertEqual(done, ["DONE Find Highlights: done in 14 s: no picks."])
+        self.ops._job_tick()
+        self.assertEqual(len([s for s in shown if s and s.startswith("DONE")]), 1)       # reported once
+        self.assertEqual(self.ops._PROGRESS.line(), "")
+
+    def test_the_progress_text_is_always_three_lines_so_the_picks_below_do_not_jump(self):
+        labels = []
+        col = types.SimpleNamespace(scale_y=1, label=lambda text="", **k: labels.append(text))
+        layout = types.SimpleNamespace(column=lambda **k: col)
+        for text in ("Find Highlights: reading part 2 of 4, 14 s. Stop: Highlights panel.", "x", "word " * 80):
+            del labels[:]
+            self.ops._wrapped(layout, text, 30, "SORTTIME", lines=3)
+            self.assertEqual(len(labels), 3, text)
+
+    def test_a_second_start_is_refused_in_one_line_and_a_file_load_ends_the_line(self):
+        gate = threading.Event()
+        shown = []
+        self.ops._PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                        show_for=lambda t, s=0, owner=None: shown.append(t))
+        self.addCleanup(setattr, self.ops._PROGRESS, "sink", None)
+        op = self._start_find(lambda sentences, fps, ask, **kw: gate.wait(5) and {"picks": [], "report": {}})
+        self.ops._PROGRESS.refresh()
+        self.assertEqual(op.execute(self.ctx), {'CANCELLED'})
+        self.assertEqual(op.reports[-1][1], "A search is already running: Stop it first")
+        self.ops._on_load()
+        self.assertEqual(self.ops._PROGRESS.line(), "")
+        self.assertIsNone(shown[-1])                       # the status bar was cleared
+        gate.set()
+
     def test_unregister_and_a_file_load_forget_a_running_search(self):
         gate = threading.Event()
         self._start_find(lambda sentences, fps, ask, progress=None, **kw: (progress("old"), gate.wait(5),

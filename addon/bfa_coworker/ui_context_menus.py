@@ -32,6 +32,7 @@ __all__ = (
     "unregister",
 )
 
+import json
 import time
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -40,6 +41,7 @@ import bpy  # pylint: disable=import-error
 from bpy.props import BoolProperty, StringProperty  # pylint: disable=import-error
 from bpy.types import Operator  # pylint: disable=import-error
 from .wand.spec import needs_agent_line
+from .wand_progress import WandProgress
 
 _VALUE_CHARS = 200
 
@@ -403,19 +405,63 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
         name = prefs.bl_rna.properties["translate_language"].enum_items[prefs.translate_language].name
         source = ("" if prefs.translate_from == "auto"
                   else prefs.bl_rna.properties["translate_from"].enum_items[prefs.translate_from].name)
+        if _PENDING:                    # #694: one at a time, said in one line; one whose chat turn has ended is replaced
+            try:
+                busy = bool(_thread_state(_PENDING.get("editor", "")).is_thinking)
+            except Exception:  # pylint: disable=broad-exception-caught
+                busy = True
+            if busy:
+                self.report({'WARNING'}, "A translation is already waiting for the model's answer")
+                return {'CANCELLED'}
+            _PENDING.clear()
+            _PROGRESS.reset()
         editor = _editor_kind(context)
         history = agent_controller_history(editor)
         if not _ask(context, translate_text(self.path, self.current, name, self.what, source), "ASK"):
             return {'CANCELLED'}
         _PENDING.update(path=self.path, span=self.span, seen=len(history), since=time.time(), editor=editor)
+        _progress_begin(self.path)
         if not bpy.app.timers.is_registered(_apply_when_answered):
-            bpy.app.timers.register(_apply_when_answered, first_interval=0.5)
+            # persistent: a file load must not drop the timer and leave the translation waiting for good
+            bpy.app.timers.register(_apply_when_answered, first_interval=0.5, persistent=True)
         self.report({'INFO'}, "Translating into {:s} -- it is written in when the answer comes".format(name))
         return {'FINISHED'}
 
 
 # The translation waiting for its answer: written in by Coworker, not by the agent.
 _PENDING: dict[str, Any] = {}
+# #694: the line the status bar shows while the model answers ("Translate Captions: waiting for the model to translate
+# 27 captions, 14 s.").  The model answers once for all the lines (no batches yet), so there is no "N of M" to count; the
+# seconds move.  The translation has no panel of its own (it is a right-click entry), so the status bar carries it.
+_PROGRESS = WandProgress("Translate")
+IDLE_GRACE_S = 15.0        # how long a Translate waits after its chat turn has ended with no answer
+
+
+def _progress_begin(path: str) -> None:
+    """Start the line: "Translate Captions" for many captions at once (its path names them), else "Translate"."""
+    try:
+        from . import captions
+        prefix = captions.TRANSLATE_PREFIX
+    except ImportError:
+        prefix = "no-such-prefix:"
+    what = "the text"
+    _PROGRESS.tool = "Translate"
+    if path.startswith(prefix):
+        _PROGRESS.tool = "Translate Captions"
+        try:
+            count = len(json.loads(path[len(prefix):]).get("strips") or [])
+        except (ValueError, AttributeError):
+            count = 0
+        what = "{:d} caption{:s}".format(count, "" if count == 1 else "s") if count else "the captions"
+    _PROGRESS.begin("waiting for the model to translate " + what)
+    _PROGRESS.refresh()
+
+
+@getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda fn: fn)
+def _forget_pending(*_args: Any) -> None:
+    """A file is loading (or the add-on is going): the translation waiting for an answer belongs to the old file."""
+    _PENDING.clear()
+    _PROGRESS.reset()
 
 
 def _thread_state(editor: str = "", create: bool = False) -> Any:
@@ -439,18 +485,32 @@ def _apply_when_answered() -> float | None:
     reply = next((m.get("content") or "" for m in reversed(history[_PENDING["seen"]:])
                   if m.get("role") == "assistant" and (m.get("content") or "").strip()), "")
     if state.is_thinking or not reply:          # the turn still runs, or hasn't answered yet
+        if state.is_thinking:
+            _PENDING.pop("idle", None)
+        else:                                       # the chat turn has ended and left no answer: a short grace, then say so
+            _PENDING.setdefault("idle", time.time())
+            if time.time() - _PENDING["idle"] > IDLE_GRACE_S:
+                _PENDING.clear()
+                print("[Coworker] " + _PROGRESS.finish("stopped after {elapsed}: the chat turn ended without an answer"))
+                return None
         if time.time() - _PENDING["since"] > 600:       # no answer in 10 minutes: give up
             _PENDING.clear()
+            print("[Coworker] " + _PROGRESS.finish("gave up after {elapsed}: the model gave no answer"))
             return None
+        _PROGRESS.refresh()
         return 0.5
     pending = dict(_PENDING)
     _PENDING.clear()
     text = clean_reply(reply)
+    done = "the model's answer was empty: nothing was written"
     if text:
         try:
             apply_translation(pending["path"], pending["span"], text)
+            done = "done in {elapsed}: the translation is written in"
         except Exception as ex:  # pylint: disable=broad-exception-caught
             print("[Coworker] Translate: couldn't write the translation in: {!s}".format(ex))
+            done = "stopped after {elapsed}: the translation could not be written in"
+    print("[Coworker] " + _PROGRESS.finish(done))
     return None
 
 
@@ -691,6 +751,9 @@ _THING_MENUS = (
 def register() -> None:
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    if handlers is not None and _forget_pending not in handlers:
+        handlers.append(_forget_pending)
     if _explain_entry not in BUTTON_ENTRIES:
         BUTTON_ENTRIES.insert(0, _explain_entry)
     if _translate_entry not in BUTTON_ENTRIES:
@@ -714,6 +777,13 @@ def register() -> None:
 
 
 def unregister() -> None:
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    while handlers is not None and _forget_pending in handlers:
+        handlers.remove(_forget_pending)
+    timers = getattr(getattr(bpy, "app", None), "timers", None)
+    if timers is not None and timers.is_registered(_apply_when_answered):
+        timers.unregister(_apply_when_answered)
+    _forget_pending()
     for menu, fn in _HOOKED:
         try:
             menu.remove(fn)

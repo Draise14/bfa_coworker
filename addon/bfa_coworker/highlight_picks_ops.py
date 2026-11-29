@@ -48,6 +48,7 @@ from . import coworker_api
 from . import highlight_picks as hp
 from . import scene_reader_ops
 from .shared import icon as safe_icon
+from .wand_progress import WandProgress
 from .wand import scene as _seq
 from .wand import sequencer as _wand
 from .wand.spec import agent_line
@@ -188,6 +189,10 @@ def _idle_job() -> dict[str, Any]:
 
 
 _JOB: dict[str, Any] = _idle_job()
+# #694: the one line the status bar and the panel show while the search runs ("Find Highlights: reading part 2 of 4,
+# 14 s. Stop: Highlights panel.").  No Esc: a modal Esc takes the key for the whole window, and the search is
+# something the artist watches while doing other things; the panel's Stop does it.
+_PROGRESS = WandProgress("Find Highlights", "Stop: Highlights panel.")
 
 
 def _reset_job() -> None:
@@ -199,6 +204,7 @@ def _reset_job() -> None:
     new["id"] = int(_JOB["id"]) + 1
     _JOB.clear()
     _JOB.update(new)
+    _PROGRESS.reset()
 
 
 def _finder() -> Any:
@@ -233,18 +239,23 @@ def _job_tick() -> float | None:
     if not _JOB["running"]:
         return None
     thread = _JOB["thread"]
+    _PROGRESS.refresh()                 # the status bar; the panel draws the same line
     _redraw()
     if thread is not None and thread.is_alive():
         return TICK
     box = _JOB["box"] or {}
+    stopped = _JOB["stop"] is not None and _JOB["stop"].is_set()
     _JOB.update(running=False, thread=None, progress="")
     scene = bpy.data.scenes.get(_JOB["scene"])
     if scene is None:
+        _PROGRESS.finish("the scene is gone: nothing was kept")
         return None
     if box.get("error"):
         _JOB.update(message=box["error"], level="error")
+        _PROGRESS.finish("stopped after {elapsed}: the search failed" if not stopped else "stopped after {elapsed}")
     elif "result" not in box:
         _JOB.update(message="The search ended without an answer. Try Find Highlights again.", level="error")
+        _PROGRESS.finish("stopped after {elapsed}: no answer")
     else:
         out = box["result"]
         sentences = box["sentences"]
@@ -262,6 +273,8 @@ def _job_tick() -> float | None:
         notes = " ".join(out["report"].get("messages") or [])
         _JOB.update(report=out["report"], message=(hp.summary(store, _wand._fps(scene), scene.frame_start).splitlines()[0] + " " + notes).strip(),   # pylint: disable=protected-access
                     level="ok" if found else "warn", summary=hp.summary(store, _wand._fps(scene), scene.frame_start))   # pylint: disable=protected-access
+        _PROGRESS.finish(("stopped after {elapsed}: " if stopped else "done in {elapsed}: ")
+                         + ("{:d} pick{:s} kept".format(len(found), "" if len(found) == 1 else "s") if found else "no picks"))
     _redraw()
     return None
 
@@ -270,6 +283,7 @@ def _work(finder: Any, box: dict[str, Any], asker: Any, opts: dict[str, Any], st
     def progress(text: Any) -> None:
         if _JOB["id"] == job_id:           # a worker from a job that was reset must not write into the next one
             _JOB["progress"] = str(text)
+            _PROGRESS.step(str(text))
     try:
         box["result"] = finder.find_highlights(
             box["sentences"], opts["fps"], asker, kind=opts["kind"], max_seconds=opts["seconds"],
@@ -325,6 +339,7 @@ def start_search(scene: Any, seconds: Any, kind: str, count: int, source: str = 
                               daemon=True)
     _JOB.update(running=True, progress="Reading the transcript...", stop=stop, thread=thread, id=job_id,
                 scene=scene.name, box=box, message="", level="ok", summary="", source=source, report=None)
+    _PROGRESS.begin("reading the transcript")
     thread.start()
     if not bpy.app.timers.is_registered(_job_tick):
         # persistent: a file load must not drop the timer and leave the panel stuck on "Searching"
@@ -390,6 +405,7 @@ class BFACW_OT_highlights_stop(Operator):
         else:
             # H3 looks at the stop between requests: one already sent to the engine is waited for
             _JOB["progress"] = "Stopping after the current request..."
+            _PROGRESS.step("stopping after this request")
         return {'FINISHED'}
 
 
@@ -662,11 +678,18 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     _wrapped(box, text, 56)
 
 
-def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE") -> None:
-    """*text* in lines of at most *width* characters; the first has *icon*, the next ones continue it."""
+def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE", lines: int = 0) -> None:
+    """*text* in lines of at most *width* characters; the first has *icon*, the next ones continue it.  *lines*: always
+    this many (empty ones fill up, a longer text ends in "...") so what is drawn below does not jump as the text changes."""
     col = layout.column(align=True)
     col.scale_y = 0.85
-    for k, line in enumerate(textwrap.wrap(text, max(16, width)) or [""]):
+    rows = textwrap.wrap(text, max(16, width)) or [""]
+    if lines:
+        if len(rows) > lines:
+            rows = rows[:lines]
+            rows[-1] = rows[-1][:max(1, max(16, width) - 3)] + "..."
+        rows += [""] * (lines - len(rows))
+    for k, line in enumerate(rows):
         if k == 0 and icon != "NONE":
             col.label(text=line, icon=safe_icon(icon))
         else:
@@ -704,9 +727,9 @@ def _draw_panel(layout: Any, context: Any) -> None:
     main.scale_y = 1.4
     main.operator("bfacw.highlights_find", icon=safe_icon("VIEWZOOM"))
     if _JOB["running"]:
-        row = layout.row(align=True)
-        row.label(text=_JOB["progress"] or "Searching...", icon=safe_icon("SORTTIME"))
-        row.operator("bfacw.highlights_stop", text="Stop", icon=safe_icon("CANCEL"))
+        # the same line as the status bar (#694), wrapped so its number is never cut off; Stop under it
+        _wrapped(layout, _PROGRESS.line() or _JOB["progress"] or "Searching...", width, "SORTTIME", lines=3)
+        layout.operator("bfacw.highlights_stop", text="Stop", icon=safe_icon("CANCEL"))
     elif _JOB["message"]:
         _wrapped(layout, _JOB["message"], width, "ERROR" if _JOB["level"] != "ok" else "CHECKMARK")
     picks = store["picks"]

@@ -38,7 +38,7 @@ _BUTTON_SCOPES = (
     ("reframe.py", ("BFACW_MT_reframe",)),
     ("reframe_layouts.py", ("_layout_button", "_draw_buttons", "BFACW_MT_reframe_layout")),
     ("wand/reframe_entries.py", ("LayoutEntry", "ActionEntry")),
-    ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu")),
+    ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu", "_draw_progress_box")),      # #694 the progress box
     ("wand/icons.py", ("operator", "menu")),
     ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "_draw_dialog")),       # #614
     ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),                          # #542 Make Chapters
@@ -53,6 +53,7 @@ _HEADER_SCOPES = (
     ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),                        # #542
     ("reframe_zoom.py", ("BFACW_OT_reframe_zoom_to",)),                             # #542 the dialog's boxes
     ("level_voice_ops.py", ("_draw_dialog",)),                                      # #697
+    ("wand/sequencer.py", ("_draw_progress_box",)),                                 # #694: one header, the text lines are drawn by _label_lines
 )
 
 

@@ -696,6 +696,45 @@ class TestOps(unittest.TestCase):
         self.assertIn("Switch Coworker to Local LLM or Remote API", why)
         self.assertFalse(self.ops._JOB["running"])
 
+    def test_the_line_moves_in_the_status_bar_and_the_done_line_comes_once(self):
+        """#694: "Make Chapters: reading part N of M, S s. Esc stops." while it runs, one done line at the end."""
+        shown, release = [], threading.Event()
+        clock = [50.0]
+        self.ops._PROGRESS.clock = lambda: clock[0]
+        self.ops._PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                        show_for=lambda t, s=0, owner=None: shown.append("DONE " + t))
+        self.addCleanup(setattr, self.ops._PROGRESS, "sink", None)
+        self._start(lambda nums, k: release.wait(5) and [{"sentence": 1, "title": "Hello"}, {"sentence": 20, "title": "Tool"},
+                                                          {"sentence": 40, "title": "End"}])
+        watch = self.ops.BFACW_OT_make_chapters_watch()
+        watch.report = lambda *a: None
+        wm = types.SimpleNamespace(event_timer_add=mock.Mock(return_value=1), event_timer_remove=mock.Mock(), modal_handler_add=mock.Mock())
+        context = types.SimpleNamespace(window_manager=wm, window=object())
+        watch.invoke(context, None)
+        timer = types.SimpleNamespace(type="TIMER")
+        watch.modal(context, timer)
+        first = shown[-1]
+        self.assertRegex(first, r"^Make Chapters: reading part 1 of \d+, 0 s\. Esc stops\.$")
+        clock[0] += 3
+        watch.modal(context, timer)
+        self.assertIn(", 3 s.", shown[-1])
+        release.set()
+        self.ops._JOB["thread"].join(5)
+        with mock.patch.object(self.ops._wand, "_push_undo"):
+            watch.modal(context, timer)
+        self.assertEqual([s for s in shown if s and s.startswith("DONE")], ["DONE Make Chapters: done in 3 s: 3 chapters on the timeline."])
+        self.assertEqual(self.ops._PROGRESS.finish("again"), "")                  # once
+
+    def test_a_second_start_is_refused_in_one_line_and_a_loaded_file_clears_the_line(self):
+        release = threading.Event()
+        model, _why = self._start(lambda nums, k: release.wait(5) and [])
+        self.assertEqual(self.ops.start(self.scene, 0, 10.0, asker=model),
+                         "Chapters are already being made: reopen Make Chapters to stop them")
+        self.assertTrue(self.ops._PROGRESS.line())
+        self.ops._on_load()
+        self.assertEqual(self.ops._PROGRESS.line(), "")
+        release.set()
+
     def test_a_loaded_file_forgets_the_search(self):
         release = threading.Event()
         self._start(lambda nums, k: release.wait(5) and [])

@@ -1266,6 +1266,8 @@ def register() -> None:
     reframe_layouts.register()
     from . import reframe_zoom              # #542: Zoom To a region
     reframe_zoom.register()
+    from . import reframe_subjects          # #694: a file load ends a Follow Subject run
+    reframe_subjects.register()
 
 
 def unregister() -> None:

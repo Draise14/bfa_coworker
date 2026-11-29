@@ -3871,14 +3871,20 @@ def stopped_by_user(proc: "subprocess.Popen | None") -> bool:
 
 
 # #712: a launch is under way (from the call to the Popen, or its failure). Two launches
-# racing for the port and the graphics memory are refused: the second one gets this error.
+# racing for the port and the graphics memory are refused: the second one launches nothing.
 _launching = False
-START_BUSY_ERROR = "llama-server is already starting"
+_tls = threading.local()        # per calling thread: the last call found another launch under way
 
 
 def start_in_progress() -> bool:
     """True while a launch of ``llama-server`` is between its call and its Popen (#712)."""
     return _launching
+
+
+def last_start_was_busy() -> bool:
+    """True when this thread's last :func:`start_local_llama` was refused because another launch
+    was under way. The shared error is not touched then: it stays the owner's (#712)."""
+    return bool(getattr(_tls, "busy", False))
 
 
 def start_local_llama(
@@ -3888,14 +3894,15 @@ def start_local_llama(
 ) -> "subprocess.Popen | None":
     """Launch ``llama-server`` (see :func:`_start_local_llama`); never two launches at once (#712).
 
-    A call while another launch is under way returns ``None`` with ``START_BUSY_ERROR`` and
-    launches nothing. The mark is cleared on every way out, so a failed or stopped start
-    leaves nothing behind."""
+    A call while another launch is under way returns ``None`` and launches nothing
+    (:func:`last_start_was_busy` is then true for the calling thread). The mark is cleared on
+    every way out (launched, failed, raised), so a failed or stopped start leaves nothing behind."""
     global _launching
+    _tls.busy = False
     with _lock:
         if _launching:
             print("[Coworker] start_local_llama: another start is under way, returning None")
-            _state.error = START_BUSY_ERROR
+            _tls.busy = True
             return None
         _launching = True
     try:

@@ -10,11 +10,13 @@ second server (a crashed server's handle made Restart start one itself, #670), a
 launches raced for the port and the graphics memory.  Now
 
 1. ``llm_manager.start_local_llama`` runs one launch at a time: a call while another is
-   under way launches nothing and returns ``None`` with ``START_BUSY_ERROR``; the mark is
+   under way launches nothing, returns ``None`` and touches no shared error (``last_start_was_busy()``
+   is true for that thread only); the mark is
    cleared on every way out (success, failure, exception).
 2. Restart refuses while a launch is under way (one line, nothing stopped, status kept);
    once the server has launched (loading), Restart works as before: one stop, one start.
-3. A start that finds another start busy does not show an error: the other one ends the status.
+3. A chat Start that finds another start busy follows it (waits for the launch, then loads and
+   connects, or shows the owner's error); the owner may be a Preferences start that never ends the chat status.
 
 Stand-ins only: no llama-server, no model, no Blender.  Run with::
 
@@ -106,13 +108,32 @@ class TestOneLaunchAtATime(unittest.TestCase):
         try:
             self.assertTrue(self.m.start_in_progress())
             self.assertIsNone(self.m.start_local_llama(model_path=str(self.model)))
-            self.assertEqual(self.m.get_state().error, self.m.START_BUSY_ERROR)
+            self.assertTrue(self.m.last_start_was_busy())
         finally:
             self.gate.set()
             first.join(10)
         self.assertEqual(len(_FakePopen.made), 1)       # one server, not two
         self.assertIs(first.result[0], _FakePopen.made[0])
         self.assertFalse(self.m.start_in_progress())
+
+    def test_a_busy_call_leaves_the_owners_error_alone_and_the_flag_is_per_thread(self):
+        first = self._first_start_in_a_thread()
+        try:
+            self.m._state.error = "the owner's real error"
+            self.assertIsNone(self.m.start_local_llama(model_path=str(self.model)))
+            self.assertEqual(self.m.get_state().error, "the owner's real error")      # not replaced
+            seen: list = []
+            t = threading.Thread(target=lambda: seen.append(self.m.last_start_was_busy()))
+            t.start()
+            t.join(5)
+            self.assertEqual(seen, [False])         # another thread's flag is its own
+        finally:
+            self.gate.set()
+            first.join(10)
+        self.block = False
+        self.m.stop_local_llama()
+        self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
+        self.assertFalse(self.m.last_start_was_busy())      # cleared by the next call
 
     def test_the_mark_is_gone_after_a_launch_and_a_running_server_is_still_refused(self):
         self.block = False
@@ -139,31 +160,44 @@ class TestOneLaunchAtATime(unittest.TestCase):
         self.assertFalse(self.m.start_in_progress())
         self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
 
-    def test_a_start_stopped_before_it_launched_leaves_no_mark(self):
-        """Stop while a launch is under way: the launch ends, the mark goes, Start works again."""
+    def test_stop_before_the_launch_does_not_stop_it_but_leaves_no_mark(self):
+        """Known, tracked separately (it is so on main): Stop pressed before the launch has nothing to
+        stop, so the server still launches afterwards. What this shows: the mark is cleared at the
+        end of that launch, so Start and Restart work again."""
         first = self._first_start_in_a_thread()
-        self.m.stop_local_llama()
+        self.m.stop_local_llama()           # nothing to stop yet
         self.gate.set()
         first.join(10)
+        self.assertEqual(len(_FakePopen.made), 1)       # it launched anyway
         self.assertFalse(self.m.start_in_progress())
-        self.m.stop_local_llama()
+        self.m.stop_local_llama()           # the user's next Stop does stop it
         self.block = False
         self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
 
 
 class _Fake(_base._FakeLlm):
     """The stand-in manager of the restart tests, with the launch mark and the one-at-a-time rule."""
-    START_BUSY_ERROR = "llama-server is already starting"
 
     def __init__(self) -> None:
         super().__init__()
         self.launching = False
+        self.busy = False
+        self.owner_done = None          # called when the polling of the mark reaches its end
+        self.polls = 1
         self.error = ""
         self.double_launches = 0
         self.stops = 0
 
     def start_in_progress(self) -> bool:
+        if self.launching and self.owner_done is not None:
+            if self.polls <= 0:
+                self.launching = False
+                self.owner_done()           # the other start ends: launched, or failed
+            self.polls -= 1
         return self.launching
+
+    def last_start_was_busy(self) -> bool:
+        return self.busy
 
     def get_state(self):
         st = super().get_state()
@@ -176,8 +210,8 @@ class _Fake(_base._FakeLlm):
 
     def start_local_llama(self, model_path=None, port=None, allow_download=False):
         alive = self.proc is not None and self.proc.poll() is None
+        self.busy = self.launching
         if self.launching:
-            self.error = self.START_BUSY_ERROR
             return None
         if alive:
             self.double_launches += 1       # a second live server: what must never happen
@@ -224,6 +258,7 @@ class TestRestartDuringStart(_Case):
         self.assertEqual(b.props.chat_status, "Starting LLM backend...")   # still true
         self.assertEqual(len(b.reports), 1)                 # one line
         self.assertIn("still starting", b.reports[0][1])
+        self.assertIn("Loading model or Connected", b.reports[0][1])
         self.assertEqual(b.llm.double_launches, 0)
 
     def test_restart_pressed_twice_is_refused_twice_without_leaving_anything(self):
@@ -256,16 +291,83 @@ class TestRestartDuringStart(_Case):
         self.assertEqual(b.props.chat_status, "Connected")
         self.assertNotIn("already running", b.props.chat_status)
 
-    def test_a_start_that_finds_another_start_busy_shows_no_error(self):
-        """Start pressed while a Restart's start (or a Start) launches: the other one owns the status."""
+    def _busy_start(self, owner_done) -> _base._Blender:
+        """A chat Start while another start (a Restart's, or Preferences' Start Local LLM, which
+        never ends the chat status) is under way; *owner_done* is what that other start ends in."""
         b = self.blender("LOCAL_LLM")
+        b.ns["time"] = types.SimpleNamespace(sleep=lambda _s: None)
         b.llm.launching = True
+        b.llm.owner_done = lambda: owner_done(b)
         b.start()
         b.run_timers()
-        self.assertEqual(b.llm.starts, [])
+        return b
+
+    def test_a_busy_chat_start_follows_the_owner_and_ends_on_connected(self):
+        def launched(b):
+            b.llm.proc = _base._Proc()
+        b = self._busy_start(launched)
+        self.assertEqual(b.llm.starts, [])                  # it launched nothing itself
+        self.assertEqual(b.props.chat_status, "Connected")
+        self.assertEqual(b.llm.double_launches, 0)
+
+    def test_a_chat_start_during_a_preferences_start_ends_on_connected(self):
+        """The owner never ends the chat status (Preferences' Start Local LLM, the download bring-up)."""
+        def launched(b):
+            b.llm.proc = _base._Proc()
+        b = self._busy_start(launched)
+        self.assertNotEqual(b.props.chat_status, "Starting LLM backend...")
+        self.assertEqual(b.props.chat_status, "Connected")
+
+    def test_a_busy_chat_start_shows_the_owners_error_when_it_failed(self):
+        def failed(b):
+            b.llm.proc = None
+            b.llm.error = "llama-server not found"
+        b = self._busy_start(failed)
+        self.assertEqual(b.props.chat_status, "Error: llama-server not found")
+        self.assertEqual(b.ac._agent_state.error, "llama-server not found")
+
+    def test_a_busy_chat_start_says_so_when_the_owner_left_no_server_and_no_error(self):
+        b = self._busy_start(lambda b: setattr(b.llm, "proc", None))
+        self.assertEqual(b.props.chat_status, "Error: llama-server did not start")
+
+    def test_a_busy_chat_start_stops_following_when_Stop_is_pressed(self):
+        b = self.blender("LOCAL_LLM")
+        b.ns["time"] = types.SimpleNamespace(sleep=lambda _s: b.ns["_stop_coworker"]())
+        b.llm.launching = True
+        b.llm.polls = 10 ** 6
+        b.llm.owner_done = lambda: None
+        b.start()
+        b.run_timers()
         self.assertFalse(b.props.chat_status.startswith("Error"))
-        self.assertNotIn("already", b.props.chat_status)
-        self.assertEqual(b.props.chat_status, "Starting LLM backend...")
+        self.assertFalse(b.ac._agent_state.mcp_server_running)
+
+    def test_restart_in_the_gap_before_the_start_thread_launches_ends_on_one_server(self):
+        """The press lands after the Start button but before its thread reached the launch: not
+        refused (nothing is marked yet), but one launch only, and the status ends on Connected."""
+        b = self.blender("LOCAL_LLM")
+        b.start()
+        b.run_timers()
+        b.llm.proc.alive = False        # crashed handle
+        deferred: list = []
+
+        class _Deferred:
+            def __init__(self, target=None, daemon=None, name=None) -> None:
+                self.target = target
+
+            def start(self) -> None:
+                deferred.append(self.target)
+        b.ns["threading"] = types.SimpleNamespace(Thread=_Deferred)
+        starts = len(b.llm.starts)
+        b._run_op("BFACW_OT_agent_start", {})       # its thread is made, not yet running
+        b._run_op("BFACW_OT_agent_restart", {})     # in the gap
+        b.ns["threading"] = types.SimpleNamespace(Thread=_base._SyncThread)
+        for target in deferred:
+            target()                                # the Start thread reaches the launch
+        b.run_timers()                              # Restart's second half
+        self.assertEqual(len(b.llm.starts) - starts, 1)     # one launch
+        self.assertEqual(b.llm.double_launches, 0)
+        self.assertTrue(b.llm.proc.alive)
+        self.assertEqual(b.props.chat_status, "Connected")
 
     def test_a_start_that_finds_the_server_running_shows_no_error_either(self):
         b = self.blender("LOCAL_LLM")
@@ -286,10 +388,10 @@ class TestRestartDuringStart(_Case):
 
 class TestSource(unittest.TestCase):
 
-    def test_the_hot_file_hunks_are_the_two_guards(self):
+    def test_the_hot_file_guards_are_in_place(self):
         src = (_base._ADDON / "ui_chat.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count("start_in_progress()"), 1)
-        self.assertEqual(src.count("START_BUSY_ERROR"), 1)
+        self.assertIn("start_in_progress()", src)           # Restart's refusal and the follow loop
+        self.assertIn("last_start_was_busy()", src)
 
 
 if __name__ == "__main__":

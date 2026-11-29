@@ -374,8 +374,7 @@ class TestPlacement(unittest.TestCase):
 
     def test_blender(self):
         names, _seq = self._cycle(toolshelf_tabs=False)
-        self.assertEqual(names, ["COWORKER_OT_sequencer_remove_silences", "BFACW_OT_speed_up_run",
-                                 "COWORKER_PT_sequencer_sidebar", "BFACW_PT_wand_progress"])
+        self.assertEqual(names, ["COWORKER_OT_sequencer_remove_silences", "COWORKER_PT_sequencer_sidebar"])
 
     def test_bforartists(self):
         names, _seq = self._cycle(toolshelf_tabs=True)

@@ -29,6 +29,7 @@ __all__ = (
     "HOLD_DONE_S",
     "StatusBar",
     "WandProgress",
+    "about_text",
     "elapsed_text",
     "video_panel_lines",
 )
@@ -50,6 +51,15 @@ def elapsed_text(seconds: float) -> str:
     return "{:d} min {:02d} s".format(whole // 60, whole % 60)
 
 
+def about_text(seconds: float) -> str:
+    """"a few seconds", "about 50 s", "about 2 min": how long a block that holds the window lasts, as a person says it."""
+    if seconds < 8:
+        return "a few seconds"
+    if seconds < 100:
+        return "about {:d} s".format(int(round(seconds / 5.0)) * 5)
+    return "about {:d} min".format(int(round(seconds / 60.0)))
+
+
 def _lower_first(text: str) -> str:
     """A step starts a sentence after the tool's name: "Reading part 2" -> "reading part 2" (not for an
     all-capitals word such as "SRT")."""
@@ -59,30 +69,43 @@ def _lower_first(text: str) -> str:
     return text[:1].lower() + text[1:]
 
 
-_HOLD: dict[str, Any] = {"text": None, "until": 0.0}
+_HOLD: dict[str, Any] = {"text": None, "until": 0.0, "owner": None}
+
+
+def _holding() -> bool:
+    """A done line is still in the status bar and has some seconds left to be read."""
+    return (_HOLD["text"] is not None and time.monotonic() < _HOLD["until"]
+            and StatusBar.shown == _HOLD["text"])
 
 
 def _expire() -> float | None:
     """The persistent timer that clears the done line (only if it is still the one that was put there)."""
-    try:
-        import bpy  # pylint: disable=import-error,import-outside-toplevel
-    except ImportError:
-        return None
-    left = _HOLD["until"] - time.monotonic()
     if _HOLD["text"] is None:
         return None
+    left = _HOLD["until"] - time.monotonic()
     if left > 0:
         return min(left, 1.0)
     if StatusBar.shown == _HOLD["text"]:
         StatusBar().clear()
-    _HOLD.update(text=None)
+    _HOLD.update(text=None, owner=None)
     return None
 
 
 class StatusBar:
-    """The window's status bar (Blender and Bforartists): the same text in every window of this session."""
+    """The window's status bar (Blender and Bforartists): the same text in every window of this session.
 
-    shown: str | None = None           # what this class put there last (a class attribute: one status bar)
+    Several tools write to it (the progress lines here, the reading lines of Remove Silences and Level Voice, Auto
+    Captions): each progress line keeps to its own text.  A line is cleared only while it is still the last text
+    written (``owner``), and a done line is not overwritten by another tool's line for a few seconds."""
+
+    shown: str | None = None           # what was written last (a class attribute: one status bar)
+    owner: Any = None                  # the WandProgress that wrote it, None for any other writer
+
+    @staticmethod
+    def note_other(text: str | None) -> None:
+        """Another writer (not a progress line) set the status text: remember that it is theirs."""
+        StatusBar.shown = text
+        StatusBar.owner = None
 
     def _windows(self) -> list:
         try:
@@ -92,30 +115,38 @@ class StatusBar:
         except (ImportError, AttributeError, RuntimeError):
             return []
 
-    def _set(self, text: str | None) -> None:
+    def _set(self, text: str | None, owner: Any = None) -> None:
         for win in self._windows():
             try:
                 win.workspace.status_text_set(text)
             except (AttributeError, RuntimeError):
                 pass
-            try:                        # the Video panel and the Highlights panel show the same line: draw them again
+            try:                        # the panels show the same line: draw them again
                 for area in win.screen.areas:
                     if area.type == 'SEQUENCE_EDITOR':
                         area.tag_redraw()
             except (AttributeError, RuntimeError):
                 pass
         StatusBar.shown = text
+        StatusBar.owner = owner
 
-    def show(self, text: str) -> None:
-        self._set(text)
+    def show(self, text: str, owner: Any = None) -> bool:
+        """*text* now; ``False`` (nothing written) while another tool's done line is still being read."""
+        if owner is not None and _holding() and _HOLD["owner"] is not owner:
+            return False
+        self._set(text, owner)
+        return True
 
-    def clear(self) -> None:
-        self._set(None)
+    def clear(self, owner: Any = None) -> None:
+        """The status bar cleared; with an *owner*, only if that is whose text is in it."""
+        if owner is not None and StatusBar.owner is not owner:
+            return
+        self._set(None, None)
 
-    def show_for(self, text: str, seconds: float = HOLD_DONE_S) -> None:
+    def show_for(self, text: str, seconds: float = HOLD_DONE_S, owner: Any = None) -> None:
         """*text* now, and the status bar cleared after *seconds* (a persistent timer: a file load keeps it)."""
-        self._set(text)
-        _HOLD.update(text=text, until=time.monotonic() + seconds)
+        self._set(text, owner)
+        _HOLD.update(text=text, until=time.monotonic() + seconds, owner=owner)
         try:
             import bpy  # pylint: disable=import-error,import-outside-toplevel
             if not bpy.app.timers.is_registered(_expire):
@@ -126,7 +157,7 @@ class StatusBar:
     @staticmethod
     def forget() -> None:
         """The add-on is going: no timer left behind."""
-        _HOLD.update(text=None)
+        _HOLD.update(text=None, owner=None)
         try:
             import bpy  # pylint: disable=import-error,import-outside-toplevel
             if bpy.app.timers.is_registered(_expire):
@@ -166,14 +197,14 @@ class WandProgress:
             _VIDEO.add(self)
 
     # -- from any thread: what the tool is doing now ---------------------------------------------------
-    def begin(self, step: str = "starting") -> None:
-        """A job starts (its first step)."""
+    def begin(self, step: str = "starting", seconds: bool = True) -> None:
+        """A job starts (its first step); *seconds* ``False``: the line has no clock (see :meth:`step`)."""
         with self._lock:
             now = self.clock()
             self.running = True
             self._t0 = self._tstep = now
             self._step = _lower_first(step)
-            self._seconds = True
+            self._seconds = bool(seconds)
             self._pushed = None
 
     def step(self, text: str, seconds: bool = True, since_start: bool = False) -> None:
@@ -210,8 +241,8 @@ class WandProgress:
         """Put the line in the status bar when it changed (a timer calls this each tick); returns it."""
         text = self.line()
         if text and text != self._pushed:
-            self.sink.show(text)
-            self._pushed = text
+            if self.sink.show(text, owner=self) is not False:        # False: another tool's done line is being read
+                self._pushed = text
         return text
 
     def finish(self, text: str) -> str:
@@ -226,7 +257,7 @@ class WandProgress:
             self._pushed = None
         done = "{:s}: {:s}".format(self.tool, str(text).replace("{elapsed}", total).rstrip("."))
         done += "."
-        self.sink.show_for(done, HOLD_DONE_S)
+        self.sink.show_for(done, HOLD_DONE_S, owner=self)
         return done
 
     def reset(self) -> None:
@@ -237,4 +268,4 @@ class WandProgress:
             self.running = False
             self._pushed = None
         if was:
-            self.sink.clear()
+            self.sink.clear(owner=self)

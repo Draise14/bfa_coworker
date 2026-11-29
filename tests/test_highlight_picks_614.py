@@ -600,8 +600,8 @@ class TestOperators(unittest.TestCase):
         shown, gate, mid = [], threading.Event(), threading.Event()
         clock = [100.0]
         self.ops._PROGRESS.clock = lambda: clock[0]
-        self.ops._PROGRESS.sink = types.SimpleNamespace(show=shown.append, clear=lambda: shown.append(None),
-                                                        show_for=lambda t, s=0: shown.append("DONE " + t))
+        self.ops._PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                        show_for=lambda t, s=0, owner=None: shown.append("DONE " + t))
         self.addCleanup(setattr, self.ops._PROGRESS, "sink", None)
 
         def finder(sentences, fps, ask, progress=None, **kw):
@@ -625,11 +625,20 @@ class TestOperators(unittest.TestCase):
         self.assertEqual(len([s for s in shown if s and s.startswith("DONE")]), 1)       # reported once
         self.assertEqual(self.ops._PROGRESS.line(), "")
 
+    def test_the_progress_text_is_always_three_lines_so_the_picks_below_do_not_jump(self):
+        labels = []
+        col = types.SimpleNamespace(scale_y=1, label=lambda text="", **k: labels.append(text))
+        layout = types.SimpleNamespace(column=lambda **k: col)
+        for text in ("Find Highlights: reading part 2 of 4, 14 s. Stop: Highlights panel.", "x", "word " * 80):
+            del labels[:]
+            self.ops._wrapped(layout, text, 30, "SORTTIME", lines=3)
+            self.assertEqual(len(labels), 3, text)
+
     def test_a_second_start_is_refused_in_one_line_and_a_file_load_ends_the_line(self):
         gate = threading.Event()
         shown = []
-        self.ops._PROGRESS.sink = types.SimpleNamespace(show=shown.append, clear=lambda: shown.append(None),
-                                                        show_for=lambda t, s=0: shown.append(t))
+        self.ops._PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                        show_for=lambda t, s=0, owner=None: shown.append(t))
         self.addCleanup(setattr, self.ops._PROGRESS, "sink", None)
         op = self._start_find(lambda sentences, fps, ask, **kw: gate.wait(5) and {"picks": [], "report": {}})
         self.ops._PROGRESS.refresh()

@@ -816,20 +816,13 @@ def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1) -> str
 # -- Follow subject ------------------------------------------------------------------------
 
 def render_samples(strip: Any, frames: list[int], outdir: str, width: int = 384) -> list[tuple[int, str]]:
-    """Render *strip*'s own picture (no Reframe, the whole frame) at *frames*, small, to PNGs: all at once, the
-    window held until the last (:func:`iter_render_samples` gives the window back between two pictures)."""
-    return list(iter_render_samples(strip, frames, outdir, width))
-
-
-def iter_render_samples(strip: Any, frames: list[int], outdir: str, width: int = 384):
-    """Render *strip*'s own picture (no Reframe, the whole frame) at *frames*, small, to PNGs: a generator that renders
-    one picture per step and yields ``(frame, path)`` for it, so a timer can give the window back between two (#694).
-    ``close()`` it (or let it finish) and the temporary scene is gone.
+    """Render *strip*'s own picture (no Reframe, the whole frame) at *frames*, small, to PNGs.
 
     A scene strip's 3D scene renders under the preview profile's caps (samples, time limit,
     Simplify, the passes; #527), put back when the samples are done."""
     sw, sh = source_size(strip)
     tmp = bpy.data.scenes.new("Coworker Reframe Sample")
+    out = []
     capped: list[Any] = []
     try:
         r = tmp.render
@@ -858,10 +851,11 @@ def iter_render_samples(strip: Any, frames: list[int], outdir: str, width: int =
             with bpy.context.temp_override(scene=tmp):
                 bpy.ops.render.render(write_still=True)
             if os.path.isfile(path):
-                yield (f, path)
+                out.append((f, path))
     finally:
         _uncap(capped)
         bpy.data.scenes.remove(tmp)
+    return out
 
 
 def _cap_strip_scenes(scene: Any) -> list[Any]:
@@ -1272,7 +1266,7 @@ def register() -> None:
     reframe_layouts.register()
     from . import reframe_zoom              # #542: Zoom To a region
     reframe_zoom.register()
-    from . import reframe_subjects          # #694: a file load or an undo ends a Follow Subject that is sampling
+    from . import reframe_subjects          # #694: a file load ends a Follow Subject run
     reframe_subjects.register()
 
 

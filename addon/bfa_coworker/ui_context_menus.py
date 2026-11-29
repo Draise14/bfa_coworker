@@ -405,9 +405,16 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
         name = prefs.bl_rna.properties["translate_language"].enum_items[prefs.translate_language].name
         source = ("" if prefs.translate_from == "auto"
                   else prefs.bl_rna.properties["translate_from"].enum_items[prefs.translate_from].name)
-        if _PENDING:                    # #694: one at a time, said in one line
-            self.report({'WARNING'}, "A translation is already waiting for the model's answer")
-            return {'CANCELLED'}
+        if _PENDING:                    # #694: one at a time, said in one line; one whose chat turn has ended is replaced
+            try:
+                busy = bool(_thread_state(_PENDING.get("editor", "")).is_thinking)
+            except Exception:  # pylint: disable=broad-exception-caught
+                busy = True
+            if busy:
+                self.report({'WARNING'}, "A translation is already waiting for the model's answer")
+                return {'CANCELLED'}
+            _PENDING.clear()
+            _PROGRESS.reset()
         editor = _editor_kind(context)
         history = agent_controller_history(editor)
         if not _ask(context, translate_text(self.path, self.current, name, self.what, source), "ASK"):
@@ -427,6 +434,7 @@ _PENDING: dict[str, Any] = {}
 # 27 captions, 14 s.").  The model answers once for all the lines (no batches yet), so there is no "N of M" to count; the
 # seconds move.  The translation has no panel of its own (it is a right-click entry), so the status bar carries it.
 _PROGRESS = WandProgress("Translate")
+IDLE_GRACE_S = 15.0        # how long a Translate waits after its chat turn has ended with no answer
 
 
 def _progress_begin(path: str) -> None:
@@ -477,6 +485,14 @@ def _apply_when_answered() -> float | None:
     reply = next((m.get("content") or "" for m in reversed(history[_PENDING["seen"]:])
                   if m.get("role") == "assistant" and (m.get("content") or "").strip()), "")
     if state.is_thinking or not reply:          # the turn still runs, or hasn't answered yet
+        if state.is_thinking:
+            _PENDING.pop("idle", None)
+        else:                                       # the chat turn has ended and left no answer: a short grace, then say so
+            _PENDING.setdefault("idle", time.time())
+            if time.time() - _PENDING["idle"] > IDLE_GRACE_S:
+                _PENDING.clear()
+                print("[Coworker] " + _PROGRESS.finish("stopped after {elapsed}: the chat turn ended without an answer"))
+                return None
         if time.time() - _PENDING["since"] > 600:       # no answer in 10 minutes: give up
             _PENDING.clear()
             print("[Coworker] " + _PROGRESS.finish("gave up after {elapsed}: the model gave no answer"))

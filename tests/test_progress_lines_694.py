@@ -18,6 +18,7 @@ import pathlib
 import sys
 import types
 import unittest
+import unittest.mock
 
 _ADDON = pathlib.Path(__file__).resolve().parent.parent / "addon" / "bfa_coworker"
 _spec = importlib.util.spec_from_file_location("wp694", _ADDON / "wand_progress.py")
@@ -30,13 +31,13 @@ class Sink:
     def __init__(self):
         self.shown, self.done, self.cleared = [], [], 0
 
-    def show(self, text):
+    def show(self, text, owner=None):
         self.shown.append(text)
 
-    def show_for(self, text, seconds=0):
+    def show_for(self, text, seconds=0, owner=None):
         self.done.append(text)
 
-    def clear(self):
+    def clear(self, owner=None):
         self.cleared += 1
 
 
@@ -101,64 +102,232 @@ class TestLine(unittest.TestCase):
         self.assertEqual(WP.video_panel_lines(), ["Speed Up: piece 1 of 2, 0 s."])
 
 
-class TestSpeedUpSteps(unittest.TestCase):
-    """The generator gives the window back between pieces; running it to the end is the same as before."""
+class TestTwoToolsAtOnce(unittest.TestCase):
+    """Each tool's line keeps to its own text; a done line stays readable (the real StatusBar, no Blender)."""
 
-    def test_the_retiming_yields_between_slices_and_the_selection_comes_back_each_time(self):
-        src = (_ADDON / "wand" / "sequencer.py").read_text(encoding="utf-8")
-        body = src[src.index("def _retime_steps("):src.index("def speed_up(")]
-        self.assertIn("yield done, len(jobs)", body)
-        self.assertLess(body.index("with _retiming_context(scene):"), body.index("yield done, len(jobs)"))
-        # the borrowed context (the with block) and the selection (finally) are both closed before the yield
-        self.assertLess(body.index("finally:"), body.index("yield done, len(jobs)"))
+    def setUp(self):
+        WP.StatusBar.shown = WP.StatusBar.owner = None
+        WP._HOLD.update(text=None, until=0.0, owner=None)
+        self.t = [0.0]
+        self.a = WP.WandProgress("Find Highlights", clock=lambda: self.t[0])
+        self.b = WP.WandProgress("Make Chapters", clock=lambda: self.t[0])
 
-    def test_the_operator_refuses_esc_with_a_line_and_holds_keys(self):
-        src = (_ADDON / "wand" / "sequencer.py").read_text(encoding="utf-8")
-        self.assertIn("Speed Up cannot stop half-way", src)
-        self.assertIn('_SPEED_PASS = frozenset({"TIMER"', src)
-        self.assertIn('"bfacw.speed_up_run"', (_ADDON / "wand" / "spec.py").read_text(encoding="utf-8"))
+    def test_a_reset_clears_only_text_it_wrote_last(self):
+        self.a.begin("reading part 1 of 4")
+        self.a.refresh()
+        self.b.begin("reading part 1 of 3")
+        self.b.refresh()
+        self.assertEqual(WP.StatusBar.shown, "Make Chapters: reading part 1 of 3, 0 s.")
+        self.a.reset()                                    # A's line is no longer in the status bar: B's stays
+        self.assertEqual(WP.StatusBar.shown, "Make Chapters: reading part 1 of 3, 0 s.")
+        self.b.reset()
+        self.assertIsNone(WP.StatusBar.shown)
+
+    def test_another_writers_text_is_not_cleared_by_a_progress_line(self):
+        self.a.begin("x")
+        self.a.refresh()
+        WP.StatusBar.note_other("Level Voice: reading the sound (Esc stops)")
+        self.a.reset()
+        self.assertEqual(WP.StatusBar.shown, "Level Voice: reading the sound (Esc stops)")
+
+    def test_a_done_line_is_not_overwritten_for_a_few_seconds(self):
+        self.a.begin("x")
+        done = self.a.finish("done in {elapsed}: 3 picks kept")
+        self.assertEqual(WP.StatusBar.shown, done)
+        self.b.begin("reading part 1 of 3")
+        self.b.refresh()
+        self.assertEqual(WP.StatusBar.shown, done)        # still A's done line
+        WP._HOLD["until"] = 0.0                           # the few seconds are over
+        self.t[0] += 1
+        self.b.refresh()
+        self.assertEqual(WP.StatusBar.shown, "Make Chapters: reading part 1 of 3, 1 s.")
+
+    def test_the_expiry_clears_only_its_own_done_line(self):
+        self.a.begin("x")
+        done = self.a.finish("done")
+        WP.StatusBar.note_other("another tool")
+        WP._HOLD["until"] = 0.0
+        WP._expire()
+        self.assertEqual(WP.StatusBar.shown, "another tool")
+        self.assertEqual(done, "Find Highlights: done.")
 
 
-class TestFollowSubjectSteps(unittest.TestCase):
+class TestSpeedUpNotice(unittest.TestCase):
+    """Speed Up holds the window; it says so, and for how long, before it starts."""
 
-    def test_the_pictures_are_made_one_moment_per_step(self):
-        from unittest import mock
-        from types import SimpleNamespace
-        from test_short_trims_694 import RS, _Sc
-        rs = RS.rs
-        made = []
+    @classmethod
+    def setUpClass(cls):
+        import test_wand_remove_silences as W
+        cls.W = W
+        cls.seq = W._load_sequencer(W._fake_bpy(False))
 
-        def pictures(strip, wanted, outdir):
-            for f in wanted:
-                made.append(f)
-                yield (f, "p%d" % f)
-        strip = SimpleNamespace(name="m", left_handle=1, right_handle=4000)
-        with mock.patch.object(RS._REFRAME, "iter_render_samples", pictures, create=True),                 mock.patch.object(rs, "_grid", lambda path: [[0.0]]):
-            steps = rs._moment_steps(strip, _Sc(1, 250, short=False), "out", 6)
-            yields, job = 0, None
-            while True:
-                try:
-                    next(steps)
-                    yields += 1
-                    self.assertEqual(len(made) % 2, 0)          # a step ends with both pictures of a moment made
-                except StopIteration as stop:
-                    job = stop.value
-                    break
-        self.assertEqual(yields, 6)
-        self.assertEqual(len(job.moments), 6)
+    def test_the_sentence_and_the_estimate(self):
+        pieces, text = self.seq.speed_up_notice(235, 2, 12)
+        self.assertEqual(pieces, 470)
+        self.assertEqual(text, "retiming 470 pieces. The window will not respond for a few seconds")
+        self.assertEqual(self.seq.speed_up_notice(442, 2, 2)[1],
+                         "retiming 884 pieces. The window will not respond for about 25 s")         # measured: 24 s
+        self.assertEqual(self.seq.speed_up_notice(442, 2, 1502)[1],
+                         "retiming 884 pieces. The window will not respond for about 50 s")         # measured: 49 s
+        self.assertEqual(self.seq.speed_up_notice(1, 1, 3)[1], "retiming 1 piece. The window will not respond for a few seconds")
+        self.assertLess(self.seq.speed_up_estimate(400, 10), self.seq.speed_up_estimate(800, 10))
+        self.assertLess(self.seq.speed_up_estimate(400, 10), self.seq.speed_up_estimate(400, 4000))
 
-    def test_progress_counts_the_pictures_while_they_are_made(self):
+    def _op(self, notified):
+        seq = self.seq
+        reports, timers = [], []
+        seq.bpy.app = types.SimpleNamespace(timers=types.SimpleNamespace(
+            register=lambda fn, first_interval=0.0, **kw: timers.append((fn, first_interval)), is_registered=lambda f: False))
+        seq._SPEED_PROGRESS.reset()
+        seq._SPEED_PENDING["on"] = False
+        op = types.SimpleNamespace(mode="SPEED", notified=notified, ripple=True, update_scene_end=True, speed="4",
+                                   threshold_db=-40.0, min_silence=0.4, padding=0.15, min_keep=0.1,
+                                   report=lambda level, text: reports.append(text), _settings=lambda: (-40.0, 0.4, 0.15, 0.1))
+        op._announce = types.MethodType(seq.COWORKER_OT_sequencer_remove_silences._announce, op)
+        return op, reports, timers
+
+    def test_the_notice_is_written_first_and_the_work_starts_on_a_later_tick(self):
+        seq = self.seq
+        op, reports, timers = self._op(False)
+        ctx = types.SimpleNamespace(window=object(), area=None, region=None)
+        calls = []
+        with unittest.mock.patch.object(seq, "_common", lambda *a: ([(1, 2)] * 235, [])), \
+                unittest.mock.patch.object(seq, "_members_and_strips", lambda scene: (2, 12)), \
+                unittest.mock.patch.object(seq, "_scene", lambda c: None), \
+                unittest.mock.patch.object(seq, "remove_silences", lambda *a, **k: calls.append(1)):
+            seq._PREVIEW["groups"] = [{}]
+            out = seq.COWORKER_OT_sequencer_remove_silences.execute(op, ctx)
+        self.assertEqual(out, {"CANCELLED"})
+        self.assertEqual(calls, [])                         # the block has not started
+        self.assertEqual(len(timers), 1)                    # it starts from a timer, after a redraw
+        self.assertGreater(timers[0][1], 0.0)
+        self.assertRegex(seq._SPEED_PROGRESS.line(), r"^Speed Up: retiming 470 pieces\. The window will not respond for ")
+        self.assertRegex(reports[0], r"^Speed Up: retiming 470 pieces\.")
+        refused_op, refused_reports, _ = self._op(False)    # a second start while one is about to run
+        seq._SPEED_PROGRESS.begin("x")
+        self.assertEqual(seq.COWORKER_OT_sequencer_remove_silences._announce(
+            types.SimpleNamespace(report=lambda l, t: refused_reports.append(t)), ctx), True)
+        self.assertEqual(refused_reports, ["Speed Up is already running"])
+        seq._SPEED_PROGRESS.reset()
+
+    def test_after_the_block_the_done_line_comes_once(self):
+        seq = self.seq
+        op, reports, _timers = self._op(True)
+        seq._SPEED_PROGRESS.begin("retiming 470 pieces", seconds=False)
+        shown = []
+        seq._SPEED_PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: None,
+                                                         show_for=lambda t, s=0, owner=None: shown.append("DONE " + t))
+        self.addCleanup(setattr, seq._SPEED_PROGRESS, "sink", WP.StatusBar())
+        with unittest.mock.patch.object(seq, "_scene", lambda c: None), \
+                unittest.mock.patch.object(seq, "remove_silences", lambda *a, **k: {"status": "ok", "message": "Sped up"}):
+            out = seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
+        self.assertEqual(out, {"FINISHED"})
+        self.assertEqual([x for x in shown if x.startswith("DONE")], ["DONE Speed Up: done in 0 s."])
+        self.assertEqual(reports, ["Sped up"])
+
+    def test_a_failing_block_still_ends_the_line(self):
+        seq = self.seq
+        op, _reports, _timers = self._op(True)
+        seq._SPEED_PROGRESS.begin("x")
+        with unittest.mock.patch.object(seq, "_scene", lambda c: None), \
+                unittest.mock.patch.object(seq, "remove_silences", unittest.mock.Mock(side_effect=RuntimeError("boom"))):
+            with self.assertRaises(RuntimeError):
+                seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
+        self.assertFalse(seq._SPEED_PROGRESS.running)
+
+    def test_a_cut_is_not_announced(self):
+        op, _reports, timers = self._op(False)
+        op.mode = "CUT"
+        with unittest.mock.patch.object(self.seq, "_scene", lambda c: None), \
+                unittest.mock.patch.object(self.seq, "remove_silences", lambda *a, **k: {"status": "ok", "message": "Removed"}):
+            self.assertEqual(self.seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object())),
+                             {"FINISHED"})
+        self.assertEqual(timers, [])
+
+
+class TestProgressBoxDoesNotJump(unittest.TestCase):
+
+    @staticmethod
+    def _count(seq, lines):
+        labels = []
+
+        class L:
+            scale_y = 1
+            active = True
+
+            def box(self): return self
+            def row(self, **k): return self
+            def column(self, **k): return self
+            def label(self, text="", **k): labels.append(text)
+        with unittest.mock.patch.object(seq, "video_panel_lines", lambda: lines):
+            seq._draw_progress_box(L(), types.SimpleNamespace(region=types.SimpleNamespace(width=300)))
+        return labels
+
+    def test_the_video_panel_box_is_as_tall_idle_as_busy_and_as_text_grows(self):
+        import test_wand_remove_silences as W
+        seq = W._load_sequencer(W._fake_bpy(False))
+        idle = self._count(seq, [])
+        busy = self._count(seq, ["Speed Up: retiming 469 pieces. The window will not respond for about 50 s."])
+        long = self._count(seq, ["Make Chapters: reading part 2 of 4, 14 s. Esc stops. " * 4])
+        self.assertEqual(idle[0], "Idle")
+        self.assertEqual(busy[0], "Working")
+        self.assertEqual(len(idle), len(busy))
+        self.assertEqual(len(busy), len(long))
+        self.assertTrue(long[-1].endswith("..."))
+
+
+class TestFollowSubjectNotice(unittest.TestCase):
+
+    def setUp(self):
         from test_short_trims_694 import RS
-        rs = RS.rs
-        thread = types.SimpleNamespace(is_alive=lambda: False)
-        rs._RUN.clear()
-        rs._RUN.update(state={"done": 0, "total": 0}, prep={"done": 12, "total": 64})
-        try:
-            self.assertEqual(rs.progress(), "12/64")
-            self.assertTrue(rs.cancel())
-        finally:
-            rs._RUN.clear()
-        del thread
+        self.rs = RS.rs
+        self.rs._RUN.clear()
+        self.addCleanup(self.rs._RUN.clear)
+        self.rs._PROGRESS.reset()
+        self.addCleanup(self.rs._PROGRESS.reset)
+
+    def test_the_block_waits_for_a_tick_and_the_line_changes_to_the_model_phase(self):
+        rs = self.rs
+        made = []
+        scene = types.SimpleNamespace(sequence_editor=types.SimpleNamespace(strips_all={"m": object()}))
+        state = {"results": None, "error": "", "faces": True}
+        pending = {"plans": [("m", 5)], "total": 5, "outdir": "o", "follow": "auto", "layout": "single", "ask": object(),
+                   "scene": "S"}
+        rs._RUN.update(state=state, pending=pending)
+        rs._PROGRESS.begin("sampling 5 moments of the video. The window will not respond for a few seconds, then it asks the model",
+                           seconds=False)
+        self.assertRegex(rs._PROGRESS.line(), r"^Follow Subject: sampling 5 moments of the video\. The window will not respond")
+        self.assertEqual(rs.progress(), "0/5")
+        data = rs.bpy.data
+        had = "scenes" in getattr(data, "__dict__", {})
+        old = data.__dict__.get("scenes")
+        data.scenes = {"S": scene}
+        self.addCleanup(lambda: setattr(data, "scenes", old) if had else data.__dict__.pop("scenes", None))
+        with \
+                unittest.mock.patch.object(rs, "_moments", lambda strip, sc, out, n: made.append(n) or types.SimpleNamespace(moments=[1] * n)), \
+                unittest.mock.patch.object(rs, "_work", lambda *a: None), \
+                unittest.mock.patch.object(rs.bpy.app.timers, "register", create=True):
+            rs._begin()
+        self.assertEqual(made, [5])
+        self.assertRegex(rs._PROGRESS.line(), r"^Follow Subject: asking the model, request 1 of 5, 0 s\. Stop: Reframe menu\.$")
+        rs._RUN["thread"].join(2)
+
+    def test_stop_before_the_block_makes_no_pictures_and_ends_with_a_line(self):
+        rs = self.rs
+        rs._RUN.update(state={"cancel": True}, pending={"plans": [("m", 5)], "total": 5})
+        rs._PROGRESS.begin("x")
+        with unittest.mock.patch.object(rs, "_moments", unittest.mock.Mock()) as moments:
+            rs._begin()
+        moments.assert_not_called()
+        self.assertFalse(rs._PROGRESS.running)
+
+    def test_a_loaded_file_ends_the_run_and_the_line(self):
+        rs = self.rs
+        rs._RUN.update(state={}, pending={"plans": [], "total": 1})
+        rs._PROGRESS.begin("x")
+        rs._on_load()
+        self.assertEqual(rs._RUN, {})
+        self.assertEqual(rs._PROGRESS.line(), "")
 
 
 if __name__ == "__main__":

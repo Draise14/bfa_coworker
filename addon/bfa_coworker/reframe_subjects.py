@@ -39,7 +39,6 @@ __all__ = (
 
 import tempfile
 import threading
-import time
 from typing import Any, Iterable
 
 import bpy  # pylint: disable=import-error
@@ -50,7 +49,7 @@ from . import short_plan
 from . import subject_find as sf
 from .wand import reframe_apply as ra
 from .wand import reframe_layout as rl
-from .wand_progress import StatusBar, WandProgress
+from .wand_progress import StatusBar, WandProgress, about_text
 
 FOLLOWS = ("auto", "face", "screen")
 LAYOUTS = ("auto", "single", "split")
@@ -58,11 +57,10 @@ GRID_W = 96
 MAX_RUN_SAMPLES = 120        # the cap for a whole run: each sample is two renders on the main thread, and one model request
 _KINDS = {"face": ("face", "person"), "screen": ("pip", "screen", "pointer"), "auto": None}
 _RUN: dict[str, Any] = {}
-SLICE_S = 0.1                # how long the sampling works between two redraws (#694: the window is given back between samples)
-PREP_TICK = 0.02
-POLL_TICK = 0.25
-# #694: the one line the status bar and the Sequencer's Video panel show while it works: first "looking at moment 12 of 64"
-# (the pictures are made on the main thread, one moment per timer step), then "asking the model, request 5 of 64, 14 s".
+# #694: the pictures are made in one block on the main thread, which holds the window (the 10 to 15 s pause at the start on
+# a long video).  The line says so before it starts; then, while the model is asked (off the main thread, the window is free),
+# it counts: "asking the model, request 5 of 40, 14 s. Stop: Reframe menu."
+MOMENT_S = 0.15              # measured order of magnitude: seconds the window is held per sampled moment (two small renders)
 _PROGRESS = WandProgress("Follow Subject", "Stop: Reframe menu.", video_panel=True)
 # Analyses ready for a strip whose Track All split is being built (the build asks for tracking once more).
 _READY: dict[str, Any] = {}
@@ -138,46 +136,19 @@ def _budget(plans: list[int], cap: int = MAX_RUN_SAMPLES) -> list[int]:
     return out
 
 
-def _moment_steps(strip: Any, scene: Any, outdir: str, count: int):
-    """The sampled moments of one shot, one per step: renders the picture and the one a fraction of a second later,
-    makes their grids, and yields ``1`` for the moment, so a timer can give the window back between two moments (#694).
-    Returns the :class:`_Job` (``StopIteration.value``).  ``close()`` it and the temporary scene is gone."""
+def _moments(strip: Any, scene: Any, outdir: str, count: int) -> _Job:
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
     left, right = shown(strip, scene)
     frames = rm.sample_frames(left, right, count)
     gap = max(1, int(round(fps / 8.0)))
     later = [f + gap if f + gap < right else max(left, f - gap) for f in frames]
-    wanted = list(dict.fromkeys(f for pair in zip(frames, later) for f in pair))        # in moment order, once each
-    rendered: dict[int, str] = {}
+    wanted = sorted(set(frames) | set(later))
+    rendered = dict(reframe.render_samples(strip, wanted, outdir))
     job = _Job(strip.name, fps)
-    k = 0
-    pictures = reframe.iter_render_samples(strip, wanted, outdir)
-    try:
-        for f, path in pictures:
-            rendered[f] = path
-            while k < len(frames) and frames[k] in rendered and later[k] in rendered:
-                job.moments.append((frames[k], _grid(rendered[frames[k]]), _grid(rendered[later[k]]), rendered[frames[k]]))
-                k += 1
-                yield 1
-    finally:
-        close = getattr(pictures, "close", None)
-        if close is not None:
-            close()
-    for f, g in zip(frames[k:], later[k:]):         # a moment whose pictures did not both come out (or came out of order)
+    for f, g in zip(frames, later):
         if f in rendered and g in rendered:
             job.moments.append((f, _grid(rendered[f]), _grid(rendered[g]), rendered[f]))
     return job
-
-
-def _moments(strip: Any, scene: Any, outdir: str, count: int) -> _Job:
-    """All the moments of one shot at once (the window is held until the last: tests and scripts; Follow Subject itself
-    goes a step at a time from a timer)."""
-    steps = _moment_steps(strip, scene, outdir, count)
-    while True:
-        try:
-            next(steps)
-        except StopIteration as stop:
-            return stop.value
 
 
 # -- the worker ---------------------------------------------------------------------------------------
@@ -211,31 +182,28 @@ def _work(jobs: list[_Job], follow: str, layout: str, ask: Any, state: dict[str,
         state["error"] = str(ex)
 
 
-def _busy() -> bool:
-    """A run is going: its pictures are being made, or its worker is asking."""
-    if _RUN.get("prep") is not None:
-        return True
-    thread = _RUN.get("thread")
-    return thread is not None and thread.is_alive()
-
-
 def cancel() -> bool:
-    """Stop the running Follow Subject after the sample (or the picture) it is on; ``False`` when none runs."""
+    """Stop the running Follow Subject after the sample it is on; ``False`` when none runs."""
     state = _RUN.get("state")
-    if state is None or not _busy():
+    if state is None:
+        return False
+    if _RUN.get("pending"):                  # before the pictures: they are not made
+        state["cancel"] = True
+        return True
+    if _RUN.get("thread") is None or not _RUN["thread"].is_alive():
         return False
     state["cancel"] = True
     return True
 
 
 def progress() -> str:
-    """``"3/40"`` while a run is going (pictures made, or answers got), else ``""``."""
+    """``"3/40"`` while a run is going, else ``""``."""
     state = _RUN.get("state")
-    if state is None or not _busy():
+    thread = _RUN.get("thread")
+    if state is not None and _RUN.get("pending"):
+        return "0/{:d}".format(_RUN["pending"]["total"])
+    if state is None or thread is None or not thread.is_alive():
         return ""
-    prep = _RUN.get("prep")
-    if prep is not None:
-        return "{:d}/{:d}".format(prep["done"], prep["total"])
     return "{:d}/{:d}".format(state.get("done", 0), state.get("total", 0))
 
 
@@ -252,9 +220,8 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
         raise reframe.ReframeError("follow must be one of {:s}, not {!r}.".format(", ".join(FOLLOWS), follow))
     if layout not in LAYOUTS:
         raise reframe.ReframeError("layout must be one of {:s}, not {!r}.".format(", ".join(LAYOUTS), layout))
-    if _busy():
-        raise reframe.ReframeError("Follow subject is already running ({:s}): Stop it from the Reframe menu first.".format(
-            progress() or "starting"))
+    if _RUN.get("pending") or (_RUN.get("thread") is not None and _RUN["thread"].is_alive()):
+        raise reframe.ReframeError("Follow subject is already running.")
     targets, skipped = _targets(scene, strips)
     outside = [s.name for s in targets if shown(s, scene)[1] <= shown(s, scene)[0]]
     if outside:                    # a shot the scene's range does not show is not worth a sample (#694)
@@ -282,95 +249,50 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
     total = sum(n for _name, n in plans)
     state: dict[str, Any] = {"results": None, "error": "", "scene": scene.name, "skipped": skipped,
                              "on_done": on_done, "layout": layout, "note": note, "faces": ask is not None}
-    # the pictures are made on the main thread (Blender's renderer), one moment per timer step, so the window repaints
-    # between them and the line counts them (#694); then the worker asks the model
     _RUN.clear()
-    _RUN.update(state=state, prep={"plans": plans, "i": 0, "gen": None, "jobs": [], "done": 0, "total": total,
-                                   "scene": scene.name, "outdir": outdir, "follow": follow, "layout": layout,
-                                   "ask": ask, "last": -1})
-    _PROGRESS.hint = "Stop: Reframe menu."
-    _PROGRESS.begin("looking at moment 1 of {:d}".format(total))
-    _PROGRESS.step("looking at moment 1 of {:d}".format(total), seconds=False)
-    bpy.app.timers.register(_prep_tick, first_interval=PREP_TICK, persistent=True)
+    _RUN.update(state=state, pending={"plans": plans, "total": total, "outdir": outdir, "follow": follow,
+                                      "layout": layout, "ask": ask, "scene": scene.name})
+    # say it first, let the window draw it, and start the block on the next timer tick (#694)
+    notice = "sampling {:d} moments of the video. The window will not respond for {:s}, then {:s}".format(
+        total, about_text(total * MOMENT_S), "it asks the model" if ask is not None else "it works out the framing")
+    _PROGRESS.begin(notice, seconds=False)
+    _PROGRESS.refresh()
+    bpy.app.timers.register(_begin, first_interval=0.15)
     where = " " + reframe._engine_notice(follow) if ask is not None else ""   # pylint: disable=protected-access
-    return "Looking for the subject in {:d} shot(s) ({:d} sampled moments){:s}...{:s}".format(
-        len(plans), total, note, where)
+    return "Follow Subject: {:s}. Looking for the subject in {:d} shot(s) ({:d} sampled moments){:s}...{:s}".format(
+        notice, len(plans), total, note, where)
 
 
-def _end_prep(message: str, *, error: bool = False) -> None:
-    """The run ends before its worker started (stopped, a file load, the pictures failed): the temporary scene is gone,
-    nothing keyed, one line said."""
-    prep = _RUN.pop("prep", None)
-    state = _RUN.get("state") or {}
-    if prep is not None and prep.get("gen") is not None:
-        try:
-            prep["gen"].close()
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass
-    _RUN.clear()
-    _PROGRESS.finish("stopped after {elapsed}: nothing was keyed")
-    print("[Coworker] " + message)
-    _RUN["last"] = {"message": message, "lines": []}
-    if state.get("on_done"):
-        try:
-            state["on_done"](message, [])
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass
-    if error:
-        reframe._tell(message)                                   # pylint: disable=protected-access
-
-
-def _prep_tick() -> float | None:
-    """A timer step of the sampling: some moments (for at most :data:`SLICE_S`), then the window is given back."""
-    prep, state = _RUN.get("prep"), _RUN.get("state")
-    if prep is None or state is None:
+def _begin() -> None:
+    """The block: the pictures of every shot (the window is held), then the worker asks the model."""
+    pending, state = _RUN.pop("pending", None), _RUN.get("state")
+    if pending is None or state is None:
         return None
     if state.get("cancel"):
-        _end_prep("Follow subject: stopped, nothing keyed.")
+        _RUN.clear()
+        _PROGRESS.finish("stopped after {elapsed}: nothing was keyed")
+        print("[Coworker] Follow subject: stopped, nothing keyed.")
         return None
-    scene = bpy.data.scenes.get(prep["scene"])
-    if scene is None or scene.sequence_editor is None:
-        _end_prep("Follow subject: the scene {!r} was not found (removed or undone), nothing keyed.".format(prep["scene"]),
-                  error=True)
-        return None
-    started = time.monotonic()
     try:
-        while time.monotonic() - started < SLICE_S:
-            if prep["gen"] is None:
-                if prep["i"] >= len(prep["plans"]):
-                    return _start_worker(prep, state)
-                name, count = prep["plans"][prep["i"]]
-                strip = scene.sequence_editor.strips_all.get(name)
-                if strip is None:
-                    raise RuntimeError("the shot {!r} is gone".format(name))
-                prep["gen"] = _moment_steps(strip, scene, prep["outdir"], count)
-            try:
-                next(prep["gen"])
-                prep["done"] += 1
-            except StopIteration as stop:
-                prep["jobs"].append(stop.value)
-                prep["gen"] = None
-                prep["i"] += 1
+        scene = bpy.data.scenes.get(pending["scene"])
+        editor = scene.sequence_editor
+        jobs = []
+        for name, n in pending["plans"]:
+            jobs.append(_moments(editor.strips_all[name], scene, pending["outdir"], n))
     except Exception as ex:  # pylint: disable=broad-exception-caught
-        _end_prep("Follow subject failed while looking at the shots: {!s}".format(ex), error=True)
+        _RUN.clear()
+        msg = "Follow subject failed while looking at the shots: {!s}".format(ex)
+        print("[Coworker] " + msg)
+        _PROGRESS.finish("stopped after {elapsed}: the pictures failed")
+        reframe._tell(msg)                                       # pylint: disable=protected-access
         return None
-    _PROGRESS.step("looking at moment {:d} of {:d}".format(min(prep["done"] + 1, prep["total"]), prep["total"]),
-                   seconds=False)
-    _PROGRESS.refresh()
-    return PREP_TICK
-
-
-def _start_worker(prep: dict[str, Any], state: dict[str, Any]) -> None:
-    """The pictures are made: the worker asks the model (and finds what moves) off the main thread."""
-    jobs = prep["jobs"]
-    thread = threading.Thread(target=_work, args=(jobs, prep["follow"], prep["layout"], prep["ask"], state),
+    thread = threading.Thread(target=_work, args=(jobs, pending["follow"], pending["layout"], pending["ask"], state),
                               name="bfacw-subjects", daemon=True)
-    total = sum(len(j.moments) for j in jobs)
-    _RUN.pop("prep", None)
-    _RUN.update(thread=thread, state=state, asked=-1)
-    _PROGRESS.step(("asking the model, request 1 of {:d}" if prep["ask"] is not None else "working out the framing").format(total))
+    _RUN.update(thread=thread, asked=-1)
+    _PROGRESS.step("asking the model, request 1 of {:d}".format(sum(len(j.moments) for j in jobs)) if pending["ask"]
+                   is not None else "working out the framing")
     thread.start()
-    bpy.app.timers.register(_poll, first_interval=POLL_TICK, persistent=True)
+    bpy.app.timers.register(_poll, first_interval=0.5)
     return None
 
 
@@ -524,7 +446,7 @@ def _poll() -> float | None:
             _RUN["asked"] = done             # a new request is out: the line counts it and its seconds start again
             _PROGRESS.step("asking the model, request {:d} of {:d}".format(min(done + 1, total), total))
         _PROGRESS.refresh()
-        return POLL_TICK
+        return 0.5
     _RUN.clear()
     scene = bpy.data.scenes.get(state["scene"])
     msg = state["error"]
@@ -569,53 +491,34 @@ def _poll() -> float | None:
     return None
 
 
-def _forget_run(only_pictures: bool = False) -> None:
-    """A file is loading, an undo or redo happened, or the add-on is going: the run belongs to what was there before.
-    The temporary scene of the pictures is removed now (the data is still there), the worker is told to stop, its answer
-    is dropped, and Follow Subject works again, with no done line (nothing was done).  *only_pictures*: after an undo the
-    worker, which holds only grids and names, carries on."""
-    prep = _RUN.get("prep")
-    if prep is None and only_pictures:
-        return
+def _on_load(*_args: Any) -> None:
+    """A file is loading: a run belongs to the old file.  The worker is told to stop, its answer dropped, the line ends
+    (nothing was done, so no done line) and Follow Subject works again."""
     state = _RUN.get("state")
-    if prep is not None and prep.get("gen") is not None:
-        try:
-            prep["gen"].close()
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass
     if state is not None:
         state["cancel"] = True
     _RUN.clear()
     _PROGRESS.reset()
 
 
-def _on_load(*_args: Any) -> None:
-    _forget_run()
-
-
-def _on_undo(*_args: Any) -> None:
-    _forget_run(only_pictures=True)
-
-
-_on_load = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda fn: fn)(_on_load)
-_on_undo = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda fn: fn)(_on_undo)
-_HANDLERS = (("load_pre", _on_load), ("undo_post", _on_undo), ("redo_post", _on_undo))
+_HANDLER: list[Any] = []
 
 
 def register() -> None:
-    for name, fn in _HANDLERS:
-        handlers = getattr(bpy.app.handlers, name, None)
-        if handlers is not None and fn not in handlers:
-            handlers.append(fn)
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    if handlers is not None and not _HANDLER:
+        persistent = getattr(bpy.app.handlers, "persistent", lambda fn: fn)
+        _HANDLER.append(persistent(lambda *_a: _on_load()))
+        handlers.append(_HANDLER[0])
 
 
 def unregister() -> None:
-    for name, fn in _HANDLERS:
-        handlers = getattr(bpy.app.handlers, name, None)
-        while handlers is not None and fn in handlers:
-            handlers.remove(fn)
-    for timer in (_poll, _prep_tick):
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    while handlers is not None and _HANDLER and _HANDLER[0] in handlers:
+        handlers.remove(_HANDLER[0])
+    _HANDLER.clear()
+    for timer in (_poll, _begin):
         if bpy.app.timers.is_registered(timer):
             bpy.app.timers.unregister(timer)
-    _forget_run()
+    _on_load()
     StatusBar.forget()

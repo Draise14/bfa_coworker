@@ -2993,6 +2993,8 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
     @staticmethod
     def _status(context: Any, text: str | None) -> None:
         try:
+            from .wand_progress import StatusBar
+            StatusBar.note_other(text)          # #694: the shared progress lines know this text is not theirs to clear
             context.workspace.status_text_set(text)
         except (AttributeError, ReferenceError, RuntimeError, TypeError):
             pass

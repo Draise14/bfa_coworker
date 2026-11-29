@@ -678,11 +678,18 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     _wrapped(box, text, 56)
 
 
-def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE") -> None:
-    """*text* in lines of at most *width* characters; the first has *icon*, the next ones continue it."""
+def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE", lines: int = 0) -> None:
+    """*text* in lines of at most *width* characters; the first has *icon*, the next ones continue it.  *lines*: always
+    this many (empty ones fill up, a longer text ends in "...") so what is drawn below does not jump as the text changes."""
     col = layout.column(align=True)
     col.scale_y = 0.85
-    for k, line in enumerate(textwrap.wrap(text, max(16, width)) or [""]):
+    rows = textwrap.wrap(text, max(16, width)) or [""]
+    if lines:
+        if len(rows) > lines:
+            rows = rows[:lines]
+            rows[-1] = rows[-1][:max(1, max(16, width) - 3)] + "..."
+        rows += [""] * (lines - len(rows))
+    for k, line in enumerate(rows):
         if k == 0 and icon != "NONE":
             col.label(text=line, icon=safe_icon(icon))
         else:
@@ -721,7 +728,7 @@ def _draw_panel(layout: Any, context: Any) -> None:
     main.operator("bfacw.highlights_find", icon=safe_icon("VIEWZOOM"))
     if _JOB["running"]:
         # the same line as the status bar (#694), wrapped so its number is never cut off; Stop under it
-        _wrapped(layout, _PROGRESS.line() or _JOB["progress"] or "Searching...", width, "SORTTIME")
+        _wrapped(layout, _PROGRESS.line() or _JOB["progress"] or "Searching...", width, "SORTTIME", lines=3)
         layout.operator("bfacw.highlights_stop", text="Stop", icon=safe_icon("CANCEL"))
     elif _JOB["message"]:
         _wrapped(layout, _JOB["message"], width, "ERROR" if _JOB["level"] != "ok" else "CHECKMARK")

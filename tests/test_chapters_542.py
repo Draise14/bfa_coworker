@@ -701,8 +701,8 @@ class TestOps(unittest.TestCase):
         shown, release = [], threading.Event()
         clock = [50.0]
         self.ops._PROGRESS.clock = lambda: clock[0]
-        self.ops._PROGRESS.sink = types.SimpleNamespace(show=shown.append, clear=lambda: shown.append(None),
-                                                        show_for=lambda t, s=0: shown.append("DONE " + t))
+        self.ops._PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                        show_for=lambda t, s=0, owner=None: shown.append("DONE " + t))
         self.addCleanup(setattr, self.ops._PROGRESS, "sink", None)
         self._start(lambda nums, k: release.wait(5) and [{"sentence": 1, "title": "Hello"}, {"sentence": 20, "title": "Tool"},
                                                           {"sentence": 40, "title": "End"}])

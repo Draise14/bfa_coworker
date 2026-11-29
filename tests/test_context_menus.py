@@ -264,6 +264,13 @@ def _load_menus(chat_mode, sent):
     mods[pkg + ".wand_progress"] = importlib.util.module_from_spec(_wp)
     sys.modules[pkg + ".wand_progress"] = mods[pkg + ".wand_progress"]
     _wp.loader.exec_module(mods[pkg + ".wand_progress"])
+    _cp = importlib.util.spec_from_file_location(pkg + ".captions", _ADDON / "captions.py")
+    mods[pkg + ".captions"] = importlib.util.module_from_spec(_cp)
+    sys.modules[pkg + ".captions"] = mods[pkg + ".captions"]
+    try:
+        _cp.loader.exec_module(mods[pkg + ".captions"])
+    except Exception:  # pylint: disable=broad-exception-caught
+        mods.pop(pkg + ".captions"); sys.modules.pop(pkg + ".captions", None)
     mod(pkg + ".agent_controller", THREADS=None, _agent_state=types.SimpleNamespace(mcp_server_running=True))
     mod(pkg + ".threads", pick=lambda *a, **k: types.SimpleNamespace(id="t1"))
     mod(pkg + ".chat_attachments", capture_screen_rect=lambda *a, **k: "")
@@ -341,8 +348,8 @@ class TestEveryWandGoesThroughAsk(unittest.TestCase):
         def run(m, c, types_):
             m.agent_controller_history = lambda _e="": []
             m._PROGRESS.clock = lambda: t[0]
-            m._PROGRESS.sink = types_.SimpleNamespace(show=shown.append, clear=lambda: shown.append(None),
-                                                      show_for=lambda x, s=0: shown.append("DONE " + x))
+            m._PROGRESS.sink = types_.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: shown.append(None),
+                                                      show_for=lambda x, s=0, owner=None: shown.append("DONE " + x))
             path = "bfacw_translate:" + json.dumps({"scene": "S", "strips": ["a", "b", "c"]})
             me = types_.SimpleNamespace(path=path, current="Hello", what="text", shown=True, span="",
                                         report=lambda lvl, text: reports.append(text))
@@ -356,6 +363,48 @@ class TestEveryWandGoesThroughAsk(unittest.TestCase):
             m._forget_pending()
             self.assertEqual(m._PROGRESS.line(), "")
             self.assertEqual(m._PENDING, {})
+        self._check_any(run)
+
+    def test_translate_captions_has_its_own_name_and_the_count(self):
+        def run(m, c, types_):
+            from_caps = sys_modules_captions()
+            m.agent_controller_history = lambda _e="": []
+            m._PROGRESS.clock = lambda: 5.0
+            path = from_caps.TRANSLATE_PREFIX + __import__("json").dumps({"scene": "S", "strips": ["s%d" % i for i in range(27)]})
+            me = types_.SimpleNamespace(path=path, current="Hello", what="text", shown=True, span="", report=lambda *a: None)
+            m.BFACW_OT_translate.execute(me, c)
+            self.assertEqual(m._PROGRESS.line(), "Translate Captions: waiting for the model to translate 27 captions, 0 s.")
+            m._forget_pending()
+
+        def sys_modules_captions():
+            import sys
+            return sys.modules["_fakecw.captions"]
+        self._check_any(run)
+
+    def test_a_translate_whose_chat_turn_ended_without_an_answer_ends_after_a_short_grace_and_may_be_replaced(self):
+        import time
+        def run(m, c, types_):
+            m.agent_controller_history = lambda _e="": []
+            state = types_.SimpleNamespace(is_thinking=False, conversation_history=[])
+            m._thread_state = lambda editor="", create=False: state
+            reports = []
+            me = types_.SimpleNamespace(path="p", current="Hello", what="text", shown=True, span="",
+                                        report=lambda lvl, text: reports.append(text))
+            m.BFACW_OT_translate.execute(me, c)
+            self.assertTrue(m._PENDING)
+            m._apply_when_answered()                                # the turn is not running and left no answer: grace starts
+            self.assertTrue(m._PENDING)
+            self.assertEqual(m.BFACW_OT_translate.execute(me, c), {'FINISHED'})      # a new one replaces the stuck one
+            self.assertEqual(len([r for r in reports if "already waiting" in r]), 0)
+            m._PENDING["idle"] = time.time() - m.IDLE_GRACE_S - 1
+            self.assertIsNone(m._apply_when_answered())
+            self.assertEqual(m._PENDING, {})
+            self.assertEqual(m._PROGRESS.line(), "")
+            state.is_thinking = True                                # a turn that runs refuses a second start in one line
+            m.BFACW_OT_translate.execute(me, c)
+            self.assertEqual(m.BFACW_OT_translate.execute(me, c), {'CANCELLED'})
+            self.assertEqual(reports[-1], "A translation is already waiting for the model's answer")
+            m._forget_pending()
         self._check_any(run)
 
     def _check_any(self, run):

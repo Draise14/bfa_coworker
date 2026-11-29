@@ -81,7 +81,6 @@ WAND_OPERATORS = (
     "bfacw.level_voice",
     "bfacw.level_voice_read",
     "bfacw.level_remove",
-    "bfacw.speed_up_run",
 )
 
 

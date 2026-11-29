@@ -1956,7 +1956,7 @@ def _demote(scene: Any, name: str, wanim: str, why: str) -> None:
     print("[Coworker] " + msg)
 
 
-def _rebuild_words(scene: Any, name: str, even: bool = False) -> bool:
+def _rebuild_words(scene: Any, name: str, even: bool = False, names: dict[str, list[str]] | None = None) -> bool:
     """The word strips of caption line *name* made again, from the line as it is now: the words of its
     text, each over its own frames (the line's stored word frames when they still fit the words, else
     spread over its time), laid out by :func:`_layout_of`, and keyed like the line.  Only names are held
@@ -1965,7 +1965,11 @@ def _rebuild_words(scene: Any, name: str, even: bool = False) -> bool:
     With word motions the new words must fit the channel block (the word limit, channel 128, nothing of
     somebody else's in the way): checked before anything is removed.  If they don't, the caption drops to
     Highlight only (its line draws again) or, if even that has no room, to plain, and says so in
-    :data:`NOTES`: never a clear caption with no words."""
+    :data:`NOTES`: never a clear caption with no words.
+
+    *names*: the map of :func:`_word_names` held by a caller that rebuilds many captions in a row (#694,
+    Translate): the pass over every strip is then made once, not once for each caption; the map is kept
+    up to date here.  None (every other caller): the pass is made here, as before."""
     ed = scene.sequence_editor
     pool = _all(ed)
     line = pool.get(name)
@@ -1974,7 +1978,7 @@ def _rebuild_words(scene: Any, name: str, even: bool = False) -> bool:
     tag = tag_of(line) or {}
     key = cap.style_key(tag.get("style")) or "CLEAN"
     label = str(tag.get("label") or "")
-    own = sorted(_word_names(ed).get(name, ()))
+    own = sorted((names if names is not None else _word_names(ed)).get(name, ()))
     mode = cap.tag_words(tag, key)[0]
     if mode == "motion":
         count = len(str(line.text).split())
@@ -1994,6 +1998,8 @@ def _rebuild_words(scene: Any, name: str, even: bool = False) -> bool:
     old = None
     if old_names:
         _drop_fcurves(scene, old_names)
+    if names is not None:
+        names[name] = []
     line = pool.get(name)
     if line is None:
         return False
@@ -2016,9 +2022,11 @@ def _rebuild_words(scene: Any, name: str, even: bool = False) -> bool:
     font = line.font or _font()
     made = _add_highlights(scene, line, framed, style, font, _measure(font))
     anim = tag.get("anim")
+    if names is not None and made:      # the new words are named "<line>_wNN" (none of them was left from before)
+        names[name] = [n for n in ("{:s}_w{:02d}".format(name, i + 1) for i in range(made)) if n in pool]
     if made and (anim is not None or mode == "motion"):
         line = pool.get(name)
-        news = [pool.get(n) for n in sorted(_word_names(ed).get(name, ()))]
+        news = [pool.get(n) for n in sorted((names if names is not None else _word_names(ed)).get(name, ()))]
         if line is not None:
             _animate_any(scene, line, st, [w for w in news if w is not None], words_only=True)
     return bool(made)
@@ -2287,9 +2295,9 @@ def translate_request(scene: Any, strips: list) -> tuple[str, str, str]:
     return path, cap.batch_text([s.text for s in strips]), what
 
 
-def set_caption_text(scene: Any, strip: Any, text: str) -> None:
+def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[str]] | None = None) -> None:
     """*text* into a caption strip, laid out for its style (and the letter case it was made in, #594);
-    its word strips follow."""
+    its word strips follow.  *names*: :func:`word_map`, when many captions are set in a row."""
     tag = tag_of(strip) or {}
     key = tag.get("style") or ""
     style = cap.STYLES.get(key, cap.STYLES["CLEAN"])
@@ -2299,10 +2307,16 @@ def set_caption_text(scene: Any, strip: Any, text: str) -> None:
         new = "\n".join(cap.layout_lines(text.split(), int(tag.get("chars") or 36), int(tag.get("lines") or 2),
                                          force=True) or [text])
     strip.text = cap.apply_case(new, cap.effective_case(key, (tag.get("choices") or {}).get("case")))
-    text_changed(strip, scene)
+    text_changed(strip, scene, names)
 
 
-def text_changed(strip: Any, scene: Any = None) -> None:
+def word_map(scene: Any) -> dict[str, list[str]]:
+    """The map of every caption line's word strips, for :func:`set_caption_text` / :func:`text_changed` calls in a
+    row (#694): one pass over the strips instead of one for each caption."""
+    return _word_names(scene.sequence_editor)
+
+
+def text_changed(strip: Any, scene: Any = None, names: dict[str, list[str]] | None = None) -> None:
     """A Word-by-word caption's text changed (Translate): its word strips are made again,
     the words spread over the line's time."""
     tag = tag_of(strip) or {}
@@ -2311,7 +2325,7 @@ def text_changed(strip: Any, scene: Any = None) -> None:
     if cap.tag_words(tag)[0] == "none":
         return
     scene = scene or strip.id_data
-    _rebuild_words(scene, strip.name, even=True)
+    _rebuild_words(scene, strip.name, even=True, names=names)
 
 
 def apply_translation(path: str, reply: str) -> tuple[int, int]:
@@ -3197,6 +3211,12 @@ def _draw_context_menu(self: Any, context: Any) -> None:
     layout = self.layout
     layout.separator()
     layout.operator_context = 'INVOKE_DEFAULT'
+    try:
+        from . import translate_ops
+        if translate_ops.running():         # #694: a translation of many captions is running: how to stop it
+            layout.operator("bfacw.translate_stop", text="Stop Translating Captions", icon=safe_icon('CANCEL'))
+    except ImportError:
+        pass
     path, current, what = translate_request(scene, strips)
     op = layout.operator("bfacw.translate", text="Translate Captions ({:d})...".format(len(strips)),
                          icon=safe_icon('FONT_DATA'))

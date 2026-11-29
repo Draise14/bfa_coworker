@@ -392,6 +392,15 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
         col = row.column(align=True)
         col.label(text="To")
         col.prop(prefs, "translate_language", text="")
+        if _is_captions_path(self.path):            # #694: who reads the captions (as Highlights and Make Chapters say)
+            text, kind = _privacy_line()
+            box = layout.box()
+            box.label(text="Privacy: who reads the captions", icon='LOCKED' if kind == "local" else 'WORLD')
+            import textwrap
+            col = box.column(align=True)
+            col.scale_y = 0.85
+            for row in textwrap.wrap(text, 48):
+                col.label(text=row)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         if not self.path:
@@ -415,11 +424,27 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
                 return {'CANCELLED'}
             _PENDING.clear()
             _PROGRESS.reset()
+        if _is_captions_path(self.path):
+            # #694: many captions go in batches, asked directly (no chat, no chat history), written in one undo step
+            from . import translate_ops
+            status, why = translate_ops.begin(self.path, name, source)
+            if status == "started":
+                translate_ops.start_watching()
+                self.report({'INFO'}, "Translating {:,d} captions into {:s} in batches. The status bar shows how far; "
+                                      "right-click a caption to stop.".format(len(translate_ops.JOB["names"]), name))
+                return {'FINISHED'}
+            if status != "chat":          # "chat": an External Agent and a small job: the chat takes it, as before
+                self.report({'WARNING'} if status == "busy" else {'ERROR'}, why)
+                return {'CANCELLED'}
         editor = _editor_kind(context)
         history = agent_controller_history(editor)
-        if not _ask(context, translate_text(self.path, self.current, name, self.what, source), "ASK"):
+        question = translate_text(self.path, self.current, name, self.what, source)
+        known = [m for m in history if _is_question(m, question)]
+        if not _ask(context, question, "ASK"):
             return {'CANCELLED'}
-        _PENDING.update(path=self.path, span=self.span, seen=len(history), since=time.time(), editor=editor)
+        # The answer is found by the question it follows, not by a place in the history: the chat compacts its
+        # history in place (a turn after a "not sent" one), so a place counted now points past the answer later.
+        _PENDING.update(path=self.path, span=self.span, question=question, known=known, since=time.time(), editor=editor)
         _progress_begin(self.path)
         if not bpy.app.timers.is_registered(_apply_when_answered):
             # persistent: a file load must not drop the timer and leave the translation waiting for good
@@ -430,9 +455,9 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
 
 # The translation waiting for its answer: written in by Coworker, not by the agent.
 _PENDING: dict[str, Any] = {}
-# #694: the line the status bar shows while the model answers ("Translate Captions: waiting for the model to translate
-# 27 captions, 14 s.").  The model answers once for all the lines (no batches yet), so there is no "N of M" to count; the
-# seconds move.  The translation has no panel of its own (it is a right-click entry), so the status bar carries it.
+# #694: the line the status bar shows while the chat answers a Translate ("Translate: waiting for the model to translate
+# the text, 14 s.").  The chat route is one request, so there is no "N of M" to count; the seconds move.  Many captions
+# do not come here (translate_ops: batches, with their own line) except an External Agent's small job.
 _PROGRESS = WandProgress("Translate")
 IDLE_GRACE_S = 15.0        # how long a Translate waits after its chat turn has ended with no answer
 
@@ -462,6 +487,11 @@ def _forget_pending(*_args: Any) -> None:
     """A file is loading (or the add-on is going): the translation waiting for an answer belongs to the old file."""
     _PENDING.clear()
     _PROGRESS.reset()
+    try:
+        from . import translate_ops
+        translate_ops.reset()             # #694: so does a translation of many captions that is running
+    except ImportError:
+        pass
 
 
 def _thread_state(editor: str = "", create: bool = False) -> Any:
@@ -477,21 +507,78 @@ def agent_controller_history(editor: str = "") -> list:
     return _thread_state(editor, create=True).conversation_history
 
 
+def _privacy_line() -> tuple[str, str]:
+    """``(text, kind)``: where the captions' text goes (the line Highlights and Make Chapters show)."""
+    try:
+        from . import highlight_picks_ops
+        text, kind = highlight_picks_ops._engine()      # pylint: disable=protected-access
+    except Exception:  # pylint: disable=broad-exception-caught
+        return "The captions' text goes to the model Coworker is set to use.", "local"
+    if kind == "external":
+        text = "Your agent reads the captions, so the text goes to its own service (up to 50 captions, through the chat)."
+    else:
+        text = text.replace("transcript", "captions")
+    return text, kind
+
+
+def _is_captions_path(path: str) -> bool:
+    try:
+        from . import captions
+        return path.startswith(captions.TRANSLATE_PREFIX)
+    except ImportError:
+        return False
+
+
+def _content_text(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, list):
+        return " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+    return str(content or "")
+
+
+def _is_question(message: dict, question: str) -> bool:
+    # the start of the question is enough (and survives the chat adding to the end of it, or tidying it)
+    return message.get("role") == "user" and question[:240] in _content_text(message)
+
+
+def find_reply(history: list, question: str, known: list) -> tuple[bool, str]:
+    """``(the question is in the history, the reply to it)``.  The question is the newest user message with its text that
+    was not already there when it was sent (*known*, compared by identity); the reply is the last assistant text after
+    it up to the next user message.  Where they sit in the list does not matter: the chat may have made the list shorter since."""
+    mine = -1
+    for i in range(len(history) - 1, -1, -1):
+        m = history[i]
+        if _is_question(m, question) and not any(m is k for k in known):
+            mine = i
+            break
+    if mine < 0:
+        return False, ""
+    reply = ""
+    for m in history[mine + 1:]:                # the turn's answer: nothing after a later user message counts
+        if m.get("role") == "user":
+            break
+        if m.get("role") == "assistant" and _content_text(m).strip():
+            reply = _content_text(m)
+    return True, reply
+
+
 def _apply_when_answered() -> float | None:
     if not _PENDING:
         return None
     state = _thread_state(_PENDING.get("editor", ""))
-    history = state.conversation_history
-    reply = next((m.get("content") or "" for m in reversed(history[_PENDING["seen"]:])
-                  if m.get("role") == "assistant" and (m.get("content") or "").strip()), "")
+    found, reply = find_reply(state.conversation_history, _PENDING["question"], _PENDING.get("known") or [])
     if state.is_thinking or not reply:          # the turn still runs, or hasn't answered yet
         if state.is_thinking:
             _PENDING.pop("idle", None)
         else:                                       # the chat turn has ended and left no answer: a short grace, then say so
             _PENDING.setdefault("idle", time.time())
-            if time.time() - _PENDING["idle"] > IDLE_GRACE_S:
+            err = str(getattr(state, "error", "") or "").strip()
+            grace = IDLE_GRACE_S if found and not err else min(IDLE_GRACE_S, 4.0)
+            if time.time() - _PENDING["idle"] > grace:
                 _PENDING.clear()
-                print("[Coworker] " + _PROGRESS.finish("stopped after {elapsed}: the chat turn ended without an answer"))
+                why = ("the chat turn ended without an answer" + (": " + err[:120] if err else "") if found
+                       else "the question is no longer in the chat history")
+                print("[Coworker] " + _PROGRESS.finish("stopped after {elapsed}: " + why))
                 return None
         if time.time() - _PENDING["since"] > 600:       # no answer in 10 minutes: give up
             _PENDING.clear()
@@ -748,8 +835,16 @@ _THING_MENUS = (
 )
 
 
+def _batch_classes() -> tuple[type, ...]:
+    try:
+        from . import translate_ops
+        return translate_ops.classes()
+    except ImportError:
+        return ()
+
+
 def register() -> None:
-    for cls in _CLASSES:
+    for cls in _CLASSES + _batch_classes():
         bpy.utils.register_class(cls)
     handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
     if handlers is not None and _forget_pending not in handlers:
@@ -783,6 +878,12 @@ def unregister() -> None:
     timers = getattr(getattr(bpy, "app", None), "timers", None)
     if timers is not None and timers.is_registered(_apply_when_answered):
         timers.unregister(_apply_when_answered)
+    try:
+        from . import translate_ops
+        if timers is not None and timers.is_registered(translate_ops._job_tick):    # pylint: disable=protected-access
+            timers.unregister(translate_ops._job_tick)                              # pylint: disable=protected-access
+    except ImportError:
+        pass
     _forget_pending()
     for menu, fn in _HOOKED:
         try:
@@ -790,7 +891,7 @@ def unregister() -> None:
         except (ValueError, RuntimeError):
             pass
     _HOOKED.clear()
-    for cls in reversed(_CLASSES):
+    for cls in reversed(_CLASSES + _batch_classes()):
         try:
             bpy.utils.unregister_class(cls)
         except RuntimeError:

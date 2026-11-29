@@ -17,13 +17,59 @@ __all__ = (
     "template_params",
 )
 
+import json
+import math
 import string
+
+# Parameters that are text (they go inside "..." in a template); every other parameter is a number.
+# A value is never pasted into the code as it came: text is escaped, numbers are checked (#691).
+_TEXT_PARAMS = ("name", "mat_name", "engine")
+
+
+def _merge_params(params=None):
+    """The template defaults updated by *params*, every value made safe to paste into code.
+
+    Text is escaped for a double-quoted literal (a quote, a backslash or a line break in an
+    object name stays inside the string); a number must be finite (``"2.5"`` is read as 2.5).
+    Anything else raises ``ValueError`` naming the parameter.
+    """
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise ValueError("params must be an object like {{\"name\": \"Cube\"}}, got {!r}.".format(params))
+    merged = dict(_TEMPLATE_DEFAULTS)
+    # A key no template uses is dropped: it never reaches the code.
+    merged.update({k: v for k, v in params.items() if k in _TEMPLATE_DEFAULTS})
+    for key, value in merged.items():
+        if key in _TEXT_PARAMS:
+            merged[key] = json.dumps(str(value), ensure_ascii=False)[1:-1]
+        elif isinstance(value, (bool, int)):
+            merged[key] = int(value)
+        elif isinstance(value, float) and math.isfinite(value):
+            merged[key] = value
+        elif isinstance(value, str):
+            merged[key] = _number_from_text(key, value)
+        else:
+            raise ValueError("{:s} must be a number, got {!r}.".format(key, value))
+    return merged
+
+
+def _number_from_text(key, text):
+    try:
+        number = int(text.strip())
+    except ValueError:
+        try:
+            number = float(text.strip())
+        except ValueError:
+            raise ValueError("{:s} must be a number, got {!r}.".format(key, text)) from None
+    if isinstance(number, float) and not math.isfinite(number):
+        raise ValueError("{:s} must be a number, got {!r}.".format(key, text))
+    return number
 
 
 def _tmpl_create_torus(params=None):
     """Template: create_torus"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.mesh.primitive_torus_add(major_radius={major_radius}, minor_radius={minor_radius}, major_segments={major_segments}, minor_segments={minor_segments})\n'
@@ -35,8 +81,7 @@ def _tmpl_create_torus(params=None):
 
 def _tmpl_create_cube(params=None):
     """Template: create_cube"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.mesh.primitive_cube_add(size={size})\n'
@@ -48,8 +93,7 @@ def _tmpl_create_cube(params=None):
 
 def _tmpl_create_uv_sphere(params=None):
     """Template: create_uv_sphere"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.mesh.primitive_uv_sphere_add(segments={segments}, ring_count={ring_count})\n'
@@ -61,8 +105,7 @@ def _tmpl_create_uv_sphere(params=None):
 
 def _tmpl_create_cylinder(params=None):
     """Template: create_cylinder"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.mesh.primitive_cylinder_add(vertices={vertices}, radius={radius}, depth={depth})\n'
@@ -74,8 +117,7 @@ def _tmpl_create_cylinder(params=None):
 
 def _tmpl_create_plane(params=None):
     """Template: create_plane"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.mesh.primitive_plane_add(size={size})\n'
@@ -87,8 +129,7 @@ def _tmpl_create_plane(params=None):
 
 def _tmpl_add_material(params=None):
     """Template: add_material"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -103,8 +144,7 @@ def _tmpl_add_material(params=None):
 
 def _tmpl_smooth_shade(params=None):
     """Template: smooth_shade"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.object.shade_smooth()\n'
@@ -113,8 +153,7 @@ def _tmpl_smooth_shade(params=None):
 
 def _tmpl_auto_smooth(params=None):
     """Template: auto_smooth"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy, math\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -124,8 +163,7 @@ def _tmpl_auto_smooth(params=None):
 
 def _tmpl_add_subsurf(params=None):
     """Template: add_subsurf"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -137,8 +175,7 @@ def _tmpl_add_subsurf(params=None):
 
 def _tmpl_add_array(params=None):
     """Template: add_array"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -150,8 +187,7 @@ def _tmpl_add_array(params=None):
 
 def _tmpl_add_bevel(params=None):
     """Template: add_bevel"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -163,8 +199,7 @@ def _tmpl_add_bevel(params=None):
 
 def _tmpl_add_solidify(params=None):
     """Template: add_solidify"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -175,8 +210,7 @@ def _tmpl_add_solidify(params=None):
 
 def _tmpl_add_smooth(params=None):
     """Template: add_smooth"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -188,8 +222,7 @@ def _tmpl_add_smooth(params=None):
 
 def _tmpl_add_remesh(params=None):
     """Template: add_remesh"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -201,8 +234,7 @@ def _tmpl_add_remesh(params=None):
 
 def _tmpl_set_render_engine(params=None):
     """Template: set_render_engine"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.context.scene.render.engine = "{engine}"\n'
@@ -213,8 +245,7 @@ def _tmpl_set_render_engine(params=None):
 
 def _tmpl_setup_camera(params=None):
     """Template: setup_camera"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'bpy.ops.object.camera_add(location=({x}, {y}, {z}))\n'
@@ -228,8 +259,7 @@ def _tmpl_setup_camera(params=None):
 
 def _tmpl_keyframe_location(params=None):
     """Template: keyframe_location"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -240,8 +270,7 @@ def _tmpl_keyframe_location(params=None):
 
 def _tmpl_keyframe_rotation(params=None):
     """Template: keyframe_rotation"""
-    p = dict(_TEMPLATE_DEFAULTS)
-    if params: p.update(params)
+    p = _merge_params(params)
     return (
         'import bpy, math\n'
         'obj = bpy.context.view_layer.objects.active\n'
@@ -375,13 +404,23 @@ def _render_template(name, params=None):
 
 
 def _plan_to_code(steps):
-    """Convert plan steps into executable Blender code."""
+    """Convert plan steps into executable Blender code.
+
+    A step that is not an object, a parameter that is not a number or text, or a ``code``
+    that is not text is a ``ValueError`` naming the step (the tool answers it as an error).
+    """
     parts = ["import bpy", "import math", ""]
     for i, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise ValueError("Step {:d} must be an object like {{\"template\": \"create_cube\", \"params\": {{}}}} "
+                             "or {{\"code\": \"...\"}}, got {!r}.".format(i + 1, step))
         tmpl_name = step.get("template")
         params = step.get("params", {})
         if tmpl_name and tmpl_name in _TEMPLATES:
-            code_block = _render_template(tmpl_name, params)
+            try:
+                code_block = _render_template(tmpl_name, params)
+            except ValueError as ex:
+                raise ValueError("Step {:d} ({:s}): {:s}".format(i + 1, str(tmpl_name), str(ex))) from None
             if code_block:
                 parts.append("# Step {:d}: {}".format(i+1, tmpl_name))
                 for line in code_block.split(chr(10)):
@@ -391,6 +430,8 @@ def _plan_to_code(steps):
                     parts.append(line)
                 parts.append("")
         elif "code" in step:
+            if not isinstance(step["code"], str):
+                raise ValueError("Step {:d}: code must be text, got {!r}.".format(i + 1, step["code"]))
             parts.append("# Step {:d}: custom".format(i+1))
             parts.append(step["code"])
             parts.append("")

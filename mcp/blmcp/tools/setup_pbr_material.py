@@ -18,6 +18,7 @@ __all__ = (
     "register",
 )
 
+from blmcp.tools_helpers.code_literals import is_plain_asset_id, number_literal, parse_rgba
 from blmcp.tools_helpers.connection import send_code  # pylint: disable=import-error
 from blmcp.tools_helpers.polyhaven_pbr import (  # pylint: disable=import-error
     CACHE_DIR,
@@ -76,7 +77,17 @@ def register(mcp: FastMCP) -> None:
         Returns:
             A dict with ``status``, ``message``, and ``material_name``.
         """
+        # Checked before anything is downloaded or sent: these values go into the code Blender runs (#691).
+        try:
+            parse_rgba("base_color", base_color)
+            number_literal("metallic", metallic)
+            number_literal("roughness", roughness)
+        except ValueError as ex:
+            return {"status": "error", "message": str(ex)}
         if use_polyhaven_textures and polyhaven_asset_id:
+            if not is_plain_asset_id(polyhaven_asset_id):
+                return {"status": "error", "message": "polyhaven_asset_id {!r} is not a Poly Haven id "
+                        "(letters, digits, _ - . only).".format(polyhaven_asset_id)}
             return _setup_with_polyhaven(
                 material_name=material_name,
                 asset_id=polyhaven_asset_id,

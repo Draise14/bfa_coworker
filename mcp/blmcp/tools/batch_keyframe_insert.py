@@ -17,6 +17,7 @@ __all__ = (
 
 import json
 
+from blmcp.tools_helpers.code_literals import int_literal, number_list_literal, number_literal, split_property_path
 from blmcp.tools_helpers.connection import send_code
 from mcp.server.fastmcp import FastMCP  # pylint: disable=import-error,no-name-in-module
 from mcp.types import ToolAnnotations  # pylint: disable=import-error,no-name-in-module
@@ -65,12 +66,23 @@ def register(mcp: FastMCP) -> None:
         except (json.JSONDecodeError, TypeError) as ex:
             return {"status": "error", "message": "Invalid JSON: {:s}".format(str(ex))}
 
-        code = _build_keyframe_code(data)
+        try:
+            code = _build_keyframe_code(data)
+        except ValueError as ex:
+            return {"status": "error", "message": str(ex)}
         return send_code(code, strict_json=True)
 
 
-def _build_keyframe_code(data: dict) -> str:
-    """Generate Blender Python code for batch keyframe insertion."""
+def _build_keyframe_code(data: object) -> str:
+    """Generate Blender Python code for batch keyframe insertion.
+
+    Every value from *data* goes into the code as a literal (``repr``): an object name or a
+    data path is text, never code (#691).  A value that is not what it should be is a
+    ``ValueError`` with a message for the model.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("objects", []), list):
+        raise ValueError('keyframes_json must be an object like {"objects": [{"name": ..., "frames": [...]}]}.')
+    objects = data.get("objects", [])
     lines = [
         "import bpy",
         "result = {'status': 'ok', 'keyframed': []}",
@@ -78,49 +90,60 @@ def _build_keyframe_code(data: dict) -> str:
         "",
     ]
 
-    objects = data.get("objects", [])
-    for obj_data in objects:
+    for n, obj_data in enumerate(objects):
+        if not isinstance(obj_data, dict):
+            raise ValueError("objects[{:d}] must be an object with a name and frames, got {!r}.".format(n, obj_data))
         name = obj_data.get("name", "")
         frames = obj_data.get("frames", [])
+        if not isinstance(name, str):
+            raise ValueError("objects[{:d}].name must be text, got {!r}.".format(n, name))
+        if not isinstance(frames, list):
+            raise ValueError("objects[{:d}].frames must be a list, got {!r}.".format(n, frames))
 
-        lines.append("# Object: {:s}".format(name))
-        lines.append("obj = bpy.data.objects.get('{:s}')".format(name))
+        lines.append("# Object " + str(n + 1))
+        lines.append("obj = bpy.data.objects.get({!r})".format(name))
         lines.append("if obj is None:")
         lines.append("    result['status'] = 'error'")
-        lines.append("    result['message'] = 'Object {:s} not found'".format(name))
+        lines.append("    result['message'] = 'Object ' + {!r} + ' not found'".format(name))
         lines.append("    result['keyframed'] = []")
         lines.append("    raise SystemExit(0)")
 
-        for f in frames:
-            frame = f.get("frame", 1)
+        for k, f in enumerate(frames):
+            here = "objects[{:d}].frames[{:d}]".format(n, k)
+            if not isinstance(f, dict):
+                raise ValueError("{:s} must be an object with a frame number, got {!r}.".format(here, f))
+            frame = int_literal(here + ".frame", f.get("frame", 1))
             lines.append("")
-            lines.append("scene.frame_set({:d})".format(frame))
+            lines.append("scene.frame_set({:s})".format(frame))
 
-            if "location" in f:
-                loc = f["location"]
-                lines.append("obj.location = ({:f}, {:f}, {:f})".format(*loc))
-                lines.append("obj.keyframe_insert(data_path='location', frame={:d})".format(frame))
+            for key, prop in (("location", "location"), ("rotation", "rotation_euler"), ("scale", "scale")):
+                if key in f:
+                    values = number_list_literal(here + "." + key, f[key], 3)
+                    lines.append("obj.{:s} = {:s}".format(prop, values))
+                    lines.append("obj.keyframe_insert(data_path={!r}, frame={:s})".format(prop, frame))
 
-            if "rotation" in f:
-                rot = f["rotation"]
-                lines.append("obj.rotation_euler = ({:f}, {:f}, {:f})".format(*rot))
-                lines.append("obj.keyframe_insert(data_path='rotation_euler', frame={:d})".format(frame))
+            data_paths = f.get("data_paths", [])
+            if not isinstance(data_paths, list):
+                raise ValueError("{:s}.data_paths must be a list, got {!r}.".format(here, data_paths))
+            for j, dp in enumerate(data_paths):
+                where = "{:s}.data_paths[{:d}]".format(here, j)
+                if not isinstance(dp, dict):
+                    raise ValueError('{:s} must be {{"path": ..., "value": ...}}, got {!r}.'.format(where, dp))
+                owner, prop, index = split_property_path(dp.get("path", ""))
+                value = number_literal(where + ".value", dp.get("value", 0.0))
+                # The path is only ever passed to Blender as a string (path_resolve / data_path),
+                # never joined into code as ``obj.<path>``.
+                lines.append("_owner = obj.path_resolve({!r}) if {!r} else obj".format(owner, owner))
+                if index is None:
+                    lines.append("setattr(_owner, {!r}, {:s})".format(prop, value))
+                    lines.append("obj.keyframe_insert(data_path={!r}, frame={:s})".format(
+                        (owner + "." if owner else "") + prop, frame))
+                else:
+                    lines.append("getattr(_owner, {!r})[{:d}] = {:s}".format(prop, index, value))
+                    lines.append("obj.keyframe_insert(data_path={!r}, index={:d}, frame={:s})".format(
+                        (owner + "." if owner else "") + prop, index, frame))
 
-            if "scale" in f:
-                s = f["scale"]
-                lines.append("obj.scale = ({:f}, {:f}, {:f})".format(*s))
-                lines.append("obj.keyframe_insert(data_path='scale', frame={:d})".format(frame))
-
-            if "data_paths" in f:
-                for dp in f["data_paths"]:
-                    path = dp.get("path", "")
-                    value = dp.get("value", 0.0)
-                    lines.append("obj.{:s} = {:f}".format(path, value))
-                    lines.append("obj.keyframe_insert(data_path='{:s}', frame={:d})".format(path, frame))
-
-            lines[-1] = lines[-1]  # no-op
-
-        lines.append("result['keyframed'].append('{:s}')".format(name))
+        lines.append("result['keyframed'].append({!r})".format(name))
         lines.append("")
 
     lines.append("result['message'] = 'Keyframed {:d} objects'".format(len(objects)))

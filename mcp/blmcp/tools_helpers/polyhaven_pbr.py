@@ -28,6 +28,8 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
+from blmcp.tools_helpers.code_literals import number_literal, parse_rgba
+
 
 POLYHAVEN_API = "https://api.polyhaven.com"
 POLYHAVEN_DL = "https://dl.polyhaven.org/file/ph-assets"
@@ -313,9 +315,16 @@ def build_pbr_material_code(
     roughness:
         Fallback roughness value (0-1).
     """
-    # Escape backslashes for Blender string literals.
+    # A path goes into the code as a literal: a quote or backslash in a folder name (a user
+    # called O'Brien) cannot end the string (#691).
     def _safe(p: Path) -> str:
-        return str(p).replace("\\", "\\\\")
+        return repr(str(p))
+
+    # Everything that is pasted into the code is checked first; a bad value is a ValueError.
+    rgba = parse_rgba("base_color", base_color) if "diffuse" not in texture_map_paths else None
+    metallic_text = number_literal("metallic", metallic)
+    roughness_text = number_literal("roughness", roughness)
+    name_literal = repr(str(material_name))
 
     has_diffuse = "diffuse" in texture_map_paths
     has_normal = "normal" in texture_map_paths
@@ -328,7 +337,8 @@ def build_pbr_material_code(
         "import bpy",
         "",
         "# -- Create material --",
-        f"mat = bpy.data.materials.new(name='{material_name}')",
+        f"_name = {name_literal}",
+        "mat = bpy.data.materials.new(name=_name)",
         "nodes = mat.node_tree.nodes",
         "links = mat.node_tree.links",
         "nodes.clear()",
@@ -347,7 +357,7 @@ def build_pbr_material_code(
         safe_path = _safe(texture_map_paths["diffuse"])
         lines += [
             "# -- Diffuse / Base Color --",
-            f"_diff_img = bpy.data.images.load('{safe_path}')",
+            f"_diff_img = bpy.data.images.load({safe_path})",
             "_diff_img.colorspace_settings.name = 'sRGB'",
             "_diff_node = nodes.new('ShaderNodeTexImage')",
             "_diff_node.image = _diff_img",
@@ -359,7 +369,7 @@ def build_pbr_material_code(
             safe_ao = _safe(texture_map_paths["ao"])
             lines += [
                 "# -- AO mixed with Diffuse --",
-                f"_ao_img = bpy.data.images.load('{safe_ao}')",
+                f"_ao_img = bpy.data.images.load({safe_ao})",
                 "_ao_img.colorspace_settings.name = 'Non-Color'",
                 "_ao_node = nodes.new('ShaderNodeTexImage')",
                 "_ao_node.image = _ao_img",
@@ -380,17 +390,15 @@ def build_pbr_material_code(
             ]
     else:
         # Fallback: use base_color parameter.
-        rgba = [float(x) for x in base_color.split(",")]
-        rgba = (rgba + [1.0] * 4)[:4]
         lines += [
             "# -- Base Color (fallback -- no texture) --",
-            f"bsdf.inputs['Base Color'].default_value = {rgba}",
+            f"bsdf.inputs['Base Color'].default_value = {rgba!r}",
             "",
         ]
 
     # -- Metallic --
     lines += [
-        f"bsdf.inputs['Metallic'].default_value = {metallic}",
+        f"bsdf.inputs['Metallic'].default_value = {metallic_text}",
         "",
     ]
 
@@ -399,7 +407,7 @@ def build_pbr_material_code(
         safe_nor = _safe(texture_map_paths["normal"])
         lines += [
             "# -- Normal Map --",
-            f"_nor_img = bpy.data.images.load('{safe_nor}')",
+            f"_nor_img = bpy.data.images.load({safe_nor})",
             "_nor_img.colorspace_settings.name = 'Non-Color'",
             "_nor_tex = nodes.new('ShaderNodeTexImage')",
             "_nor_tex.image = _nor_img",
@@ -416,7 +424,7 @@ def build_pbr_material_code(
         safe_rough = _safe(texture_map_paths["roughness"])
         lines += [
             "# -- Roughness --",
-            f"_rough_img = bpy.data.images.load('{safe_rough}')",
+            f"_rough_img = bpy.data.images.load({safe_rough})",
             "_rough_img.colorspace_settings.name = 'Non-Color'",
             "_rough_tex = nodes.new('ShaderNodeTexImage')",
             "_rough_tex.image = _rough_img",
@@ -429,7 +437,7 @@ def build_pbr_material_code(
         safe_arm = _safe(texture_map_paths["arm"])
         lines += [
             "# -- Roughness from ARM (Green channel) --",
-            f"_arm_img = bpy.data.images.load('{safe_arm}')",
+            f"_arm_img = bpy.data.images.load({safe_arm})",
             "_arm_img.colorspace_settings.name = 'Non-Color'",
             "_arm_tex = nodes.new('ShaderNodeTexImage')",
             "_arm_tex.image = _arm_img",
@@ -445,7 +453,7 @@ def build_pbr_material_code(
         ]
     else:
         lines += [
-            f"bsdf.inputs['Roughness'].default_value = {roughness}",
+            f"bsdf.inputs['Roughness'].default_value = {roughness_text}",
             "",
         ]
 
@@ -454,7 +462,7 @@ def build_pbr_material_code(
         safe_disp = _safe(texture_map_paths["displacement"])
         lines += [
             "# -- Displacement --",
-            f"_disp_img = bpy.data.images.load('{safe_disp}')",
+            f"_disp_img = bpy.data.images.load({safe_disp})",
             "_disp_img.colorspace_settings.name = 'Non-Color'",
             "_disp_tex = nodes.new('ShaderNodeTexImage')",
             "_disp_tex.image = _disp_img",
@@ -476,9 +484,9 @@ def build_pbr_material_code(
         "    else:",
         "        _obj.data.materials.append(mat)",
         "",
-        f"result = {{'status': 'ok', 'message': 'Created PBR material: {material_name}', "
-        f"'material_name': '{material_name}', "
-        f"'maps_used': {[k for k in texture_map_paths if not k.startswith('tex_')]}}}",
+        "result = {'status': 'ok', 'message': 'Created PBR material: ' + _name, "
+        "'material_name': _name, "
+        f"'maps_used': {[k for k in texture_map_paths if not k.startswith('tex_')]!r}}}",
     ]
 
     return "\n".join(lines)
@@ -494,11 +502,11 @@ def build_blend_import_code(
     with materials already set up.  This code appends them into the current
     scene.
     """
-    safe_path = blend_path.replace("\\", "\\\\")
+    safe_path = repr(str(blend_path))
     return (
         "import bpy\n"
         "\n"
-        f"_blend_path = '{safe_path}'\n"
+        f"_blend_path = {safe_path}\n"
         "\n"
         "# Append all objects from the .blend file.\n"
         "with bpy.data.libraries.load(_blend_path) as (data_src, data_dst):\n"
@@ -519,6 +527,6 @@ def build_blend_import_code(
         "    if _coll is not None and _coll.name not in bpy.context.scene.collection.children:\n"
         "        bpy.context.scene.collection.children.link(_coll)\n"
         "\n"
-        f"result = {{'status': 'ok', 'message': 'Appended model from {asset_id}', "
+        "result = {'status': 'ok', 'message': 'Appended model from ' + " + repr(str(asset_id)) + ", "
         f"'objects': _appended}}"
     )

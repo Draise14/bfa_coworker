@@ -120,7 +120,8 @@ class TestFitHook(unittest.TestCase):
         self.assertFalse(fit["shortened"])
         self.check_fits(fit, 1080, 1920)
         self.assertGreater(SP.estimate_width("\U0001F525", 100), SP.estimate_width("a", 100))       # an emoji is about an em
-        self.assertEqual(SP.estimate_width("\u6211", 100), 100.0)
+        self.assertEqual(SP.estimate_width("我", 100, bold=False), 100.0)
+        self.assertAlmostEqual(SP.estimate_width("我", 100), 115.0)
 
     def test_the_estimate_does_not_shorten_the_example_title(self):
         title = "I'm using a trick I learned from Iris and Alan: having multiple fog boxes."

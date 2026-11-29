@@ -81,6 +81,7 @@ HOOK_ELLIPSIS = "..."
 # Width of a character in em when the font can't be measured: the average of Inter's regular face for English text is
 # about 0.53 and of its bold face about 0.58; the estimate is a little wider so that the title errs on the small side.
 _EM_REGULAR, _EM_BOLD = 0.56, 0.62
+_WIDE_REGULAR, _WIDE_BOLD = 1.0, 1.15            # CJK, emoji and symbols: about an em; Blender's synthetic bold makes them wider (seen live)
 # Remove Silences for a short: tighter than for a long edit (threshold dB, shortest silence s, padding s, shortest keep s).
 SILENCES = (-40.0, 0.3, 0.1, 0.2)
 # A short never loses more than this share of its pick to Remove Silences, and keeps at least this many seconds (#692).
@@ -229,14 +230,15 @@ def _wide(ch: str) -> bool:
 
 def estimate_width(text: str, px: float, bold: bool = True) -> float:
     """The width of *text* at *px* when the font can't be measured: a per-character estimate, :data:`_EM_BOLD` (or
-    :data:`_EM_REGULAR`) em a Latin character, 1.0 em a wide one (CJK, emoji, symbols).  Inter's real average is 0.53 /
+    :data:`_EM_REGULAR`) em a Latin character, 1.0 (bold: 1.15, measured live) em a wide one (CJK, emoji, symbols).  Inter's real average is 0.53 /
     0.58 em, so the estimate runs about 5 to 7 % wide; a line of capitals or of ``m`` and ``w`` is wider than the
     average by up to 25 %, a line of ``i``, ``l`` and ``t`` narrower by up to 40 %: the error of a line is about
     +/-20 %, and the margin of the fit (7 % each side) plus the estimate's own surplus take most of it.  CJK glyphs are
     one em in nearly every font (error a few %); an emoji is 1.0 to 1.3 em.  With the font measured (``blf``) the
     error is about a pixel."""
     em = _EM_BOLD if bold else _EM_REGULAR
-    return sum(0.0 if unicodedata.combining(c) else (1.0 if _wide(c) else em) for c in str(text)) * float(px)
+    wide = _WIDE_BOLD if bold else _WIDE_REGULAR
+    return sum(0.0 if unicodedata.combining(c) else (wide if _wide(c) else em) for c in str(text)) * float(px)
 
 
 _COVERED = ((0x20, 0x7E), (0xA0, 0x17F), (0x370, 0x3FF), (0x400, 0x4FF), (0x2000, 0x206F))

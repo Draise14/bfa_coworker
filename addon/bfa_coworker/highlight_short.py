@@ -214,6 +214,9 @@ def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions
     except Exception:  # pylint: disable=broad-exception-caught
         caption = None
     font = getattr(caption, "font", None) if caption is not None else None
+    own_font = font is not None
+    if font is None:
+        font = captions_ops._font()       # pylint: disable=protected-access  # Blender's bundled Inter: what the captions use by default, and what is measured
     bold = bool(getattr(caption, "use_bold", True)) if caption is not None else True
     fit = sp.fit_hook(text, short.render.resolution_x, short.render.resolution_y, _hook_measure(font, bold), bold)
     channel = min(128, max((s.channel for s in ed.strips), default=0) + 1)
@@ -225,8 +228,8 @@ def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions
              ("alignment_x", "CENTER"), ("wrap_width", 1.0)]       # the lines are broken by fit_hook: no wrap of Blender's
     if caption is not None:
         props += [(key, getattr(caption, key)) for key in _CAPTION_LOOK if hasattr(caption, key)]
-        if font is not None:
-            props.append(("font", font))
+    if font is not None:
+        props.append(("font", font))
     for key, value in props:
         try:
             setattr(strip, key, value)
@@ -235,7 +238,7 @@ def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions
     strip.select = False
     how = "{:d} line{:s} at {:d} px{:s}, {:s}".format(
         len(fit["lines"]), "" if len(fit["lines"]) == 1 else "s", fit["size"], ", shortened" if fit["shortened"] else "",
-        "in the font of the captions" if caption is not None and font is not None else "in the default font")
+        "in the font of the captions" if own_font else "in Blender's bundled font")
     return sp.step_line("Hook Title", "done", "\"{:s}\" over the first {:.0f} s ({:s})".format(
         " / ".join(fit["lines"]), (b - a) / _fps(short), how))
 

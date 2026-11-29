@@ -791,6 +791,10 @@ def start_server(model: str, build: str, port: int, threads: int | None = None) 
         return str(ex)
     cmd = server_command(exe, model_file(model), actual, threads or default_threads(), preset.dtw)
     try:
+        try:
+            os.replace(log_path(), log_path().with_name("whisper-server.prev.log"))   # #711: the last run's log stays
+        except OSError:
+            pass
         log = open(log_path(), "w", encoding="utf-8", errors="replace")
     except OSError:
         log = None
@@ -944,29 +948,125 @@ def piece_fields(prompt: str = "", retry: bool = False) -> tuple[tuple[str, str]
     return fields
 
 
+# Sending a piece (#711).  Connecting and waiting for the answer are two different waits.
+# * Connecting to the local server takes milliseconds; a connection request that Windows drops (seen
+#   live: 3 times in about 10 long runs) is only given up after 21 s.  CONNECT_TIMEOUT_S gives up
+#   after 5 s, so the job can send the piece again sooner.
+# * The answer comes only when the piece is done, and whisper-server takes one request at a time (the
+#   others wait in its queue): (requests ahead + 1) x (REQUEST_BASE_S + REQUEST_PER_AUDIO_S x seconds of
+#   sound).  The wait is never shorter than READ_TIMEOUT_FLOOR_S, the hour it always was: a CPU-only
+#   computer can be slower than any number measured here.
+CONNECT_TIMEOUT_S = 5.0
+READ_TIMEOUT_FLOOR_S = 3600.0
+REQUEST_BASE_S = 60.0
+REQUEST_PER_AUDIO_S = 4.0
+_WAV_BYTES_PER_S = 32000.0          # 16 kHz, 16 bit, mono
+_requests_lock = threading.Lock()
+_requests_in_flight = 0             # requests this window has on its server right now
+
+
+class ConnectError(OSError):
+    """The connection to the local speech server could not be made (nothing was sent yet)."""
+
+
+def request_timeout(audio_s: float, ahead: int = 0) -> float:
+    """Seconds one request for *audio_s* seconds of sound may wait for its answer when *ahead* other
+    requests are in the server's queue: the larger of :data:`READ_TIMEOUT_FLOOR_S` and the worst case
+    (see :data:`REQUEST_BASE_S`)."""
+    worst = (max(0, int(ahead)) + 1) * (REQUEST_BASE_S + REQUEST_PER_AUDIO_S * max(0.0, float(audio_s)))
+    return max(READ_TIMEOUT_FLOOR_S, worst)
+
+
+def requests_in_flight() -> int:
+    with _requests_lock:
+        return _requests_in_flight
+
+
+def _log_connect_failure(port: int, local_port: int, seconds: float, why: str) -> None:
+    """For the next time a connect fails inside Blender (#711): one console line at once, and on Windows
+    the ``netstat`` rows that mention the server's port, a moment later (never in the job's way).  A
+    ``TIME_WAIT 127.0.0.1:<server port> 127.0.0.1:<the client port above>`` row shows the client port
+    was still held by an earlier connection (port reuse)."""
+    print("[Coworker] whisper-server: connecting to port {:d} failed after {:.1f} s from client port {:s} ({:s})".format(
+        port, seconds, str(local_port) if local_port else "unknown", why))
+    if sys.platform != "win32":
+        return
+
+    def run() -> None:
+        try:
+            out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=5,
+                                 creationflags=_CREATE_NO_WINDOW).stdout
+            rows = [ln.strip() for ln in out.splitlines() if ":{:d} ".format(port) in ln]
+            print("[Coworker] whisper-server: netstat rows for port {:d} ({:d}): {:s}".format(
+                port, len(rows), " | ".join(rows[:12])))
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _connect(port: int) -> socket.socket:
+    """A connected socket to the local server, or :class:`ConnectError` after :data:`CONNECT_TIMEOUT_S`."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    t0 = time.monotonic()
+    try:
+        sock.settimeout(CONNECT_TIMEOUT_S)
+        sock.connect(("127.0.0.1", int(port)))
+        return sock
+    except OSError as ex:
+        try:
+            local = sock.getsockname()[1]
+        except OSError:
+            local = 0
+        sock.close()
+        why = str(ex) or type(ex).__name__
+        _log_connect_failure(int(port), local, time.monotonic() - t0, why)
+        raise ConnectError(why) from None
+
+
 def transcribe_wav(wav_path: str | os.PathLike, language: str = "auto", prompt: str = "",
-                   port: int | None = None, timeout: float = 3600.0,
+                   port: int | None = None, timeout: float | None = None,
                    extra: list[tuple[str, str]] | tuple = ()) -> dict[str, Any]:
-    """POST the WAV to this window's whisper-server; returns its ``verbose_json``."""
+    """POST the WAV to this window's whisper-server; returns its ``verbose_json``.
+
+    The connection is made within :data:`CONNECT_TIMEOUT_S` (else :class:`ConnectError`); *timeout* is
+    the wait for the answer: None means :func:`request_timeout` of this WAV's length with the requests
+    already on the server ahead of it (#711)."""
+    global _requests_in_flight  # pylint: disable=global-statement
     stops = stop_count()
     port = port or running_port()
     if not port:
         raise RuntimeError("whisper-server isn't running")
     body, ctype = _multipart(inference_fields(language, prompt, extra), "file", wav_path)
-    req = urllib.request.Request("http://127.0.0.1:{:d}/inference".format(int(port)), data=body,
-                                 headers={"Content-Type": ctype}, method="POST")
+    with _requests_lock:
+        ahead = _requests_in_flight
+        _requests_in_flight += 1
+    conn = http.client.HTTPConnection("127.0.0.1", int(port))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as ex:
-        detail = ex.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError("whisper-server answered HTTP {:d}: {:s}".format(ex.code, detail)) from None
+        if timeout is None:
+            try:
+                audio_s = max(0, os.path.getsize(wav_path) - 44) / _WAV_BYTES_PER_S
+            except OSError:
+                audio_s = 0.0
+            timeout = request_timeout(audio_s, ahead)
+        conn.sock = _connect(int(port))
+        conn.sock.settimeout(timeout)
+        conn.request("POST", "/inference", body=body, headers={"Content-Type": ctype, "Connection": "close"})
+        resp = conn.getresponse()
+        data = resp.read()
+        if resp.status >= 400:
+            raise RuntimeError("whisper-server answered HTTP {:d}: {:s}".format(
+                resp.status, data.decode("utf-8", errors="replace")[:300]))
+        return json.loads(data.decode("utf-8"))
     except (OSError, http.client.HTTPException):
         # #499: Stop ends the server mid-request; the socket's own error ("[WinError 10054] An
         # existing connection was forcibly closed ...") says nothing useful then.
         if stop_count() != stops:
             raise Stopped() from None
         raise
+    finally:
+        conn.close()
+        with _requests_lock:
+            _requests_in_flight -= 1
 
 
 # OpenAI's endpoint takes at most 25 MB per file (about 13 minutes of 16 kHz mono WAV).

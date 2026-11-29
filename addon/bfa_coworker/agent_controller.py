@@ -1148,6 +1148,25 @@ def _fit_note_text(left_out: dict[str, Any], ctx: int, needed: int) -> str:
             "needs); to keep them, {:s}.".format(_ctx_label(ctx), what, back))
 
 
+def _raise_advice(needed: int, ctx: int, local: bool) -> str:
+    """The "To fix it" line for a request that does not fit.  Raising the Context Window is advised only when the
+    size that would hold the request is larger than the one in use (#694: "raise to 32K" at 32K was not true)."""
+    if local and needed > ctx > 0:
+        return ("To fix it: raise the **Context Window** to **{:s}** (Preferences > Add-ons > Coworker, "
+                "Local LLM; stop the model, pick the size, start it again), or start a new chat.".format(
+                    _ctx_label(needed)))
+    if local and not needed:
+        return ("To fix it: no Context Window size is large enough for this request, so make it smaller: start a "
+                "new chat, or ask for a part of the work at a time (fewer captions, lines or files).")
+    if local and ctx > 0:
+        return ("To fix it: the Context Window is already **{:s}**, so raising it is not the fix. Start a new chat, "
+                "or ask for a part of the work at a time (fewer captions, lines or files).".format(_ctx_label(ctx)))
+    if local:
+        return ("To fix it: raise the **Context Window** (Preferences > Add-ons > Coworker, Local LLM; stop the "
+                "model, pick a larger size, start it again), or start a new chat.")
+    return "To fix it: choose a model with a larger context window, or start a new chat."
+
+
 def _too_big_text(sizes: dict[str, int], ctx: int, budget: int, local: bool) -> str:
     """The full message when a request cannot be made to fit and is not sent."""
     need = sizes.get("messages", 0) + sizes.get("tools", 0)
@@ -1158,13 +1177,7 @@ def _too_big_text(sizes: dict[str, int], ctx: int, budget: int, local: bool) -> 
         "leaves {:,d} for the request (the rest is kept for the reply).".format(
             need, sizes.get("messages", 0), sizes.get("tools", 0), _ctx_label(ctx), budget))
     lines.append("")
-    if local:
-        needed = _ctx_needed(need)
-        lines.append("To fix it: raise the **Context Window** to **{:s}** (Preferences > Add-ons > Coworker, "
-                     "Local LLM; stop the model, pick the size, start it again), or start a new chat."
-                     .format(_ctx_label(needed) if needed else "a larger size"))
-    else:
-        lines.append("To fix it: choose a model with a larger context window, or start a new chat.")
+    lines.append(_raise_advice((_ctx_needed(need) if local else 0), ctx, local))
     return "\n".join(lines)
 
 
@@ -1880,13 +1893,7 @@ def _refused_text(real: int, server_ctx: int, local: bool, thinking: int | None)
         lines.append("Coworker made the request as small as it can and it stayed the same, so it was not "
                      "sent again.")
     lines.append("")
-    if local:
-        needed = _ctx_needed(real, thinking) if real else 0
-        lines.append("To fix it: raise the **Context Window** to **{:s}** (Preferences > Add-ons > Coworker, "
-                     "Local LLM; stop the model, pick the size, start it again), or start a new chat."
-                     .format(_ctx_label(needed) if needed else "a larger size"))
-    else:
-        lines.append("To fix it: choose a model with a larger context window, or start a new chat.")
+    lines.append(_raise_advice((_ctx_needed(real, thinking) if real else 0) if local else 0, server_ctx, local))
     return "\n".join(lines)
 
 

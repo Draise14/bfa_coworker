@@ -368,6 +368,9 @@ class TestEveryWandGoesThroughAsk(unittest.TestCase):
     def test_translate_captions_has_its_own_name_and_the_count(self):
         def run(m, c, types_):
             from_caps = sys_modules_captions()
+            import sys
+            # an External Agent with a small job: the batch path hands it to the chat route (#694)
+            sys.modules["_fakecw.translate_ops"] = types_.SimpleNamespace(begin=lambda *a, **k: ("chat", ""), reset=lambda: None)
             m.agent_controller_history = lambda _e="": []
             m._PROGRESS.clock = lambda: 5.0
             path = from_caps.TRANSLATE_PREFIX + __import__("json").dumps({"scene": "S", "strips": ["s%d" % i for i in range(27)]})

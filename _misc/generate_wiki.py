@@ -1193,8 +1193,8 @@ The **lock button** left of Send sets how much freedom the tools get, on every e
 
 | Setting | What asks |
 |---------|-----------|
-| **Strict** (default) | Every change to the scene asks first. Looking around never asks |
-| **Permissive** | Only saving or opening files, quitting, deleting, exporting, running another program, writing outside the project folder or connecting to the internet (except the Poly Haven search and status, which read the web without a card yet) |
+| **Strict** (default) | Every change to the scene asks first. Looking around never asks; reading a web page does (searching Poly Haven doesn't yet, in Coworker's own chat) |
+| **Permissive** | Only saving or opening files, quitting, deleting, exporting, running another program, writing outside the project folder or connecting to the internet (searching Poly Haven doesn't ask yet in Coworker's own chat) |
 | **Auto** | Nothing asks |
 
 When something asks, a card above the input says **who wants to run what**, with **Allow once**, **Allow this turn** (every tool until your next message) or **Deny**. It switches at once, even while Coworker is working. Details: """ + _link("Permissions & Safety", "Permissions-and-Safety") + """.
@@ -4437,7 +4437,7 @@ The **lock button left of Send** opens *Before tools run*. The same setting is
 | Setting | What happens |
 |---------|--------------|
 | **Strict** (default) | It asks before **each change to the scene**. Looking around (reading the scene, docs, screenshots) never asks |
-| **Permissive** | Changes to the scene run on their own. It asks only before **risky steps**: saving or opening files, quitting, deleting or moving files, exporting, running another program, writing outside the project folder, or connecting to the internet (except the Poly Haven search and status, which read the web without a card yet) |
+| **Permissive** | Changes to the scene run on their own. It asks only before **risky steps**: saving or opening files, quitting, deleting or moving files, exporting, running another program, writing outside the project folder, or connecting to the internet (searching Poly Haven doesn't ask yet in Coworker's own chat) |
 | **Auto** | Nothing asks; everything runs straight away (an External Agent's own tools still follow *Only Coworker Tools*) |
 
 {image_permissions}

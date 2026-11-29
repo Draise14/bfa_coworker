@@ -501,8 +501,9 @@ class _blmcp_remove_appended:
     The fallback of ``get_asset_tags`` / ``search_assets`` (a library with no index) appends the asset into the
     open file to read its tags.  Without this the asset, its materials, node groups, meshes and images stay in
     the user's file.  Everything is taken from ``bpy.data.user_map()`` (it lists every datablock of every type),
-    so nothing the appended asset dragged in is missed; ``batch_remove`` also takes the dependencies with it.
-    The datablocks that were there before are never touched.  Never raises.
+    so nothing the appended asset dragged in is missed.  ``batch_remove`` removes exactly the datablocks listed (what
+    the asset dragged in goes too, because it is new as well).  A datablock that was there before keeps its name,
+    users and fake user.  Never raises.
     """
 
     def __init__(self, bpy):
@@ -532,9 +533,7 @@ class _blmcp_remove_appended:
                 except Exception:
                     for datablock in new:       # one by one: a block already gone with its owner is skipped
                         try:
-                            collection = getattr(bpy.data, datablock.bl_rna.identifier.lower() + "s", None)
-                            if collection is not None:
-                                collection.remove(datablock)
+                            bpy.data.batch_remove([datablock])
                         except Exception:
                             pass
         except Exception:

@@ -99,7 +99,7 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **Stop cannot cancel a running render or bake (#419).**
 - **Speed Up (#704):** chapter markers and the chapter list are not moved by a later Cut or Speed Up; Cut, Edit by Transcript and Make Short refuse a sped piece.
 - **Carried over from 1.1.44:** Local checkpoints still re-read the conversation (#545); an unattended Local run crash is not confirmed fixed (#591).
-- **Stop Coworker pressed before the Local server has launched (#719)** does not stop it: the server still comes up. The fix for Restart during a Start (#712) was tested with stand-ins only, not with a real server.
+- **Start, Stop and Restart pressed close together (#712, #719):** both fixes were tested with stand-ins only, not with a real Local server.
 - **Not rated by hand yet (#652):** picks, chapters and Follow Subject on faces.
 
 ## [v1.1.44] - 2026-11-27

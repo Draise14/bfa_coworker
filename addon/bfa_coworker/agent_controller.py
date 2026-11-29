@@ -3479,7 +3479,8 @@ def _wait_for_port(
     """Wait for *port* to start accepting TCP connections.
 
     Polls ``socket.create_connection`` (each try gives up after *connect_timeout*;
-    a refused connect on Windows would otherwise take 0.5 s, #721) every
+    a refused connect on Windows would otherwise take 0.5 s, #721; a try that ends by
+    timeout raises it to 0.5 s for the later tries) every
     *interval* seconds, up to *timeout* total.  Returns ``True`` as soon as the port accepts,
     ``False`` if the timeout expires.
 
@@ -3497,6 +3498,10 @@ def _wait_for_port(
                 print("[Coworker] _wait_for_port: {:s}:{:d} ready after {:.1f}s".format(
                     host, port, elapsed))
                 return True
+        except TimeoutError:
+            # A try that ended by timeout (not by a refusal) says connects are slow on this
+            # machine (security software): give later tries the old 0.5 s (#721).
+            connect_timeout = max(connect_timeout, 0.5)
         except (OSError, socket.error):
             pass
         if proc is not None:
@@ -3519,6 +3524,8 @@ def _mcp_wait_said(proc: Any, waited: float) -> str:
     """How the MCP server's port wait ended, for the error (#558): it exited, or we gave up."""
     rc = proc.poll() if proc is not None else None
     if rc is not None:
+        if waited < 1.0:
+            return "the server exited at once with code {:d}".format(rc)
         return "the server exited after {:.0f} s with code {:d}".format(waited, rc)
     return "waited {:.0f} s".format(waited)
 
@@ -3574,8 +3581,9 @@ def _poll_until(done: Callable[[], bool], timeout: float, interval: float = _STA
 
 def _port_is_free(port: int) -> bool:
     """True when *port* can be bound on 127.0.0.1 (the test :func:`_find_available_port` makes)."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s = None
     try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if sys.platform == "win32":
             s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         s.bind(("127.0.0.1", port))
@@ -3583,7 +3591,8 @@ def _port_is_free(port: int) -> bool:
     except (OSError, socket.error):
         return False
     finally:
-        s.close()
+        if s is not None:
+            s.close()
 
 
 def _wait_port_released(port: int, timeout: float = 0.5, **kw: Any) -> bool:

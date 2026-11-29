@@ -141,8 +141,7 @@ class TestServerDiedDuringTheWait(_StartCase):
             with self.subTest(network=network):
                 self.proc = _FakeProc()
                 self.assertIsNone(self.start(network=network))
-                self.assertIn("the server exited after", ac._agent_state.error)
-                self.assertIn("with code 3", ac._agent_state.error)
+                self.assertIn("the server exited at once with code 3", ac._agent_state.error)   # #721: under 1 s
 
 
 class TestWaitReturnsAtOnceForADeadProcess(unittest.TestCase):

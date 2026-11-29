@@ -105,7 +105,10 @@ def register(mcp: FastMCP) -> None:
         templates = _load_blender_templates()
         if templates is None:
             return {"status": "error", "message": "Template system unavailable in the connected Blender addon."}
-        code = templates._plan_to_code(steps)
+        try:
+            code = templates._plan_to_code(steps)
+        except ValueError as ex:
+            return {"status": "error", "message": str(ex)}
         return send_code(untrusted_code(code), strict_json=False)
 
     @mcp.tool(

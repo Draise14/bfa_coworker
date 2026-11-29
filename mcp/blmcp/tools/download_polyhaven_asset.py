@@ -20,6 +20,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP  # pylint: disable=import-error,no-name-in-module
 from mcp.types import ToolAnnotations  # pylint: disable=import-error,no-name-in-module
+from blmcp.tools_helpers.code_literals import is_plain_asset_id
 from blmcp.tools_helpers.connection import send_code  # pylint: disable=import-error
 from blmcp.tools_helpers.polyhaven_pbr import (  # pylint: disable=import-error
     CACHE_DIR,
@@ -43,7 +44,8 @@ def _import_hdri_code(filepath: str) -> str:
     Re-applying the same HDRI reuses its world.  A world left without users
     gets a fake user so it is not lost on save.
     """
-    safe_path = filepath.replace("\\", "\\\\")
+    # The path comes from the user's home folder (a Windows user called O'Brien): a literal, never raw text (#691).
+    path_literal = repr(str(filepath))
     world_name = "HDRI " + Path(filepath).stem
     return (
         "import bpy\n"
@@ -71,7 +73,7 @@ def _import_hdri_code(filepath: str) -> str:
         'output = nodes.new("ShaderNodeOutputWorld")\n'
         "\n"
         "# Set filepath.\n"
-        f"env_tex.image = bpy.data.images.load('{safe_path}', check_existing=True)\n"
+        f"env_tex.image = bpy.data.images.load({path_literal}, check_existing=True)\n"
         "\n"
         "# Connect nodes.\n"
         'links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])\n'
@@ -104,18 +106,17 @@ def _download_includes(resolved: dict, model_dir: Path) -> list[str]:
 def _import_model_code(filepath: str) -> str:
     """Return Blender Python code to import a 3D model."""
     ext = Path(filepath).suffix.lower()
-    safe_path = filepath.replace("\\", "\\\\")
-    name = Path(filepath).stem
+    path_literal = repr(str(filepath))
     if ext in (".gltf", ".glb"):
-        import_line = 'bpy.ops.import_scene.gltf(filepath="' + safe_path + '")'
+        import_line = "bpy.ops.import_scene.gltf(filepath=" + path_literal + ")"
     elif ext == ".fbx":
-        import_line = 'bpy.ops.import_scene.fbx(filepath="' + safe_path + '")'
+        import_line = "bpy.ops.import_scene.fbx(filepath=" + path_literal + ")"
     elif ext == ".obj":
-        import_line = 'bpy.ops.import_scene.obj(filepath="' + safe_path + '")'
+        import_line = "bpy.ops.import_scene.obj(filepath=" + path_literal + ")"
     else:
         return (
             "import bpy\n"
-            'result = {"status": "error", "message": "Unsupported format: ' + ext + '"}\n'
+            "result = {'status': 'error', 'message': 'Unsupported format: ' + " + repr(ext) + "}\n"
         )
 
     return (
@@ -170,6 +171,12 @@ def register(mcp: FastMCP) -> None:
             A summary of what was downloaded and imported, including which
             PBR maps were used.
         """
+        if not is_plain_asset_id(asset_id):
+            return (
+                f"Invalid asset_id {asset_id!r}: use the id from search_polyhaven_assets "
+                "(lower-case letters, digits, _ and - only)."
+            )
+
         if asset_type not in ("hdris", "textures", "models"):
             return (
                 f"Invalid asset_type '{asset_type}'. "

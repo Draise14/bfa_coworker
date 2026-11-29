@@ -343,6 +343,7 @@ def _load_ops(texts, written=None):
     btypes.Operator = type("Base", (), {})
     bpy.props, bpy.types, bpy.app = props, btypes, mock.MagicMock()
     bpy.app.timers.is_registered = lambda fn: False
+    bpy.app.handlers = types.SimpleNamespace(undo_post=[], redo_post=[], load_pre=[], persistent=lambda f: f)
     strips = _Strips({"cap%d" % i: _Strip("cap%d" % i, t) for i, t in enumerate(texts)})
     scene = types.SimpleNamespace(name="Scene", sequence_editor=types.SimpleNamespace(strips_all=strips))
     bpy.data = types.SimpleNamespace(scenes={"Scene": scene})
@@ -510,6 +511,78 @@ class TestOps(unittest.TestCase):
         self.assertEqual(len(patch[_PKG + ".captions_ops"].maps), 1, "one pass over the strips for the whole write")
         self.assertIn("Translated 130 of 130", ops.JOB["message"])
         self.assertEqual(ops.PROGRESS.line(), "")
+
+    def start_write(self, ops, patch, count, model):
+        """The job asked and about to write: the first tick has prepared the write."""
+        with mock.patch.dict(sys.modules, patch):
+            ops.begin(_path(count), "Spanish", asker=asker(model))
+            ops.JOB["thread"].join(10)
+            ops.start_watching()
+            with mock.patch.object(ops, "_redraw"):
+                ops._job_tick()
+
+    def test_an_undo_in_the_middle_of_the_write_makes_it_start_again_and_one_undo_step_at_the_end(self):
+        for which in ("undo_post", "redo_post"):
+            with self.subTest(handler=which):
+                texts = captions(130)
+                ops, bpy, _scene, strips, undo, patch = _load_ops(texts)
+                ops.WRITE_CHUNK_S = -1.0
+                self.start_write(ops, patch, 130, Model())
+                self.assertEqual(ops.JOB["phase"], "writing")
+                self.assertIn(ops._on_undo_redo, bpy.app.handlers.undo_post)
+                self.assertIn(ops._on_undo_redo, bpy.app.handlers.redo_post)
+                lines = []
+                with mock.patch.dict(sys.modules, patch), mock.patch.object(ops, "_redraw"):
+                    for _ in range(64):
+                        ops._job_tick()
+                    self.assertEqual(sum(1 for i, st in enumerate(strips.values()) if st.text != texts[i]), 65)
+                    for i, st in enumerate(strips.values()):            # the undo: the scene goes back to before the write
+                        st.text = texts[i]
+                    for fn in getattr(bpy.app.handlers, which):
+                        fn(None)
+                    while True:
+                        nxt = ops._job_tick()
+                        lines.append(ops.PROGRESS.line())
+                        if nxt is None:
+                            break
+                self.assertTrue(any("an undo came in, writing again: 0 of 130" in x for x in lines), lines[:3])
+                self.assertTrue(all(st.text == "T:" + texts[i] for i, st in enumerate(strips.values())))
+                self.assertEqual(undo.call_count, 1, "one undo step, after a complete pass")
+                self.assertIn("Translated 130 of 130", ops.JOB["message"])
+                self.assertEqual((bpy.app.handlers.undo_post, bpy.app.handlers.redo_post), ([], []))
+
+    def test_after_an_undo_a_caption_with_some_other_text_is_left_and_counted(self):
+        texts = captions(10)
+        ops, bpy, _scene, strips, undo, patch = _load_ops(texts)
+        ops.WRITE_CHUNK_S = -1.0
+        self.start_write(ops, patch, 10, Model())
+        with mock.patch.dict(sys.modules, patch), mock.patch.object(ops, "_redraw"):
+            for _ in range(5):
+                ops._job_tick()
+            for i, st in enumerate(strips.values()):
+                st.text = texts[i]
+            strips["cap3"].text = "the undo brought back another text"
+            bpy.app.handlers.undo_post[0](None)
+            while ops._job_tick() is not None:
+                pass
+        self.assertEqual(strips["cap3"].text, "the undo brought back another text")
+        self.assertIn("Translated 9 of 10", ops.JOB["message"])
+        self.assertIn("1 were changed, renamed or removed meanwhile", ops.JOB["message"])
+        self.assertEqual(undo.call_count, 1)
+
+    def test_a_file_load_during_the_write_drops_the_handlers_and_writes_nothing_more(self):
+        texts = captions(130)
+        ops, bpy, _scene, strips, undo, patch = _load_ops(texts)
+        ops.WRITE_CHUNK_S = -1.0
+        self.start_write(ops, patch, 130, Model())
+        with mock.patch.dict(sys.modules, patch), mock.patch.object(ops, "_redraw"):
+            for _ in range(9):
+                ops._job_tick()
+            ops.reset()                                      # what the load handler does
+            self.assertEqual((bpy.app.handlers.undo_post, bpy.app.handlers.redo_post), ([], []))
+            self.assertIsNone(ops._job_tick())
+        self.assertEqual(sum(1 for i, st in enumerate(strips.values()) if st.text != texts[i]), 10)
+        self.assertEqual(undo.call_count, 0)
 
     def test_the_stop_entry_stops_the_job_and_what_is_finished_is_written(self):
         ops, _bpy, _scene, strips, undo, patch = _load_ops(captions(200))

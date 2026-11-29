@@ -73,6 +73,7 @@ def reset() -> None:
     new["id"] = int(JOB["id"]) + 1
     JOB.clear()
     JOB.update(new)
+    _drop_undo_handlers()
     PROGRESS.reset()
 
 
@@ -183,11 +184,49 @@ def start_watching() -> bool:
 
 # -- ending -----------------------------------------------------------------------------------------------
 
+# An undo or a redo while the result is being written rolls the scene to another state (there is no undo step of ours
+# yet), so the write starts again from the first caption on the next tick.  While the model is asked nothing is written
+# and an undo has nothing of ours to undo: no handler then.
+def _on_undo_redo(*_args: Any) -> None:
+    w = JOB.get("write")
+    if JOB["running"] and JOB["phase"] == "writing" and w is not None:
+        w["restart"] = True
+
+
+def _persistent(fn: Any) -> Any:
+    return getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda f: f)(fn)
+
+
+_on_undo_redo = _persistent(_on_undo_redo)         # a file load (a new session of handlers) must not drop it silently
+
+
+def _add_undo_handlers() -> None:
+    handlers = getattr(bpy.app, "handlers", None)
+    for name in ("undo_post", "redo_post"):
+        lst = getattr(handlers, name, None)
+        if lst is not None and _on_undo_redo not in lst:
+            lst.append(_on_undo_redo)
+
+
+def _drop_undo_handlers() -> None:
+    handlers = getattr(bpy.app, "handlers", None)
+    for name in ("undo_post", "redo_post"):
+        lst = getattr(handlers, name, None)
+        while lst is not None and _on_undo_redo in lst:
+            lst.remove(_on_undo_redo)
+
+
+def _same_text(a: str, b: str) -> bool:
+    """Whether the strip's text *a* is the translation *b* (the layout puts line breaks in and may change the case)."""
+    return " ".join(str(a).split()).casefold() == " ".join(str(b).split()).casefold()
+
+
 def _prepare_write() -> None:
     res = (JOB["box"] or {}).get("result") or {}
     JOB["phase"] = "writing"
     JOB["write"] = {"items": sorted(res.get("translations", {}).items()), "i": 0, "written": 0, "skipped": [],
-                    "names": None, "res": res}
+                    "names": None, "res": res, "restart": False}
+    _add_undo_handlers()
 
 
 def _write_some(budget_s: float | None = None) -> bool:
@@ -196,6 +235,10 @@ def _write_some(budget_s: float | None = None) -> bool:
     began, is left alone), so an undo or an edit between two chunks cannot leave a stale pointer."""
     from . import captions_ops
     w = JOB["write"]
+    if w.get("restart"):                   # an undo or a redo came in: what was written may be gone; look at every caption again
+        w.update(i=0, written=0, skipped=[], names=None, restart=False)
+        PROGRESS.step("an undo came in, writing again: 0 of {:,d}".format(len(w["items"])), since_start=True)
+        return False
     scene = bpy.data.scenes.get(JOB["scene"])
     if scene is None or scene.sequence_editor is None:
         w["i"] = len(w["items"])
@@ -209,15 +252,19 @@ def _write_some(budget_s: float | None = None) -> bool:
         pos, text = items[w["i"]]
         w["i"] += 1
         strip = strips.get(JOB["names"][pos])
+        if strip is not None and str(strip.text) != JOB["originals"][pos] and _same_text(strip.text, text):
+            w["written"] += 1               # already the translation (it survived an undo)
+            continue
         if strip is None or str(strip.text) != JOB["originals"][pos]:
-            w["skipped"].append(pos)
+            w["skipped"].append(pos)         # gone, renamed, or some other text: the artist's (or an undo's) own
             continue
         captions_ops.set_caption_text(scene, strip, text, w["names"])
         w["written"] += 1
         if budget_s is not None and time.monotonic() - t0 > budget_s:
             break
-    PROGRESS.step("writing {:,d} of {:,d}".format(w["i"], len(items)), since_start=True)
-    return w["i"] >= len(items)
+    if not w.get("restart"):
+        PROGRESS.step("writing {:,d} of {:,d}".format(w["i"], len(items)), since_start=True)
+    return w["i"] >= len(items) and not w.get("restart")
 
 
 def _console_list(res: dict[str, Any], skipped: list[int]) -> None:
@@ -235,6 +282,7 @@ def _conclude() -> tuple[set[str], str]:
     """The write is over (or there is nothing to write): the one undo step and the report."""
     box = JOB["box"] or {}
     w = JOB["write"] or {}
+    _drop_undo_handlers()
     JOB.update(running=False, thread=None, phase="", write=None)
     scene = bpy.data.scenes.get(JOB["scene"])
     language = JOB["language"]

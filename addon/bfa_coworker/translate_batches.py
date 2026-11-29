@@ -15,13 +15,14 @@ hold.  They are translated in **batches**:
   the edge of a batch stays whole.  A request that cannot fit is never built: :class:`TooSmall` says why before
   anything is sent.
 * every caption goes out with its **number** (its place in the whole list, from 1) and comes back under the same
-  number: the answer is a JSON list of rows ``["12", "<the caption's first words>", "<translation>"]``
-  checked by :mod:`ask_json`.  A line is matched to its caption by that number, never by its position, and it is only
+  number: the answer is a JSON object ``{"rows": [["12", "<the caption's first words>", "<translation>"], ...]}``
+  (an object, as every schema of the add-on; a bare list of rows is still read) checked by :mod:`ask_json`.  A line is matched to its caption by that number, never by its position, and it is only
   accepted when it passes its checks (#724): the words copied in ``src`` are the caption's own (a model that lost its
   place copies the words of another one), the length fits the caption, and no run of lines fits its neighbours better
   than its own captions (the model slid the lines by one).
 * a line that fails is asked again, twice at most, as a small batch with its neighbours as context and its number named;
   a line still failing keeps its original text and is counted.  A translation that failed a check is never used.
+  The stop callback is looked at before every request, the retries included.
 
 :func:`run` does the whole job on any thread (it calls only the *ask* function it is given).
 """
@@ -53,6 +54,7 @@ import difflib
 import json
 import math
 import re
+import unicodedata
 from typing import Any, Callable, Sequence
 
 from . import ask_json as aj
@@ -125,9 +127,9 @@ def _cost(texts: Sequence[str], batch: Sequence[int], before: Sequence[int], aft
 
 def plan(texts: Sequence[str], context: int | None = None, max_lines: int = MAX_LINES,
          context_lines: int = CONTEXT_LINES) -> list[dict[str, Any]]:
-    """The batches: ``[{"index", "first", "last", "before", "after", "request", "answer", "max_tokens"}]``
+    """The batches: ``[{"index", "first", "last", "before", "after", "lines", "request", "answer", "max_tokens"}]``
     (``first`` / ``last``: positions in *texts*, 0-based, inclusive; ``before`` / ``after``: the positions of the
-    context lines).  Every batch's request and answer, retry included, fit *context* (tokens; the default 32K when
+    context lines; ``lines``: how many context lines each side the plan gave this batch, 0 when it dropped them to fit).  Every batch's request and answer, retry included, fit *context* (tokens; the default 32K when
     unknown).  Raises :class:`TooSmall` when a caption cannot fit even alone, before any request is made."""
     ctx = int(context) if context else DEFAULT_CONTEXT
     budget = int(ctx * FIT)
@@ -162,7 +164,7 @@ def _batch(texts: Sequence[str], start: int, end: int, lines: int, ctx: int, ind
     after = list(range(end, min(n, end + lines)))
     request, answer = _cost(texts, range(start, end), before, after)
     room = ctx - request - 100
-    return {"index": index, "first": start, "last": end - 1, "before": before, "after": after,
+    return {"index": index, "first": start, "last": end - 1, "before": before, "after": after, "lines": lines,
             "request": request, "answer": answer, "max_tokens": max(answer, min(int(answer * 1.5) + 64, room))}
 
 
@@ -187,6 +189,7 @@ def _too_small(texts: Sequence[str], index: int, ctx: int, budget: int) -> None:
 
 # -- the request ------------------------------------------------------------------------------------------
 
+SRC_CHARS = 2               # ... for an unspaced script, this many characters (the whole caption when it is shorter)
 SRC_WORDS = 3               # the words of its caption the model copies next to each number (the anchor)
 LENGTH_FLOOR = 25           # a translation may always be this long
 LENGTH_PER_CHAR = 3         # ... and 3 times its original plus LENGTH_EXTRA characters
@@ -210,9 +213,10 @@ _WORD = re.compile(r"\w+", re.U)
 
 def line_limit(original: str) -> int:
     """The longest translation of a caption that is accepted.  It scales for a short caption: a two-word caption cannot
-    carry a whole sentence (``max(3 x original, original + 80)`` let one through, #724)."""
+    carry a whole sentence (``max(3 x original, original + 80)`` let one through, #724).  A caption in a script that writes a
+    word in one or two characters (:func:`_dense`) is allowed twice as much per character: Chinese into English runs 3 to 5 times."""
     n = len(_clean(original))
-    return max(LENGTH_FLOOR, LENGTH_PER_CHAR * n + LENGTH_EXTRA)
+    return max(LENGTH_FLOOR, LENGTH_PER_CHAR * (2 if _dense(original) else 1) * n + LENGTH_EXTRA)
 
 
 def line_floor(original: str) -> int:
@@ -231,17 +235,48 @@ def _dense(text: str) -> bool:
     return bool(chars) and len(_DENSE.findall(text)) * 2 > len(chars)
 
 
+_MARKS = "Mn"
+_APOSTROPHE = re.compile(r"(?<=\w)['\u2019\u02bc\u2018`](?=\w)")
+_DIGIT_GROUP = re.compile(r"(?<=\d)[,\u066c\u2009\u202f\u00a0](?=\d)")
+
+
+def _fold(text: str) -> str:
+    """*text* as it is compared for an anchor: Unicode NFKC (full-width forms, ligatures), no combining marks (Arabic vowel
+    marks, accents), every decimal digit as 0-9, no digit group separator (``1,000`` = ``1000``), no apostrophe inside a word
+    (``don't`` = ``dont`` = ``don\u2019t``; a contraction is not expanded), without case."""
+    text = unicodedata.normalize("NFKC", str(text))
+    text = "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != _MARKS)
+    text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() and not c.isascii() else c for c in text)
+    return _APOSTROPHE.sub("", _DIGIT_GROUP.sub("", _clean(text).casefold()))
+
+
 def _words(text: str) -> list[str]:
-    return _WORD.findall(_clean(text).casefold())
+    return _WORD.findall(_fold(text))
+
+
+def _letters(text: str) -> str:
+    """*text* folded with every space and punctuation mark removed (for a script that is not written with spaces)."""
+    return "".join(c for c in _fold(text) if c.isalnum())
 
 
 def src_ok(original: str, src: Any) -> bool:
     """Whether *src* (what the model copied next to a number) is the start of caption *original*: its words, compared
-    without case, spacing or punctuation, are the first words of the caption (at most :data:`SRC_WORDS` are compared, and
-    at least two, or all there are in a shorter caption, must have been copied).  A model that lost its place copies the
+    without case, spacing, punctuation, accents or digit separators, are the first words of the caption (at most
+    :data:`SRC_WORDS` are compared, and at least two, or all there are in a shorter caption, must have been copied).  A
+    ``[12] `` the model copied from the request line is ignored.  A caption in an unspaced script (Chinese, Japanese, Thai:
+    one long "word") is compared as characters: the copy, with its spaces and punctuation removed, is a prefix of the caption
+    (at least :data:`SRC_CHARS` characters, or the whole caption when it is shorter).  A model that lost its place copies the
     words of another caption here."""
     if not isinstance(src, str):
         return False
+    m = _PREFIX.match(src)
+    if m and not _PREFIX.match(original):
+        src = src[m.end():]
+    if _dense(original):
+        want, got = _letters(original), _letters(src)
+        if not want:
+            return True
+        return len(got) >= min(len(want), SRC_CHARS) and want.startswith(got[:len(want)])
     want = _words(original)[:SRC_WORDS]
     if not want:
         return True
@@ -266,19 +301,21 @@ def check_line(original: str, src: Any, text: str) -> str:
 
 
 def schema_for(numbers: Sequence[int], limits: dict[int, int] | None = None) -> dict[str, Any]:
-    """The answer's schema: a list of exactly as many rows as numbers, each row ``["12", "<the caption's first words
-    copied>", "<its translation>"]``: the number, the anchor and the translation.  Which numbers came back, the anchors
+    """The answer's schema: an object ``{"rows": [...]}`` (an object root, as OpenAI-style structured output wants and every
+    other schema of the add-on has) whose list holds exactly as many rows as numbers, each row ``["12", "<the caption's first
+    words copied>", "<its translation>"]``: the number, the anchor and the translation.  Which numbers came back, the anchors
     and the lengths are checked by :func:`_ask_batch`, so that a failed line can be asked again alone.  The schema does not
     grow with the batch, so a request does not either.  *limits* is no longer used (the length is a check, not a grammar:
     a grammar that cuts the text at its limit would write a cut translation)."""
     count = len(list(numbers))
-    return {"type": "array", "minItems": count, "maxItems": count,
+    rows = {"type": "array", "minItems": count, "maxItems": count,
             "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "string"}}}
+    return {"type": "object", "properties": {"rows": rows}, "required": ["rows"], "additionalProperties": False}
 
 
 EXAMPLE = ("Example: the sentence \"I think we should go to the store now.\" cut over three numbers\n"
            "[7] I think we should\n[8] go to the\n[9] store now.\n"
-           "is answered [\"7\", \"I think we should\", <only the translation of \"I think we should\">], "
+           "is answered with the rows [\"7\", \"I think we\", <only the translation of \"I think we should\">], "
            "[\"8\", \"go to the\", <only the translation of \"go to the\">], "
            "[\"9\", \"store now.\", <only the translation of \"store now.\">]: each piece under its own "
            "number, none merged with another, none empty, even when the order of the words in the new language would put a "
@@ -286,9 +323,10 @@ EXAMPLE = ("Example: the sentence \"I think we should go to the store now.\" cut
 
 
 def messages_for(texts: Sequence[str], batch: dict[str, Any], language: str, source: str = "",
-                 failed: Sequence[int] = ()) -> list[dict[str, Any]]:
+                 failed: Sequence[int] = (), again: Sequence[int] = ()) -> list[dict[str, Any]]:
     """The request for one batch (the numbers are the captions' places in the whole list, from 1).  *failed*: numbers whose
-    earlier answer did not match their line (a second try says so)."""
+    earlier answer did not match their line (a second try says so); *again*: numbers only a guess over the whole batch doubted
+    (their answer may have been right: they are asked again in neutral words)."""
     lines = ["Translate the numbered captions below {:s}into {:s}. They are consecutive captions of one video, shown on "
              "screen one after the other: each numbered line is a PIECE of a sentence and is on screen at its own time, "
              "so the sentence is often cut over several numbers. Translate ONLY the words of each line and keep them "
@@ -297,6 +335,9 @@ def messages_for(texts: Sequence[str], batch: dict[str, Any], language: str, sou
     if failed:
         lines += ["Your earlier answer put the wrong text under number{:s} {:s}: take each of these from its own line "
                   "only.".format("" if len(failed) == 1 else "s", ", ".join(str(n) for n in failed)), ""]
+    if again:
+        lines += ["Translate these lines again, each on its own: number{:s} {:s}.".format(
+            "" if len(again) == 1 else "s", ", ".join(str(n) for n in again)), ""]
     if batch["before"]:
         lines.append("For context, do not translate (these come just before):")
         lines += ["- " + _context_text(texts[i]) for i in batch["before"]]
@@ -308,10 +349,10 @@ def messages_for(texts: Sequence[str], batch: dict[str, Any], language: str, sou
         lines.append("For context, do not translate (these come just after):")
         lines += ["- " + _context_text(texts[i]) for i in batch["after"]]
     first, last = batch["first"] + 1, batch["last"] + 1
-    lines += ["", "Reply with one JSON list with one row for every number from {:d} to {:d}, in order: [\"number\", the "
-                  "first {:d} words of that line copied exactly, its translation (only that line's words, never "
-                  "empty)]. Nothing for the context lines. Keep names, numbers, code and placeholders as they are. "
-                  "No notes.".format(first, last, SRC_WORDS)]
+    lines += ["", "Reply with one JSON object {{\"rows\": [...]}} holding one row for every number from {:d} to {:d}, in "
+                  "order: [\"number\", the first {:d} words of that line copied exactly, its translation (only that line's "
+                  "words, never empty)]. Nothing for the context lines. Keep names, numbers, code and placeholders as they "
+                  "are. No notes.".format(first, last, SRC_WORDS)]
     return [{"role": "user", "content": "\n".join(lines)}]
 
 
@@ -334,9 +375,11 @@ def _line_value(value: Any, number: int = 0, original: str = "") -> str:
 
 
 def _pairs_of(items: Any, want: set[int], texts: Sequence[str] | None) -> dict[int, tuple[str, str]]:
-    """``{number: (src, text)}`` of the usable rows in a list (a row is ``[number, src, text]``; the first one for a number;
+    """``{number: (src, text)}`` of the usable rows in ``{"rows": [...]}`` or a bare list (a row is ``[number, src, text]``; the first one for a number;
     a number not asked, a row of another shape or an empty text is ignored)."""
     out: dict[int, tuple[str, str]] = {}
+    if isinstance(items, dict):                         # {"rows": [...]}; a bare list of rows is read as well
+        items = items.get("rows")
     for it in items if isinstance(items, list) else ():
         if not isinstance(it, list) or len(it) != 3 or not all(isinstance(x, (str, int)) for x in it):
             continue
@@ -459,13 +502,13 @@ def similar(texts: Sequence[str], got: dict[int, str]) -> set[int]:
     items = [(n, " ".join(_words(t))) for n, t in got.items()]
     items = [(n, t) for n, t in items if len(t) >= SIMILAR_CHARS]
     out: set[int] = set()
+    originals = {n: " ".join(_words(texts[n - 1])) for n, _t in items}
     for i, (a, ta) in enumerate(items):
         for b, tb in items[i + 1:]:
             sm = difflib.SequenceMatcher(None, ta, tb)
             if sm.real_quick_ratio() < SIMILAR_RATIO or sm.quick_ratio() < SIMILAR_RATIO or sm.ratio() < SIMILAR_RATIO:
                 continue
-            oa, ob = " ".join(_words(texts[a - 1])), " ".join(_words(texts[b - 1]))
-            if difflib.SequenceMatcher(None, oa, ob).ratio() < SIMILAR_ORIGINAL:
+            if difflib.SequenceMatcher(None, originals[a], originals[b]).ratio() < SIMILAR_ORIGINAL:
                 out.update((a, b))
     return out
 
@@ -499,15 +542,31 @@ def _count_retry(answer: Any, res: dict[str, Any]) -> None:
         res["retries"] += 1
 
 
+def _halt(res: dict[str, Any], stop: Callable[[], bool] | None) -> bool:
+    """Whether the job is stopped: the callback is looked at before every request (the retries too), and the answer is
+    kept in ``res["stopped"]`` so that every loop above ends."""
+    if res["stopped"] or (stop is not None and stop()):
+        res["stopped"] = True
+    return res["stopped"]
+
+
 def _ask_batch(texts: Sequence[str], ask: Callable[..., Any], b: dict[str, Any], language: str, source: str,
-               res: dict[str, Any], failed: Sequence[int] = (), guess: bool = True) -> dict[int, str]:
+               res: dict[str, Any], failed: Sequence[int] = (), guess: bool = True, again: Sequence[int] = (),
+               stop: Callable[[], bool] | None = None, doubts: set[int] | None = None) -> dict[int, str]:
     """One batch asked: ``{number: translation}`` of the lines that passed every check (:func:`check_line`; the anchor of
-    each is its own caption's words) and, when *guess*, the two guesses over the batch (:func:`shifted`, :func:`repeated`:
-    they can doubt a right line, so the last try does without them).  Raises :class:`ask_json.Unavailable` when the engine gave no answer."""
+    each is its own caption's words) and, when *guess*, the guesses over the batch (:func:`doubted`: they can doubt a right
+    line, so the last try does without them).  *failed* / *again*: the numbers the request names (see :func:`messages_for`).
+    *doubts* (a set, emptied and filled here): the numbers that passed their checks and that only a guess sent back.
+    Nothing is sent, and ``{}`` returned, when *stop* says so.  Raises :class:`ask_json.Unavailable` when the engine gave
+    no answer."""
+    if doubts is not None:
+        doubts.clear()
+    if _halt(res, stop):
+        return {}
     numbers = [i + 1 for i in range(b["first"], b["last"] + 1)]
     res["requests"] += 1
     try:
-        answer = ask(messages_for(texts, b, language, source, failed), schema_for(numbers), name="translation",
+        answer = ask(messages_for(texts, b, language, source, failed, again), schema_for(numbers), name="translation",
                      max_tokens=b["max_tokens"])
     except aj.AskFailed as ex:
         res["requests"] += 1
@@ -520,6 +579,8 @@ def _ask_batch(texts: Sequence[str], ask: Callable[..., Any], b: dict[str, Any],
     res["rejected_lines"] += len(pairs) - len(good)
     for n in doubted(texts, good) if guess else ():
         good.pop(n)
+        if doubts is not None:
+            doubts.add(n)
         res["rejected_lines"] += 1
         res["shifted"] += 1
     return good
@@ -538,34 +599,51 @@ def _clusters(numbers: Sequence[int], gap: int = CLUSTER_GAP, most: int = MAX_LI
 
 
 def _again(texts: Sequence[str], ask: Callable[..., Any], todo: Sequence[int], language: str, source: str, ctx: int,
-           index: int, res: dict[str, Any], guess: bool = True) -> dict[int, str]:
+           index: int, res: dict[str, Any], guess: bool = True, lines: int = CONTEXT_LINES,
+           stop: Callable[[], bool] | None = None, guessed: set[int] | None = None) -> dict[int, str]:
     """The lines *todo* (numbers that failed a check) asked again as small batches, each range of near ones with its
-    neighbours as context and the failed numbers named.  Only the answers for *todo* are taken."""
+    neighbours (*lines* of them: none when the plan dropped the context to fit) as context and the failed numbers named.
+    Those in *guessed* (only a guess over the batch doubted them) are asked in neutral words, the others are told their
+    earlier answer was wrong; *guessed* is brought up to date.  Only the answers for *todo* are taken.  Ends, with what it
+    has, when *stop* says so before a request."""
     out: dict[int, str] = {}
+    guessed = set() if guessed is None else guessed
     for lo, hi in _clusters(todo):
-        sub = _batch(texts, lo - 1, hi, CONTEXT_LINES, ctx, index)
+        if _halt(res, stop):
+            break
+        sub = _batch(texts, lo - 1, hi, lines, ctx, index)
         mine = [n for n in todo if lo <= n <= hi]
         res["retries"] += 1
-        got = _ask_batch(texts, ask, sub, language, source, res, failed=mine, guess=guess)
+        doubts: set[int] = set()
+        got = _ask_batch(texts, ask, sub, language, source, res, failed=[n for n in mine if n not in guessed],
+                         again=[n for n in mine if n in guessed], guess=guess, stop=stop, doubts=doubts)
+        guessed.difference_update(mine)
+        guessed.update(n for n in mine if n in doubts)
         out.update({n: got[n] for n in mine if n in got})
     return out
 
 
 def _ask_checked(texts: Sequence[str], ask: Callable[..., Any], b: dict[str, Any], language: str, source: str,
-                 res: dict[str, Any], ctx: int) -> dict[int, str]:
-    """A batch asked, and the lines that failed a check asked again (small batches, the failed numbers named), twice at
-    most: ``{number: translation}`` of the lines that passed.  The others are the caller's to keep as they are.  The guesses
-    over a batch (a run of lines that fit the next caption better, one translation under two captions) send a line back, but
-    are not used on the last try: a line the model gives twice with its own words copied right is not kept for a guess."""
+                 res: dict[str, Any], ctx: int, stop: Callable[[], bool] | None = None) -> dict[int, str]:
+    """A batch asked, and the lines that failed a check asked again (small batches, the failed numbers named, the context
+    the plan gave this batch), up to :data:`RETRY_ROUNDS` rounds: ``{number: translation}`` of the lines that passed.  The
+    others are the caller's to keep as they are.  The guesses over a batch (a run of lines that fit the next caption better,
+    one translation under two captions ...) send a line back, but are not used on the last round: a line the model gives
+    twice with its own words copied right is not kept for a guess.  *stop* is looked at before every request: when it says
+    so, ``res["stopped"]`` is set and what passed so far is returned."""
     numbers = [i + 1 for i in range(b["first"], b["last"] + 1)]
-    got = _ask_batch(texts, ask, b, language, source, res)
+    lines = b.get("lines", CONTEXT_LINES)          # a plan that dropped the context to fit keeps it dropped
+    doubts: set[int] = set()
+    got = _ask_batch(texts, ask, b, language, source, res, stop=stop, doubts=doubts)
+    guessed = set(doubts)
     for _round in range(RETRY_ROUNDS):
         last = _round == RETRY_ROUNDS - 1
         todo = [n for n in numbers if n not in got]
-        if not todo:
+        if not todo or res["stopped"]:
             break
         try:
-            got.update(_again(texts, ask, todo, language, source, ctx, b["index"], res, guess=not last))
+            got.update(_again(texts, ask, todo, language, source, ctx, b["index"], res, guess=not last, lines=lines,
+                              stop=stop, guessed=guessed))
         except aj.Unavailable:
             if not got:
                 raise
@@ -582,7 +660,9 @@ def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source:
     Returns ``{"translations": {position: text}, "kept": [positions], "failed": [positions], "batches", "done",
     "retries", "requests", "stopped", "error", "total", "rejected_lines", "shifted"}``: *kept* are the captions in the
     batches that ran for which no answer passed its checks, also after the retries (they keep their text; they are
-    counted), *failed* those of a batch that gave nothing at all; ``done`` counts the batches that ran.
+    counted), *failed* those of a batch that gave nothing at all; ``done`` counts the batches that ran.  *should_stop* is
+    looked at before every batch and before every request, the retries included: a batch stopped in the middle counts as
+    run, keeps what passed, and its other captions keep their text without being listed in *kept* (they were not asked).
     *progress(batch, batches, captions_done, total)* is called before each batch.  Raises :class:`TooSmall` (nothing was
     sent).  A batch the engine does not answer is asked once more in two halves (a request the server found too big); if
     that fails too the job ends: ``error`` says why, what is translated so far stays."""
@@ -603,7 +683,7 @@ def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source:
         numbers = [i + 1 for i in range(b["first"], b["last"] + 1)]
         try:
             try:
-                got = _ask_checked(texts, ask, b, language, source, res, ctx)
+                got = _ask_checked(texts, ask, b, language, source, res, ctx, stop)
             except aj.Unavailable as first:
                 if len(numbers) < 2:
                     raise
@@ -611,9 +691,11 @@ def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source:
                 got = {}
                 res["halved"] += 1
                 for lo, hi in ((b["first"], mid), (mid, b["last"] + 1)):
-                    sub = _batch(texts, lo, hi, CONTEXT_LINES if b["before"] or b["after"] else 0, ctx, b["index"])
+                    sub = _batch(texts, lo, hi, b.get("lines", CONTEXT_LINES), ctx, b["index"])
                     try:
-                        got.update(_ask_checked(texts, ask, sub, language, source, res, ctx))
+                        got.update(_ask_checked(texts, ask, sub, language, source, res, ctx, stop))
+                        if res["stopped"]:
+                            break
                     except aj.Unavailable as second:
                         raise aj.Unavailable("The model gave no answer for batch {:d} of {:d}, also when it was asked in "
                                              "two halves of {:d} captions: the engine may have stopped, or the server "
@@ -625,18 +707,22 @@ def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source:
         for n in numbers:
             if n in got:
                 res["translations"][n - 1] = got[n]
-            else:
+            elif not res["stopped"]:                # a line not asked because of Stop is not a line that did not match
                 res["kept"].append(n - 1)
                 if not got:
                     res["failed"].append(n - 1)
         res["done"] += 1
         captions_done += len(numbers)
+        if res["stopped"]:
+            break
     return res
 
 
 def summary_text(res: dict[str, Any], language: str, written: int | None = None) -> str:
-    """The one report line: ``Translated 3,290 of 3,316 captions to Spanish in 67 batches; 26 kept their text (listed
-    in the console).``  *written*: how many were really written (when fewer than the model gave)."""
+    """The one report line: ``Translated 3,290 of 3,316 captions to Spanish in 67 batches; 26 keep their text because the
+    answer did not match their line (listed in the console).``  (One says "1 keeps its text because the answer did not match
+    its line".)  When the job was stopped or ended early the line says how many batches ran and how many captions keep their
+    text.  *written*: how many were really written (when fewer than the model gave)."""
     total = int(res["total"])
     n = len(res["translations"]) if written is None else int(written)
     batches = "{:d} batch{:s}".format(res["done"], "" if res["done"] == 1 else "es")
@@ -648,6 +734,6 @@ def summary_text(res: dict[str, Any], language: str, written: int | None = None)
     line = "Translated {:,d} of {:,d} captions to {:s} in {:s}".format(n, total, language, batches)
     kept = len(res["kept"])
     if kept:
-        line += "; {:,d} keep{:s} their text because the answer did not match {:s} (listed in the console)".format(
-            kept, "s" if kept == 1 else "", "its line" if kept == 1 else "their line")
+        line += "; {:,d} keep{:s} {:s} text because the answer did not match {:s} (listed in the console)".format(
+            kept, "s" if kept == 1 else "", "its" if kept == 1 else "their", "its line" if kept == 1 else "their line")
     return line + "."

@@ -8,7 +8,7 @@ Translate Captions in batches (#694), the Blender side.
 
 The right-click "Translate Captions (N)..." (``ui_context_menus``' ``bfacw.translate``) hands many captions to
 :func:`begin`.  The captions are read on the main thread, a worker thread translates them batch by batch with
-``ask_json`` (``translate_batches``: numbered lines in, numbered lines out, checked, one retry a batch; the model is
+``ask_json`` (``translate_batches``: numbered lines in, numbered lines out, checked; a line that fails is asked again, twice at most; the model is
 asked directly, the chat and its history are not involved), and a **timer** on the main thread (no modal operator:
 nothing takes Esc, Blender's autosave and the other tools keep working) shows the progress in the status bar and the
 Video panel and then writes the result.
@@ -17,8 +17,8 @@ Video panel and then writes the result.
   chunks from the timer** (the status line counts "writing 1,200 of 3,316"), and the one undo step is pushed after the last
   chunk, so one Ctrl+Z takes the whole translation back.  Word-by-word captions rebuild their word strips for each
   caption; that pass is made with one map of the strips for the whole write (``captions_ops.word_map``).
-* **Stop** ("Stop Translating Captions" in the captions right-click menu, ``bfacw.translate_stop``) ends the job after
-  the request that is out and writes what is finished, in the same one undo step; the other captions keep their text.
+* **Stop** ("Stop Translating Captions" in the captions right-click menu, ``bfacw.translate_stop``) ends the job before the
+  next request (a request already out is waited for, a retry is not sent) and writes what is finished, in the same one undo step; the other captions keep their text.
 * A caption whose text the artist changed, renamed or removed while it ran is left alone.
 * Style, timing, position and colour are never touched: only the text is set (``captions_ops.set_caption_text``).
 * An External Agent or Harness runs its own model: up to one batch of captions goes through the chat as before; more

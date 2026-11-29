@@ -826,7 +826,7 @@ class TestReframeSamples(unittest.TestCase):
 
     def test_render_samples_caps_the_strip_scene_and_restores_in_finally(self):
         src = (_ADDON / "reframe.py").read_text(encoding="utf-8")
-        body = src[src.index("def render_samples("):src.index("def _cap_strip_scenes(")]
+        body = src[src.index("def iter_render_samples("):src.index("def _cap_strip_scenes(")]
         self.assertLess(body.index("capped = _cap_strip_scenes(tmp)"), body.index("bpy.ops.render.render("))
         finally_part = body[body.index("finally:"):]
         self.assertLess(finally_part.index("_uncap(capped)"), finally_part.index("bpy.data.scenes.remove(tmp)"))

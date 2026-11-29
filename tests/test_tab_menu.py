@@ -434,6 +434,7 @@ def _context_menus(ui_chat, agent_controller):
         sys.modules[_PKG + ".wand.spec"] = _pkg.wand.spec = _wand_spec()
         _pkg.ui_chat, _pkg.agent_controller = ui_chat, agent_controller
         sys.modules[_PKG + ".ui_chat"], sys.modules[_PKG + ".agent_controller"] = ui_chat, agent_controller
+        sys.modules[_PKG + ".wand_progress"] = _pkg.wand_progress = _module("wand_progress")    # #694
         mod = _module("ui_context_menus")
     finally:
         for name in (_PKG + ".wand", _PKG + ".wand.spec"):      # the stand-in goes again (#607)

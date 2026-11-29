@@ -62,8 +62,15 @@ def numbered(messages):
     return {int(m.group(1)): m.group(2) for m in re.finditer(r"^\[(\d+)\] (.*)$", block, re.M)}
 
 
+def first_words(text, count=None):
+    return " ".join(text.split()[:count or TB.SRC_WORDS])
+
+
 class Model:
-    """A scripted model: translates every line it is shown as "T:" + text, unless told to misbehave."""
+    """A scripted model: translates every line it is shown as "T:" + text and copies the first words of the line next to
+    its number, unless told to misbehave.  *behave(call, nums, out)* changes ``out`` (``{"12": "translation"}``; a value may
+    be a ``(src, translation)`` pair to copy other words) or returns a text; the answer goes out as the list of rows
+    ``["n", "src", "t"]`` the request asks for (one row for each key of ``out``, in its order)."""
 
     def __init__(self, behave=None):
         self.requests = []
@@ -73,7 +80,14 @@ class Model:
         self.requests.append({"messages": messages, "kw": kw})
         nums = numbered([messages[0]])
         out = {str(n): "T:" + t for n, t in nums.items()}
-        return _reply(self.behave(len(self.requests), nums, out))
+        got = self.behave(len(self.requests), nums, out)
+        if isinstance(got, str):
+            return _reply(got)
+        items = []
+        for k, v in got.items():
+            src, t = v if isinstance(v, tuple) else (first_words(nums.get(int(k), "x")), v)
+            items.append([str(k), src, t])
+        return _reply(items)
 
 
 def asker(model):
@@ -196,8 +210,7 @@ class TestRun(unittest.TestCase):
         self.assertEqual(res["kept"], [])
         self.assertEqual(res["translations"][2], "T:" + texts[2])
         self.assertNotIn(98, res["translations"])
-        self.assertIn("missing", model.requests[1]["messages"][-1]["content"])
-        self.assertIn("unexpected", model.requests[1]["messages"][-1]["content"])
+        self.assertIn("wrong text under number 3", model.requests[1]["messages"][-1]["content"])      # only that line again
 
     def test_a_batch_that_fails_twice_keeps_what_is_missing_and_counts_it(self):
         texts = captions(5)
@@ -209,12 +222,14 @@ class TestRun(unittest.TestCase):
         self.assertEqual(res["kept"], [1])
         self.assertEqual(sorted(res["translations"]), [0, 2, 3, 4])
         self.assertEqual(res["failed"], [], "a batch that gave lines is not a failed batch")
+        self.assertEqual((res["requests"], res["retries"]), (6, 5), "the batch, then the line asked again twice, each with its own retry")
         self.assertEqual(TB.summary_text(res, "French"),
-                         "Translated 4 of 5 captions to French in 1 batch; 1 kept their text (listed in the console).")
+                         "Translated 4 of 5 captions to French in 1 batch; 1 keeps their text because the answer did "
+                         "not match its line (listed in the console).")
 
     def test_a_batch_that_gives_nothing_usable_keeps_all_its_lines_and_the_job_goes_on(self):
         texts = captions(120)
-        model = Model(lambda call, nums, out: "I cannot help with that" if call in (1, 2) else out)
+        model = Model(lambda call, nums, out: "I cannot help with that" if call <= 6 else out)
         res = TB.run(texts, asker(model), language="French")
         self.assertEqual(res["kept"], list(range(50)))
         self.assertEqual(res["failed"], list(range(50)))
@@ -222,35 +237,38 @@ class TestRun(unittest.TestCase):
         self.assertEqual((res["done"], res["batches"]), (3, 3))
 
     def test_a_value_with_the_number_in_front_is_cleaned_and_an_empty_one_counts_as_missing(self):
-        texts = captions(3)
+        texts = captions(3, words=1)
         res = TB.run(texts, asker(Model(lambda c, n, out: {**out, "1": "[1] Hola"} if c == 1 else out)), language="Spanish")
         self.assertEqual(res["translations"][0], "Hola")
         empty = TB.run(texts, asker(Model(lambda c, n, out: {**out, "2": ""})), language="Spanish")
         self.assertEqual(empty["kept"], [1])
 
     def test_a_line_far_longer_than_its_original_fails_the_check_and_control_characters_go(self):
-        texts = captions(3)
+        texts = captions(3, words=1)
         limit = TB.line_limit(texts[0])
-        self.assertEqual(limit, max(3 * len(texts[0]), len(texts[0]) + 80))
+        self.assertEqual(limit, 3 * len(texts[0]) + 12)
 
         def long_first(call, _nums, out):
             if call == 1:
                 out["2"] = "x" * (TB.line_limit(texts[1]) + 1)
-            out["3"] = "Hola\x00cortado"
+            if "3" in out:
+                out["3"] = "Hola\x00cortado"
             return out
         model = Model(long_first)
         res = TB.run(texts, asker(model), language="Spanish")
-        self.assertEqual(len(model.requests), 2, "the long line failed the check: asked once more")
-        self.assertIn("at most", model.requests[1]["messages"][-1]["content"])
+        self.assertEqual(len(model.requests), 2, "the long line failed the check: that line is asked again")
+        self.assertIn("wrong text under number 2", model.requests[1]["messages"][-1]["content"])
         self.assertEqual(res["translations"][1], "T:" + texts[1])
         self.assertEqual(res["translations"][2], "Holacortado")
 
     def test_an_answer_cut_off_at_the_length_limit_gives_its_complete_pairs(self):
-        texts = captions(5)
-        cut = '{"1": "Uno", "2": "Dos \\"x\\"", "3": "Tres", "4": "Cua'
+        texts = captions(5, words=1)
+        cut = ('[["1", "Caption number 1", "Uno uno"], '
+               '["2", "Caption number 2", "Dos \\"x\\""], '
+               '["3", "Caption number 3", "Tres tres"], ["4", "Caption nu')
         model = Model(lambda c, n, out: cut)
         res = TB.run(texts, asker(model), language="Spanish")
-        self.assertEqual(res["translations"], {0: "Uno", 1: 'Dos "x"', 2: "Tres"})
+        self.assertEqual(res["translations"], {0: "Uno uno", 1: 'Dos "x"', 2: "Tres tres"})
         self.assertEqual(sorted(res["kept"]), [3, 4])
         self.assertEqual(res["failed"], [])
         self.assertEqual(TB.salvage("garbage", [1, 2]), {})
@@ -321,6 +339,198 @@ class TestRun(unittest.TestCase):
         TB.run(texts, asker(model), language="Spanish")
         third = numbered([model.requests[2]["messages"][0]])
         self.assertEqual((min(third), max(third)), (101, 120))
+
+
+# -- 1c. what the checks catch (#724) -------------------------------------------------------------------
+
+EN = ["Open the Shader editor and", "add the Principled node", "then connect Roughness to 0.5", "so that Alex can see",
+      "the 3D viewport updating", "while Blender recompiles", "the shader for EEVEE", "and save as v2 file",
+      "Thanks, Maria,", "for watching"]
+ES = ["Abre el editor Shader y", "a\u00f1ade el nodo Principled", "luego conecta Roughness a 0.5", "para que Alex vea",
+      "el viewport 3D actualiz\u00e1ndose", "mientras Blender recompila", "el shader para EEVEE",
+      "y guarda como archivo v2", "Gracias, Maria,", "por mirar"]
+
+
+def spanish(_call, nums, out):
+    """The model of these ten lines: a real translation of each (the number picks it)."""
+    return {str(n): ES[n - 1] for n in nums}
+
+
+class TestChecks(unittest.TestCase):
+
+    def test_the_anchor_is_the_first_words_of_the_caption_without_case_spacing_or_punctuation(self):
+        self.assertTrue(TB.src_ok("Very cool.", "very  COOL"))
+        self.assertTrue(TB.src_ok("I think we should go to the store now.", "I think we should"))
+        self.assertTrue(TB.src_ok("I think we should go to the store now.", "I think we should go to"), "more words are no harm")
+        self.assertFalse(TB.src_ok("in", "here,"), "the words of the next caption")
+        self.assertTrue(TB.src_ok("I think we should go", "I think"), "two words are enough")
+        self.assertFalse(TB.src_ok("I think we should go", "I"), "one word is not an anchor for a long caption")
+        self.assertTrue(TB.src_ok("a big, sorry, where's my logo?", "a big, sorry,"), "a model that stops at a comma")
+        self.assertFalse(TB.src_ok("Very cool.", None))
+        self.assertTrue(TB.src_ok("...", ""), "a caption with no words has nothing to copy")
+
+    def test_the_length_cap_fits_short_captions_and_a_lower_bound_exists(self):
+        old = lambda n: max(3 * n, n + 80)                      # the rule of #713
+        self.assertEqual(old(len("Very cool.")), 90)
+        self.assertEqual(TB.line_limit("Very cool."), 42)
+        self.assertEqual(TB.line_limit("in"), TB.LENGTH_FLOOR)
+        sentence = "Bueno, estos activos no se muestran en el visor 3D"
+        self.assertLessEqual(len(sentence), old(10), "the old cap let a whole sentence stand under two words")
+        self.assertEqual(TB.check_line("Very cool.", "Very cool.", sentence), "long")
+        self.assertEqual(TB.check_line("Very cool.", "Very cool.", "Muy bueno."), "")
+        original = "x" * 60
+        self.assertEqual(TB.check_line(original, original, "Ahora"), "short", "5 characters for 60 are suspect")
+        self.assertEqual(TB.check_line(original, original, "x" * TB.line_floor(original)), "")
+        self.assertEqual(TB.check_line("Oh,", "Oh,", "Oh,"), "", "a short caption has no lower bound")
+        long_one = "I never figured out how to use the"
+        self.assertEqual(TB.check_line(long_one, long_one, "使い方を"), "", "four characters of Japanese are a fair piece of it")
+        self.assertEqual(TB.check_line(long_one, long_one, "Uso"), "short", "three letters of Spanish are not")
+        self.assertEqual(TB.check_line("Oh,", "Oh,", "  "), "empty")
+        self.assertEqual(TB.check_line("Oh, the", "fire.", "Oh, el"), "src")
+
+    def test_a_run_of_lines_that_fit_their_neighbour_better_is_marked(self):
+        right = {i + 1: ES[i] for i in range(10)}
+        self.assertEqual(TB.shifted(EN, right), set())
+        ahead = {i + 1: ES[i + 1] for i in range(9)}              # every line carries the next one's translation
+        self.assertTrue(set(range(1, 9)) <= TB.shifted(EN, ahead), "the run is marked")
+        behind = {i + 1: ES[i - 1] for i in range(1, 10)}
+        self.assertTrue(set(range(5, 11)) <= TB.shifted(EN, behind))
+        one_off = dict(right)
+        one_off[5] = ES[5]                                          # one line wrong: not a run
+        self.assertEqual(TB.shifted(EN, one_off), set())
+
+    def test_a_sentence_merged_under_one_number_and_its_neighbours_left_short_are_doubted(self):
+        texts = ["this is the part of the long sentence number %d that goes on" % i for i in range(12)]
+        right = {i + 1: "esta es la parte de la frase larga número %d que sigue" % i for i in range(12)}
+        self.assertEqual(TB.scattered(texts, right), set())
+        merged = dict(right)
+        merged[5] = right[5] + " " + right[6] + " " + right[7]       # one number carries three lines ...
+        merged[6], merged[7] = "Vale.", "Y."                         # ... and the next two are left short
+        found = TB.scattered(texts, merged)
+        self.assertTrue({5, 6, 7} <= found, found)
+        self.assertTrue({5, 6, 7} <= TB.doubted(texts, merged))
+        self.assertEqual(TB.scattered(texts[:5], {i: merged[i] for i in range(1, 6)}), set(), "too few lines to know the usual length")
+
+    def test_a_translation_that_is_nearly_the_translation_of_a_caption_that_is_not_like_it_is_doubted(self):
+        texts = ["but you don't see their feet.", "so I can add it in the wrong place", "and then we leave", "what a day"]
+        got = {1: "así que puedo añadirlo en el lugar equivocado", 2: "puedo añadirlo en el lugar equivocado.",
+               3: "y luego nos vamos de aquí", 4: "qué día"}
+        self.assertEqual(TB.similar(texts, got), {1, 2})
+        again = ["Back to reality.", "back to reality!"]
+        self.assertEqual(TB.similar(again, {1: "de vuelta a la realidad", 2: "De vuelta a la realidad"}), set(), "a speaker repeats")
+
+    def test_the_schema_does_not_grow_with_the_batch(self):
+        small, big = TB.schema_for(range(1, 6)), TB.schema_for(range(1, 51))
+        self.assertLess(len(json.dumps(big)) - len(json.dumps(small)), 12, "50 lines or 5: the same schema but for the numbers")
+        self.assertEqual((big["minItems"], big["maxItems"]), (50, 50))
+        self.assertEqual(AJ.validate([["1", "a", "b"]], TB.schema_for([1])), [])
+        self.assertTrue(AJ.validate([["1", "a"]], TB.schema_for([1])), "a row has three parts")
+        self.assertTrue(AJ.validate([["1", "a", "b"], ["2", "a", "b"]], TB.schema_for([1])), "one row for each number")
+
+    def test_the_request_asks_for_pieces_under_their_number_and_shows_an_example(self):
+        texts = captions(120)
+        b = TB.plan(texts, 32768)[1]
+        text = TB.messages_for(texts, b, "Spanish")[0]["content"]
+        for part in ("PIECE of a sentence", "at its own time", "under that line's number", "Example:", "[7] I think we should",
+                     "none merged with another", "none empty", "in another piece", "first 3 words", "For context, do not translate"):
+            self.assertIn(part, text)
+        again = TB.messages_for(texts, b, "Spanish", failed=[51, 53])[0]["content"]
+        self.assertIn("wrong text under numbers 51, 53", again)
+
+    def test_a_translation_slid_under_the_wrong_number_is_found_and_asked_again(self):
+        """The model copies each line's own words in ``src`` but slides the translations by one over a run."""
+        def slid(call, nums, out):
+            if call == 1:
+                return {str(n): ES[n] if n < 9 else ES[n - 1] for n in nums}      # lines 1 to 8 carry the next one's text
+            return {str(n): ES[n - 1] for n in nums}
+        model = Model(slid)
+        res = TB.run(EN, asker(model), language="Spanish")
+        self.assertEqual(res["translations"], {i: ES[i] for i in range(10)})
+        self.assertEqual(res["kept"], [])
+        self.assertGreater(res["shifted"], 0)
+        self.assertEqual(len(model.requests), 2, "the first answer, then the lines that were marked")
+        self.assertIn("wrong text under number", model.requests[1]["messages"][-1]["content"])
+
+    def test_a_long_sentence_under_a_short_caption_and_a_merged_sentence_are_not_written(self):
+        texts = ["Very cool.", "Well, these assets are not showing in the 3D viewport", "because I didn't tag them yet.", "So I need"]
+        spoken = ["Muy bueno.", "Bueno, estos activos no se muestran en el visor 3D", "porque aún no los etiqueté.", "Así que necesito"]
+        merged = spoken[1] + " " + spoken[2]
+
+        def wrong(call, nums, out):
+            if call == 1:
+                return {"1": spoken[1],                               # a whole sentence under two words
+                        "2": merged, "3": merged,                    # a sentence merged over two numbers and put under both
+                        "4": spoken[3]}
+            return {str(n): spoken[n - 1] for n in nums}
+        model = Model(wrong)
+        res = TB.run(texts, asker(model), language="Spanish")
+        self.assertEqual(res["translations"], {i: spoken[i] for i in range(4)})
+        self.assertEqual(res["kept"], [])
+        self.assertEqual(sorted(numbered([model.requests[1]["messages"][0]])), [1, 2, 3, 4], "the failed lines and the one next to them, one range")
+        self.assertEqual(TB.summary_text(res, "Spanish"), "Translated 4 of 4 captions to Spanish in 1 batch.")
+        self.assertEqual(TB.check_line(texts[0], texts[0], spoken[1]), "long")
+        self.assertEqual(TB.repeated(texts, {2: merged, 3: merged}), {2, 3})
+        self.assertEqual(TB.repeated(["Back to reality.", "back to reality"], {1: "De vuelta a la realidad", 2: "De vuelta a la realidad."}), set(),
+                         "a speaker who says it twice gets the same translation twice")
+
+    def test_a_line_only_the_guesses_doubt_is_asked_again_but_not_kept_for_a_guess(self):
+        texts = captions(5, words=1)
+        model = Model()
+        with mock.patch.object(TB, "shifted", lambda _texts, got: set(got)):          # the run guess doubts every line
+            res = TB.run(texts, asker(model), language="Spanish")
+        self.assertEqual(len(model.requests), 1 + TB.RETRY_ROUNDS, "asked, asked again with the guess, asked again without it")
+        self.assertEqual(res["kept"], [])
+        self.assertEqual(res["translations"], {i: "T:" + t for i, t in enumerate(texts)})
+        self.assertEqual(TB.summary_text(res, "Spanish"), "Translated 5 of 5 captions to Spanish in 1 batch.")
+
+    def test_a_wrong_anchor_fails_the_line_and_a_line_that_keeps_failing_keeps_its_text(self):
+        texts = captions(8, words=1)
+
+        def lost(call, nums, out):
+            if "3" in out:
+                out["3"] = (first_words(texts[3]), "T:" + texts[3])      # the words and the translation of the next caption
+            return out
+        model = Model(lost)
+        res = TB.run(texts, asker(model), language="Spanish")
+        self.assertEqual(res["kept"], [2])
+        self.assertNotIn(2, res["translations"], "a translation that failed a check is never written")
+        self.assertNotIn("T:" + texts[3], [res["translations"].get(2)])
+        self.assertEqual(len(res["translations"]), 7)
+        self.assertEqual(len(model.requests), 1 + TB.RETRY_ROUNDS, "the batch, then the one line, twice")
+        for r in model.requests[1:]:
+            self.assertEqual(sorted(numbered([r["messages"][0]])), [3], "only the failed line is asked again")
+            self.assertIn("For context, do not translate (these come just before)", r["messages"][0]["content"])
+            self.assertIn("wrong text under number 3", r["messages"][0]["content"])
+        self.assertEqual(res["retries"], TB.RETRY_ROUNDS)
+        self.assertEqual(TB.summary_text(res, "Spanish"),
+                         "Translated 7 of 8 captions to Spanish in 1 batch; 1 keeps their text because the answer did "
+                         "not match its line (listed in the console).")
+
+    def test_the_done_line_says_all_of_all_only_when_it_is_true(self):
+        res = {"translations": {i: "t" for i in range(1985)}, "kept": list(range(1985, 2010)), "total": 2010, "done": 41,
+               "batches": 41, "stopped": False, "error": ""}
+        self.assertEqual(TB.summary_text(res, "Spanish"),
+                         "Translated 1,985 of 2,010 captions to Spanish in 41 batches; 25 keep their text because the "
+                         "answer did not match their line (listed in the console).")
+        res.update(translations={i: "t" for i in range(2010)}, kept=[])
+        self.assertEqual(TB.summary_text(res, "Spanish"), "Translated 2,010 of 2,010 captions to Spanish in 41 batches.")
+        self.assertNotIn("keep", TB.summary_text(res, "Spanish"))
+
+    def test_a_job_with_an_unmatched_line_lists_its_number_and_text_in_the_console(self):
+        texts = captions(10, words=1)
+        ops, _bpy, _scene, strips, _undo, patch = _load_ops(texts)
+        model = Model(lambda c, n, out: {**out, "4": ("wrong words here", "T:x")})
+        with mock.patch("builtins.print") as pr, mock.patch.dict(sys.modules, patch):
+            status = ops.begin(_path(10), "Spanish", asker=asker(model))
+            ops.JOB["thread"].join(10)
+            with mock.patch.object(ops, "_redraw"):
+                _level, line = ops.finish()
+        self.assertEqual(status, ("started", ""))
+        self.assertEqual(line, "Translated 9 of 10 captions to Spanish in 1 batch; 1 keeps their text because the answer did "
+                               "not match its line (listed in the console).")
+        self.assertEqual(strips["cap3"].text, texts[3])
+        printed = "\n".join(str(c.args[0]) for c in pr.call_args_list if c.args)
+        self.assertIn("4: cap3 -- 'Caption number 4 says word0'", printed)
 
 
 # -- 2. the ops --------------------------------------------------------------------------------------
@@ -442,7 +652,8 @@ class TestOps(unittest.TestCase):
         model = Model(lambda c, n, out: {k: v for k, v in out.items() if k != "4"})
         with mock.patch("builtins.print") as pr:
             _status, done = self.run_job(ops, patch, 10, model)
-        self.assertEqual(done[1], "Translated 9 of 10 captions to Spanish in 1 batch; 1 kept their text (listed in the console).")
+        self.assertEqual(done[1], "Translated 9 of 10 captions to Spanish in 1 batch; 1 keeps their text because the answer did "
+                         "not match its line (listed in the console).")
         self.assertEqual(strips["cap3"].text, texts[3])
         self.assertEqual(strips["cap4"].text, "T:" + texts[4])
         printed = "\n".join(str(c.args[0]) for c in pr.call_args_list if c.args)
@@ -520,6 +731,43 @@ class TestOps(unittest.TestCase):
             ops.start_watching()
             with mock.patch.object(ops, "_redraw"):
                 ops._job_tick()
+
+    def test_the_writing_phase_does_not_offer_stop_and_the_next_job_does_again(self):
+        texts = captions(130)
+        ops, _bpy, _scene, _strips, _undo, patch = _load_ops(texts)
+        ops.WRITE_CHUNK_S = -1.0
+        self.start_write(ops, patch, 130, Model())
+        with mock.patch.dict(sys.modules, patch), mock.patch.object(ops, "_redraw"):
+            ops._job_tick()
+            line = ops.PROGRESS.line()
+            while ops._job_tick() is not None:
+                pass
+        self.assertIn("writing", line)
+        self.assertNotIn("Stop", line, "Stop does nothing while the result is written")
+        gate = threading.Event()
+        model = Model()
+        with mock.patch.dict(sys.modules, patch):
+            ops.begin(_path(130), "Spanish", asker=asker(lambda *a, **k: (gate.wait(5), model(*a, **k))[1]))
+            self.assertIn("Stop: right-click a caption.", ops.PROGRESS.line())
+            gate.set()
+            ops.JOB["thread"].join(10)
+            with mock.patch.object(ops, "_redraw"):
+                ops.finish()
+
+    def test_the_fallback_font_clause_says_no_word_highlight_for_a_word_by_word_style(self):
+        for words, expect in ((True, True), (False, False)):
+            with self.subTest(words=words):
+                texts = captions(4, words=1)
+                ops, _bpy, _scene, strips, _undo, patch = _load_ops(texts)
+                cops = patch[_PKG + ".captions_ops"]
+                for s in strips.values():
+                    s.tag = {"words": words}
+                cops.cap = types.SimpleNamespace(tag_words=lambda tag: ("highlight" if tag["words"] else "none", ""))
+                cops.tag_of = lambda strip: strip.tag
+                cops.fallback_clause = lambda count, no_words=False: "FB {:d} {!r}.".format(count, no_words)
+                cops.set_caption_text = lambda _scene, strip, text, names=None: setattr(strip, "text", text) or True
+                _status, done = self.run_job(ops, patch, 4, Model())
+                self.assertEqual(done[1], "Translated 4 of 4 captions to Spanish in 1 batch. FB 4 {!r}.".format(expect))
 
     def test_an_undo_in_the_middle_of_the_write_makes_it_start_again_and_one_undo_step_at_the_end(self):
         for which in ("undo_post", "redo_post"):

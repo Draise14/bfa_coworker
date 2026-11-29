@@ -224,8 +224,9 @@ def _same_text(a: str, b: str) -> bool:
 def _prepare_write() -> None:
     res = (JOB["box"] or {}).get("result") or {}
     JOB["phase"] = "writing"
+    PROGRESS.hint = ""                     # Stop does nothing any more while the write goes on: the line does not offer it (#724)
     JOB["write"] = {"items": sorted(res.get("translations", {}).items()), "i": 0, "written": 0, "skipped": [],
-                    "names": None, "res": res, "restart": False, "fallback": 0}
+                    "names": None, "res": res, "restart": False, "fallback": 0, "fallback_words": 0}
     _add_undo_handlers()
 
 
@@ -236,7 +237,7 @@ def _write_some(budget_s: float | None = None) -> bool:
     from . import captions_ops
     w = JOB["write"]
     if w.get("restart"):                   # an undo or a redo came in: what was written may be gone; look at every caption again
-        w.update(i=0, written=0, skipped=[], names=None, restart=False, fallback=0)
+        w.update(i=0, written=0, skipped=[], names=None, restart=False, fallback=0, fallback_words=0)
         PROGRESS.step("an undo came in, writing again: 0 of {:,d}".format(len(w["items"])), since_start=True)
         return False
     scene = bpy.data.scenes.get(JOB["scene"])
@@ -260,6 +261,8 @@ def _write_some(budget_s: float | None = None) -> bool:
             continue
         if captions_ops.set_caption_text(scene, strip, text, w["names"]):
             w["fallback"] = w.get("fallback", 0) + 1       # #717: drawn in Blender's fallback font, the style's lacks its characters
+            if captions_ops.cap.tag_words(captions_ops.tag_of(strip) or {})[0] != "none":
+                w["fallback_words"] = w.get("fallback_words", 0) + 1       # a Word-by-word caption: no word highlight on it
         w["written"] += 1
         if budget_s is not None and time.monotonic() - t0 > budget_s:
             break
@@ -308,7 +311,7 @@ def _conclude() -> tuple[set[str], str]:
             line = line[:-1] + " ({:,d} were changed, renamed or removed meanwhile and left as they are).".format(len(skipped))
         if w.get("fallback"):
             from . import captions_ops
-            line += " " + captions_ops.fallback_clause(w["fallback"])
+            line += " " + captions_ops.fallback_clause(w["fallback"], w.get("fallback_words", 0) > 0)
         level = "ok" if (written and not res["error"]) else "warn"
         if res["error"]:
             level = "error" if not written else "warn"

@@ -85,9 +85,7 @@ def make_request(code: str, data: dict[str, Any] | None = None, thread: str = ""
 
 def _bridge_address() -> tuple[str, int]:
     from . import mcp_to_blender_server as bridge
-    host = str(bridge.get_actual_host() or "")
-    if host in ("", "0.0.0.0", "::"):
-        host = "127.0.0.1"
+    host = bridge.connect_host(bridge.get_actual_host())
     return host, int(bridge.get_actual_port() or 0)
 
 

@@ -108,23 +108,35 @@ class TestFittingOrder(_PureBase):
         remote = self.ac._too_big_text({"messages": 9000, "tools": 6500}, 16384, 13978, local=False)
         self.assertIn("larger context window", remote)
 
-    def test_the_advice_never_says_raise_to_the_size_already_in_use(self):
-        """#694: 'raise the Context Window to 32K' on a window that already was 32K was not true."""
-        text = self.ac._too_big_text({"messages": 21000, "tools": 3000}, 32768, 28000, local=True)
-        self.assertIn("32K", text)
+    def test_the_advice_names_a_larger_size_only_when_it_would_hold_the_request(self):
+        """#694: 'raise the Context Window to 32K' on a window that already was 32K was not true; and the size is found
+        with the budget in use (calibration, reply reserve), not with the plain preference sizes."""
+        ac = self.ac
+        base32 = ac._compute_prompt_budget(32768, 0)
+        # calibration 1.3: the budget in use at 32K is smaller than the plain one; a bigger window helps (reviewer's case)
+        budget = int(base32 / 1.3)
+        text = ac._too_big_text({"messages": 25000, "tools": 2500}, 32768, budget, local=True)
+        self.assertIn("raise the **Context Window** to **64K**", text)
+        self.assertNotIn("already", text)
+        # a request that fits no size says so; nothing is said about "already"
+        text = ac._too_big_text({"messages": 400000, "tools": 3000}, 32768, base32, local=True)
+        self.assertIn("no Context Window size is large enough", text)
         self.assertNotIn("raise the **Context Window** to", text)
-        self.assertIn("already **32K**", text)
-        self.assertIn("a part of the work at a time", text)
-        # a size that would help is still named, a request nothing holds says so
-        self.assertIn("to **64K**", self.ac._too_big_text({"messages": 30000, "tools": 3000}, 32768, 28000, local=True))
-        self.assertIn("no Context Window size is large enough",
-                      self.ac._too_big_text({"messages": 400000, "tools": 3000}, 32768, 28000, local=True))
-        # the server's refusal, the other place the text is made
-        refused = self.ac._refused_text(21000, 32768, True, None)
-        self.assertNotIn("raise the **Context Window** to", refused)
-        self.assertIn("already **32K**", refused)
-        self.assertIn("to **64K**", self.ac._refused_text(40000, 32768, True, None))
-        self.assertIn("larger context window", self.ac._refused_text(40000, 32768, False, None))
+        # the largest window: it is already that size
+        top = ac._CTX_SIZES[-1]
+        text = ac._too_big_text({"messages": 400000, "tools": 3000}, top, ac._compute_prompt_budget(top, 0), local=True)
+        self.assertIn("already **256K**, the largest size", text)
+        # remote
+        self.assertIn("larger context window", ac._too_big_text({"messages": 9000, "tools": 6500}, 16384, 13978, local=False))
+
+    def test_the_servers_refusal_names_a_size_or_says_it_does_not_know(self):
+        ac = self.ac
+        self.assertIn("to **64K**", ac._refused_text(40000, 32768, True, None))
+        self.assertIn("no Context Window size is large enough", ac._refused_text(900000, 32768, True, None))
+        unknown = ac._refused_text(0, 32768, True, None)                   # the server's error had no token count
+        self.assertIn("raise the **Context Window** to a larger size", unknown)
+        self.assertNotIn("no Context Window size", unknown)
+        self.assertIn("larger context window", ac._refused_text(40000, 32768, False, None))
 
     def test_preflight_refuses_tools_over_the_budget(self):
         tools = [{"type": "function", "function": {"name": "t", "description": "z" * 70000}}]

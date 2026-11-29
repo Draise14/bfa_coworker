@@ -392,6 +392,15 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
         col = row.column(align=True)
         col.label(text="To")
         col.prop(prefs, "translate_language", text="")
+        if _is_captions_path(self.path):            # #694: who reads the captions (as Highlights and Make Chapters say)
+            text, kind = _privacy_line()
+            box = layout.box()
+            box.label(text="Privacy: who reads the captions", icon='LOCKED' if kind == "local" else 'WORLD')
+            import textwrap
+            col = box.column(align=True)
+            col.scale_y = 0.85
+            for row in textwrap.wrap(text, 48):
+                col.label(text=row)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         if not self.path:
@@ -421,8 +430,8 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
             status, why = translate_ops.begin(self.path, name, source)
             if status == "started":
                 translate_ops.start_watching()
-                self.report({'INFO'}, "Translating {:,d} captions into {:s} in batches (Esc stops). A message tells "
-                                      "when they are written.".format(len(translate_ops.JOB["names"]), name))
+                self.report({'INFO'}, "Translating {:,d} captions into {:s} in batches. The status bar shows how far; "
+                                      "right-click a caption to stop.".format(len(translate_ops.JOB["names"]), name))
                 return {'FINISHED'}
             if status != "chat":          # "chat": an External Agent and a small job: the chat takes it, as before
                 self.report({'WARNING'} if status == "busy" else {'ERROR'}, why)
@@ -446,9 +455,9 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
 
 # The translation waiting for its answer: written in by Coworker, not by the agent.
 _PENDING: dict[str, Any] = {}
-# #694: the line the status bar shows while the model answers ("Translate Captions: waiting for the model to translate
-# 27 captions, 14 s.").  The model answers once for all the lines (no batches yet), so there is no "N of M" to count; the
-# seconds move.  The translation has no panel of its own (it is a right-click entry), so the status bar carries it.
+# #694: the line the status bar shows while the chat answers a Translate ("Translate: waiting for the model to translate
+# the text, 14 s.").  The chat route is one request, so there is no "N of M" to count; the seconds move.  Many captions
+# do not come here (translate_ops: batches, with their own line) except an External Agent's small job.
 _PROGRESS = WandProgress("Translate")
 IDLE_GRACE_S = 15.0        # how long a Translate waits after its chat turn has ended with no answer
 
@@ -498,6 +507,20 @@ def agent_controller_history(editor: str = "") -> list:
     return _thread_state(editor, create=True).conversation_history
 
 
+def _privacy_line() -> tuple[str, str]:
+    """``(text, kind)``: where the captions' text goes (the line Highlights and Make Chapters show)."""
+    try:
+        from . import highlight_picks_ops
+        text, kind = highlight_picks_ops._engine()      # pylint: disable=protected-access
+    except Exception:  # pylint: disable=broad-exception-caught
+        return "The captions' text goes to the model Coworker is set to use.", "local"
+    if kind == "external":
+        text = "Your agent reads the captions, so the text goes to its own service (up to 50 captions, through the chat)."
+    else:
+        text = text.replace("transcript", "captions")
+    return text, kind
+
+
 def _is_captions_path(path: str) -> bool:
     try:
         from . import captions
@@ -521,7 +544,7 @@ def _is_question(message: dict, question: str) -> bool:
 def find_reply(history: list, question: str, known: list) -> tuple[bool, str]:
     """``(the question is in the history, the reply to it)``.  The question is the newest user message with its text that
     was not already there when it was sent (*known*, compared by identity); the reply is the last assistant text after
-    it.  Where they sit in the list does not matter: the chat may have made the list shorter since."""
+    it up to the next user message.  Where they sit in the list does not matter: the chat may have made the list shorter since."""
     mine = -1
     for i in range(len(history) - 1, -1, -1):
         m = history[i]
@@ -530,8 +553,12 @@ def find_reply(history: list, question: str, known: list) -> tuple[bool, str]:
             break
     if mine < 0:
         return False, ""
-    reply = next((_content_text(m) for m in reversed(history[mine + 1:])
-                  if m.get("role") == "assistant" and _content_text(m).strip()), "")
+    reply = ""
+    for m in history[mine + 1:]:                # the turn's answer: nothing after a later user message counts
+        if m.get("role") == "user":
+            break
+        if m.get("role") == "assistant" and _content_text(m).strip():
+            reply = _content_text(m)
     return True, reply
 
 
@@ -851,6 +878,12 @@ def unregister() -> None:
     timers = getattr(getattr(bpy, "app", None), "timers", None)
     if timers is not None and timers.is_registered(_apply_when_answered):
         timers.unregister(_apply_when_answered)
+    try:
+        from . import translate_ops
+        if timers is not None and timers.is_registered(translate_ops._job_tick):    # pylint: disable=protected-access
+            timers.unregister(translate_ops._job_tick)                              # pylint: disable=protected-access
+    except ImportError:
+        pass
     _forget_pending()
     for menu, fn in _HOOKED:
         try:

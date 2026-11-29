@@ -38,6 +38,7 @@ __all__ = (
     "summary_text",
 )
 
+import json
 import re
 from typing import Any, Callable, Sequence
 
@@ -132,13 +133,20 @@ def plan(texts: Sequence[str], context: int | None = None, max_lines: int = MAX_
         end = start + 1
         while end < n and end - start < max_lines and sum(parts(start, end + 1, lines)[2:]) <= budget:
             end += 1
-        before, after, request, answer = parts(start, end, lines)
-        room = ctx - request - 100
-        out.append({"index": len(out) + 1, "first": start, "last": end - 1, "before": before, "after": after,
-                    "request": request, "answer": answer,
-                    "max_tokens": max(answer, min(int(answer * 1.5) + 64, room))})
+        out.append(_batch(texts, start, end, lines, ctx, len(out) + 1))
         start = end
     return out
+
+
+def _batch(texts: Sequence[str], start: int, end: int, lines: int, ctx: int, index: int) -> dict[str, Any]:
+    """The batch dict of the captions ``start`` .. ``end - 1`` with *lines* context lines each side."""
+    n = len(texts)
+    before = list(range(max(0, start - lines), start))
+    after = list(range(end, min(n, end + lines)))
+    request, answer = _cost(texts, range(start, end), before, after)
+    room = ctx - request - 100
+    return {"index": index, "first": start, "last": end - 1, "before": before, "after": after,
+            "request": request, "answer": answer, "max_tokens": max(answer, min(int(answer * 1.5) + 64, room))}
 
 
 def _too_small(texts: Sequence[str], index: int, ctx: int, budget: int) -> None:
@@ -151,7 +159,8 @@ def _too_small(texts: Sequence[str], index: int, ctx: int, budget: int) -> None:
                        need_ctx, ctx, index)
     size = next(s for s in LANG_CONTEXT_SIZES if s >= need_ctx)
     raise TooSmall(
-        "The model's context window ({:s}) is too small to translate captions: even one caption (number {:,d}) with "
+        "The context window used here ({:s}; it is the Local model's setting, and Remote is sized by the same one) "
+        "is too small to translate captions: even one caption (number {:,d}) with "
         "the instructions and room for its answer needs about {:,d} tokens and the window allows {:,d}. Use a model "
         "with a context window of at least {:s} (for Local LLM: Preferences > Add-ons > Coworker, Context Window; "
         "stop the model, pick the size, start it again).".format(
@@ -161,11 +170,20 @@ def _too_small(texts: Sequence[str], index: int, ctx: int, budget: int) -> None:
 
 # -- the request ------------------------------------------------------------------------------------------
 
-def schema_for(numbers: Sequence[int]) -> dict[str, Any]:
-    """The answer's schema: an object with one non-empty string for each number, and no other key."""
+def line_limit(original: str) -> int:
+    """The longest translation of a caption that is accepted: a line far longer than its original is not a translation."""
+    n = len(_clean(original))
+    return max(3 * n, n + 80)
+
+
+def schema_for(numbers: Sequence[int], limits: dict[int, int] | None = None) -> dict[str, Any]:
+    """The answer's schema: an object with one non-empty string for each number (at most ``limits[number]`` characters),
+    and no other key."""
     keys = [str(n) for n in numbers]
+    limits = limits or {}
     return {"type": "object",
-            "properties": {k: {"type": "string", "minLength": 1} for k in keys},
+            "properties": {str(n): ({"type": "string", "minLength": 1, "maxLength": limits[n]} if n in limits
+                                    else {"type": "string", "minLength": 1}) for n in numbers},
             "required": keys, "additionalProperties": False}
 
 
@@ -192,31 +210,74 @@ def messages_for(texts: Sequence[str], batch: dict[str, Any], language: str, sou
     return [{"role": "user", "content": "\n".join(lines)}]
 
 
-_PREFIX = re.compile(r"^\s*\[\d+\]\s*")
+_PREFIX = re.compile(r"^\s*\[(\d+)\]\s*")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_PAIR = re.compile(r'"(\d+)"\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 
-def _line_value(value: Any) -> str:
+def _line_value(value: Any, number: int = 0, original: str = "") -> str:
+    """A translation as it is written in: no control character (a NUL cuts text off in Blender), the ``[number]`` the
+    model may have put in front removed when it is the one we sent and the caption did not start with it."""
     if not isinstance(value, str):
         return ""
-    return _PREFIX.sub("", value).strip()
+    value = _CONTROL.sub("", value.replace("\t", " ").replace("\r", ""))
+    m = _PREFIX.match(value)
+    if m and number and int(m.group(1)) == number and not _PREFIX.match(original or ""):
+        value = value[m.end():]
+    return value.strip()
 
 
-def salvage(text: str, numbers: Sequence[int]) -> dict[int, str]:
-    """What can be used from an answer that failed its check: ``{number: text}`` for the numbers asked (an object
-    of numbers to strings), the rest ignored.  The candidate with the most usable lines wins."""
+def salvage(text: str, numbers: Sequence[int], texts: Sequence[str] | None = None) -> dict[int, str]:
+    """What can be used from an answer that failed its check: ``{number: text}`` for the numbers asked, the rest
+    ignored.  The candidate object with the most usable lines wins; an answer cut off at the length limit has no
+    complete JSON, so its complete ``"n": "text"`` pairs are taken too.  *texts*: the captions (for the prefix rule)."""
     want = {str(n): n for n in numbers}
+
+    def value(n: int, v: Any) -> str:
+        return _line_value(v, n, texts[n - 1] if texts else "")
     best: dict[int, str] = {}
     for cand in aj.extract_candidates(text):
         if not isinstance(cand, dict):
             continue
-        got = {want[k]: _line_value(v) for k, v in cand.items() if k in want}
+        got = {want[k]: value(want[k], v) for k, v in cand.items() if k in want}
         got = {n: v for n, v in got.items() if v}
         if len(got) > len(best):
             best = got
-    return best
+    pairs: dict[int, str] = {}
+    for m in _PAIR.finditer(re.sub(r"<think>.*?</think>", "", str(text), flags=re.S)):
+        if m.group(1) in want:
+            try:
+                decoded = json.loads('"' + m.group(2) + '"')
+            except ValueError:
+                continue
+            v = value(want[m.group(1)], decoded)
+            if v:
+                pairs[want[m.group(1)]] = v
+    return pairs if len(pairs) > len(best) else best
 
 
 # -- the job ----------------------------------------------------------------------------------------------
+
+def _ask_batch(texts: Sequence[str], ask: Callable[..., Any], b: dict[str, Any], language: str, source: str,
+               res: dict[str, Any]) -> dict[int, str]:
+    """One batch asked: ``{number: translation}`` of the lines that came back right.  A batch that fails its check twice
+    gives the lines it did have.  Raises :class:`ask_json.Unavailable` when the engine gave no answer."""
+    numbers = [i + 1 for i in range(b["first"], b["last"] + 1)]
+    limits = {n: line_limit(texts[n - 1]) for n in numbers}
+    res["requests"] += 1
+    try:
+        answer = ask(messages_for(texts, b, language, source), schema_for(numbers, limits), name="translation",
+                     max_tokens=b["max_tokens"])
+    except aj.AskFailed as ex:
+        res["requests"] += 1
+        res["retries"] += 1
+        return salvage(ex.text, numbers, texts)
+    if getattr(answer, "attempts", 1) > 1:
+        res["requests"] += 1
+        res["retries"] += 1
+    got = {int(k): _line_value(v, int(k), texts[int(k) - 1]) for k, v in answer.value.items()}
+    return {n: v for n, v in got.items() if v}
+
 
 def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source: str = "",
         context: int | None = None, should_stop: Callable[[], bool] | None = None,
@@ -228,13 +289,15 @@ def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source:
     "retries", "requests", "stopped", "error", "total"}``: *kept* are the captions in the batches that ran and got
     no line back (they keep their text; they are counted), *failed* those of a batch that gave nothing at all;
     ``done`` counts the batches that ran.  *progress(batch, batches, captions_done, total)* is called before each
-    batch.  Raises :class:`TooSmall` (nothing was sent).  An engine that stops answering ends the job: ``error``
-    says why, what is translated so far stays."""
+    batch.  Raises :class:`TooSmall` (nothing was sent).  A batch the engine does not answer is asked once more in
+    two halves (a request the server found too big); if that fails too the job ends: ``error`` says why, what is
+    translated so far stays."""
     stop = should_stop or (lambda: False)
+    ctx = int(context) if context else DEFAULT_CONTEXT
     batches = plan(texts, context, max_lines)
     total = len(texts)
     res: dict[str, Any] = {"translations": {}, "kept": [], "failed": [], "batches": len(batches), "done": 0,
-                           "retries": 0, "requests": 0, "stopped": False, "error": "", "total": total}
+                           "retries": 0, "requests": 0, "stopped": False, "error": "", "total": total, "halved": 0}
     captions_done = 0
     for b in batches:
         if stop():
@@ -243,19 +306,24 @@ def run(texts: Sequence[str], ask: Callable[..., Any], *, language: str, source:
         if progress:
             progress(b["index"], len(batches), captions_done, total)
         numbers = [i + 1 for i in range(b["first"], b["last"] + 1)]
-        got: dict[int, str] = {}
-        res["requests"] += 1
         try:
-            answer = ask(messages_for(texts, b, language, source), schema_for(numbers), name="translation",
-                         max_tokens=b["max_tokens"])
-            if getattr(answer, "attempts", 1) > 1:
-                res["requests"] += 1
-                res["retries"] += 1
-            got = {int(k): _line_value(v) for k, v in answer.value.items() if _line_value(v)}
-        except aj.AskFailed as ex:
-            res["requests"] += 1
-            res["retries"] += 1
-            got = salvage(ex.text, numbers)
+            try:
+                got = _ask_batch(texts, ask, b, language, source, res)
+            except aj.Unavailable as first:
+                if len(numbers) < 2:
+                    raise
+                mid = b["first"] + len(numbers) // 2
+                got = {}
+                res["halved"] += 1
+                for lo, hi in ((b["first"], mid), (mid, b["last"] + 1)):
+                    sub = _batch(texts, lo, hi, CONTEXT_LINES if b["before"] or b["after"] else 0, ctx, b["index"])
+                    try:
+                        got.update(_ask_batch(texts, ask, sub, language, source, res))
+                    except aj.Unavailable as second:
+                        raise aj.Unavailable("The model gave no answer for batch {:d} of {:d}, also when it was asked in "
+                                             "two halves of {:d} captions: the engine may have stopped, or the server "
+                                             "found the request too big ({:s}).".format(
+                                                 b["index"], len(batches), len(numbers) // 2, str(first))) from second
         except aj.Unavailable as ex:
             res["error"] = str(ex)
             break

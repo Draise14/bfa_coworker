@@ -1148,23 +1148,41 @@ def _fit_note_text(left_out: dict[str, Any], ctx: int, needed: int) -> str:
             "needs); to keep them, {:s}.".format(_ctx_label(ctx), what, back))
 
 
-def _raise_advice(needed: int, ctx: int, local: bool) -> str:
-    """The "To fix it" line for a request that does not fit.  Raising the Context Window is advised only when the
-    size that would hold the request is larger than the one in use (#694: "raise to 32K" at 32K was not true)."""
-    if local and needed > ctx > 0:
+def _larger_ctx_for_budget(need: int, ctx: int, budget: int) -> int:
+    """The smallest Context Window size above *ctx* whose prompt budget holds *need* tokens, 0 when none does.  The
+    budget in use (*budget*, which has the prompt calibration and the reply's reserve in it) is scaled to each size, so
+    a window that would help is found and one that would not is not offered."""
+    base = _compute_prompt_budget(ctx, 0)
+    ratio = (budget / base) if base > 0 and budget > 0 else 1.0
+    return next((s for s in _CTX_SIZES if s > ctx and _compute_prompt_budget(s, 0) * ratio >= need), 0)
+
+
+def _larger_ctx_for_prompt(prompt_tokens: int, thinking: int | None, ctx: int) -> int:
+    """The smallest size above *ctx* that holds a prompt of *prompt_tokens* with room for a reply, 0 when none does."""
+    reply = _USEFUL_REPLY_TOKENS + max(0, int(thinking or 0))
+    return next((s for s in _CTX_SIZES if s > ctx
+                 and s - max(int(s * 0.1), 256) - _TEMPLATE_OVERHEAD_TOKENS - reply >= prompt_tokens), 0)
+
+
+def _raise_advice(needed: int | None, ctx: int, local: bool) -> str:
+    """The "To fix it" line for a request that does not fit.  *needed*: the larger Context Window size that would hold
+    it, 0 when none does, None when it is not known.  Raising the Context Window is advised only when there is a larger
+    size to raise it to (#694: "raise to 32K" at 32K was not true)."""
+    if not local:
+        return "To fix it: choose a model with a larger context window, or start a new chat."
+    if needed:
         return ("To fix it: raise the **Context Window** to **{:s}** (Preferences > Add-ons > Coworker, "
                 "Local LLM; stop the model, pick the size, start it again), or start a new chat.".format(
                     _ctx_label(needed)))
-    if local and not needed:
-        return ("To fix it: no Context Window size is large enough for this request, so make it smaller: start a "
-                "new chat, or ask for a part of the work at a time (fewer captions, lines or files).")
-    if local and ctx > 0:
-        return ("To fix it: the Context Window is already **{:s}**, so raising it is not the fix. Start a new chat, "
-                "or ask for a part of the work at a time (fewer captions, lines or files).".format(_ctx_label(ctx)))
-    if local:
-        return ("To fix it: raise the **Context Window** (Preferences > Add-ons > Coworker, Local LLM; stop the "
-                "model, pick a larger size, start it again), or start a new chat.")
-    return "To fix it: choose a model with a larger context window, or start a new chat."
+    if needed is None:
+        return ("To fix it: raise the **Context Window** to a larger size (Preferences > Add-ons > Coworker, Local LLM; "
+                "stop the model, pick the size, start it again), or start a new chat.")
+    if ctx >= _CTX_SIZES[-1]:
+        return ("To fix it: the Context Window is already **{:s}**, the largest size, so make the request smaller: "
+                "start a new chat, or ask for a part of the work at a time (fewer captions, lines or files)."
+                .format(_ctx_label(ctx)))
+    return ("To fix it: no Context Window size is large enough for this request, so make it smaller: start a "
+            "new chat, or ask for a part of the work at a time (fewer captions, lines or files).")
 
 
 def _too_big_text(sizes: dict[str, int], ctx: int, budget: int, local: bool) -> str:
@@ -1177,7 +1195,7 @@ def _too_big_text(sizes: dict[str, int], ctx: int, budget: int, local: bool) -> 
         "leaves {:,d} for the request (the rest is kept for the reply).".format(
             need, sizes.get("messages", 0), sizes.get("tools", 0), _ctx_label(ctx), budget))
     lines.append("")
-    lines.append(_raise_advice((_ctx_needed(need) if local else 0), ctx, local))
+    lines.append(_raise_advice(_larger_ctx_for_budget(need, ctx, budget) if local else 0, ctx, local))
     return "\n".join(lines)
 
 
@@ -1893,7 +1911,8 @@ def _refused_text(real: int, server_ctx: int, local: bool, thinking: int | None)
         lines.append("Coworker made the request as small as it can and it stayed the same, so it was not "
                      "sent again.")
     lines.append("")
-    lines.append(_raise_advice((_ctx_needed(real, thinking) if real else 0) if local else 0, server_ctx, local))
+    lines.append(_raise_advice((_larger_ctx_for_prompt(real, thinking, server_ctx) if real else None) if local else 0,
+                               server_ctx, local))
     return "\n".join(lines)
 
 

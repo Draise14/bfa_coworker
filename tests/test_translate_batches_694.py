@@ -228,6 +228,62 @@ class TestRun(unittest.TestCase):
         empty = TB.run(texts, asker(Model(lambda c, n, out: {**out, "2": ""})), language="Spanish")
         self.assertEqual(empty["kept"], [1])
 
+    def test_a_line_far_longer_than_its_original_fails_the_check_and_control_characters_go(self):
+        texts = captions(3)
+        limit = TB.line_limit(texts[0])
+        self.assertEqual(limit, max(3 * len(texts[0]), len(texts[0]) + 80))
+
+        def long_first(call, _nums, out):
+            if call == 1:
+                out["2"] = "x" * (TB.line_limit(texts[1]) + 1)
+            out["3"] = "Hola\x00cortado"
+            return out
+        model = Model(long_first)
+        res = TB.run(texts, asker(model), language="Spanish")
+        self.assertEqual(len(model.requests), 2, "the long line failed the check: asked once more")
+        self.assertIn("at most", model.requests[1]["messages"][-1]["content"])
+        self.assertEqual(res["translations"][1], "T:" + texts[1])
+        self.assertEqual(res["translations"][2], "Holacortado")
+
+    def test_an_answer_cut_off_at_the_length_limit_gives_its_complete_pairs(self):
+        texts = captions(5)
+        cut = '{"1": "Uno", "2": "Dos \\"x\\"", "3": "Tres", "4": "Cua'
+        model = Model(lambda c, n, out: cut)
+        res = TB.run(texts, asker(model), language="Spanish")
+        self.assertEqual(res["translations"], {0: "Uno", 1: 'Dos "x"', 2: "Tres"})
+        self.assertEqual(sorted(res["kept"]), [3, 4])
+        self.assertEqual(res["failed"], [])
+        self.assertEqual(TB.salvage("garbage", [1, 2]), {})
+
+    def test_only_the_number_prefix_we_sent_is_removed(self):
+        texts = ["[1] was a bracket in the caption itself", "plain", "third"]
+        res = TB.run(texts, asker(Model(lambda c, n, out: {"1": "[1] Uno con corchete", "2": "[2] Dos", "3": "[9] Tres"})),
+                     language="Spanish")
+        self.assertEqual(res["translations"], {0: "[1] Uno con corchete", 1: "Dos", 2: "[9] Tres"})
+
+    def test_a_batch_the_server_does_not_answer_is_asked_again_in_halves(self):
+        texts = captions(40)
+        model = Model()
+        calls = []
+
+        def transport(*a, **k):
+            calls.append(1)
+            return None if len(calls) <= 2 else model(*a, **k)    # too big for the server (asked with and without the schema)
+        res = TB.run(texts, asker(transport), language="Spanish")
+        self.assertEqual(len(res["translations"]), 40)
+        self.assertEqual((res["error"], res["halved"]), ("", 1))
+        self.assertEqual(len(model.requests), 2)
+        halves = [sorted(numbered([r["messages"][0]])) for r in model.requests]
+        self.assertEqual((halves[0][0], halves[0][-1], halves[1][0], halves[1][-1]), (1, 20, 21, 40))
+
+    def test_a_batch_that_fails_in_halves_too_ends_the_job_with_the_true_reason(self):
+        texts = captions(120)
+        res = TB.run(texts, asker(lambda *a, **k: None), language="Spanish")
+        self.assertEqual(res["translations"], {})
+        self.assertIn("batch 1 of 3", res["error"])
+        self.assertIn("two halves of 25 captions", res["error"])
+        self.assertIn("too big", res["error"])
+
     def test_stop_ends_after_the_request_that_is_out_and_keeps_what_is_done(self):
         texts = captions(200)
         stop = threading.Event()
@@ -299,7 +355,12 @@ def _load_ops(texts, written=None):
     cops = types.ModuleType(_PKG + ".captions_ops")
     cops._all = lambda ed: ed.strips_all
 
-    def set_caption_text(_scene, strip, text):
+    maps = []
+    cops.maps = maps
+    cops.word_map = lambda scene: maps.append(1) or {"map": len(maps)}
+
+    def set_caption_text(_scene, strip, text, names=None):
+        cops.names_seen = names
         strip.text = text
         if written is not None:
             written.append(strip.name)
@@ -367,10 +428,10 @@ class TestOps(unittest.TestCase):
                 at_ask.clear()
                 go.set()
             ops.JOB["thread"].join(10)
-        self.assertEqual(lines[0], "Translate Captions: batch 1 of 3, 0 of 130 captions, 0 s. Esc stops.")
+        self.assertEqual(lines[0], "Translate Captions: batch 1 of 3, 0 of 130 captions, 0 s. Stop: right-click a caption.")
         self.assertTrue(lines[1].startswith("Translate Captions: batch 2 of 3, 50 of 130 captions, "), lines[1])
         self.assertTrue(lines[2].startswith("Translate Captions: batch 3 of 3, 100 of 130 captions, "), lines[2])
-        self.assertTrue(lines[2].endswith(" s. Esc stops."))
+        self.assertTrue(lines[2].endswith(" s. Stop: right-click a caption."))
         with mock.patch.object(ops, "_redraw"), mock.patch.dict(sys.modules, patch):
             ops.finish()
 
@@ -415,6 +476,90 @@ class TestOps(unittest.TestCase):
         self.assertEqual(seen, [0, 0, 0])
         self.assertEqual(undo.call_count, 1)
 
+    def ticks(self, ops, patch, limit=500):
+        n = 0
+        with mock.patch.dict(sys.modules, patch), mock.patch.object(ops, "_redraw"):
+            while ops._job_tick() is not None and n < limit:
+                n += 1
+        return n
+
+    def test_the_timer_writes_in_chunks_with_one_word_map_and_one_undo_at_the_end(self):
+        texts = captions(130)
+        ops, _bpy, _scene, strips, undo, patch = _load_ops(texts)
+        ops.WRITE_CHUNK_S = -1.0                 # every chunk is one caption: the most pauses there can be
+        lines = []
+        model = Model()
+        with mock.patch.dict(sys.modules, patch):
+            ops.begin(_path(130), "Spanish", asker=asker(model))
+            ops.JOB["thread"].join(10)
+            ops.start_watching()
+            with mock.patch.object(ops, "_redraw"):
+                while True:
+                    nxt = ops._job_tick()
+                    lines.append((ops.PROGRESS.line(), undo.call_count, sum(1 for i, s in enumerate(strips.values()) if s.text != texts[i])))
+                    if nxt is None:
+                        break
+        writing = [x for x in lines if "writing" in x[0]]
+        self.assertGreater(len(writing), 100)
+        self.assertIn("writing 1 of 130", writing[0][0])
+        self.assertIn("writing 65 of 130", writing[64][0])
+        self.assertEqual([x[2] for x in writing[:3]], [1, 2, 3])
+        self.assertTrue(all(x[1] == 0 for x in lines[:-1]), "no undo step until the last chunk is written")
+        self.assertEqual(undo.call_count, 1)
+        self.assertEqual(strips["cap129"].text, "T:" + texts[129])
+        self.assertEqual(len(patch[_PKG + ".captions_ops"].maps), 1, "one pass over the strips for the whole write")
+        self.assertIn("Translated 130 of 130", ops.JOB["message"])
+        self.assertEqual(ops.PROGRESS.line(), "")
+
+    def test_the_stop_entry_stops_the_job_and_what_is_finished_is_written(self):
+        ops, _bpy, _scene, strips, undo, patch = _load_ops(captions(200))
+        model = Model()
+        with mock.patch.dict(sys.modules, patch):
+            self.assertFalse(ops.BFACW_OT_translate_stop.poll(None))
+            gate = threading.Event()
+
+            def held(*a, **k):
+                out = model(*a, **k)
+                if len(model.requests) == 2:
+                    gate.wait(5)
+                return out
+            ops.begin(_path(200), "Spanish", asker=asker(held))
+            time.sleep(0.2)
+            self.assertTrue(ops.BFACW_OT_translate_stop.poll(None))
+            self.assertEqual(ops.BFACW_OT_translate_stop.execute(None, None), {'FINISHED'})
+            self.assertIn("stopping after this request", ops.PROGRESS.line())
+            gate.set()
+            ops.JOB["thread"].join(10)
+        self.ticks(ops, patch)
+        self.assertIn("Stopped after 2 of 4 batches", ops.JOB["message"])
+        self.assertEqual(undo.call_count, 1)
+        self.assertEqual(strips["cap99"].text, "T:" + strips["cap99"].text[2:])
+        self.assertEqual(strips["cap100"].text, captions(200)[100])
+
+    def test_a_deleted_or_renamed_strip_is_left_alone_and_counted(self):
+        texts = captions(10)
+        ops, _bpy, _scene, strips, _undo, patch = _load_ops(texts)
+        model = Model()
+
+        def ask(*a, **k):
+            del strips["cap1"]                                   # removed
+            strips["cap2"].name = "renamed"                       # renamed: the name we hold is gone
+            strips["renamed"] = strips.pop("cap2")
+            return model(*a, **k)
+        _status, done = self.run_job(ops, patch, 10, ask)
+        self.assertIn("Translated 8 of 10", done[1])
+        self.assertIn("2 were changed, renamed or removed meanwhile", done[1])
+        self.assertEqual(strips["renamed"].text, texts[2])
+
+    def test_the_engines_context_is_asked_for(self):
+        ops, _bpy, _scene, _strips, _undo, patch = _load_ops(captions(10))
+        asked = []
+        sro = patch[_PKG + ".scene_reader_ops"]
+        sro.context_tokens = lambda: asked.append(1) or 16384
+        model = Model()
+        self.run_job(ops, patch, 10, model)
+        self.assertEqual(asked, [1])
+
     def test_a_caption_the_artist_changed_meanwhile_is_left_as_they_made_it(self):
         texts = captions(10)
         ops, _bpy, _scene, strips, _undo, patch = _load_ops(texts)
@@ -426,7 +571,7 @@ class TestOps(unittest.TestCase):
         _status, done = self.run_job(ops, patch, 10, ask)
         self.assertEqual(strips["cap2"].text, "my own words")
         self.assertIn("Translated 9 of 10", done[1])
-        self.assertIn("1 were edited meanwhile", done[1])
+        self.assertIn("1 were changed, renamed or removed meanwhile", done[1])
 
     def test_a_second_start_is_refused_and_a_load_forgets_the_job(self):
         ops, _bpy, _scene, _strips, _undo, patch = _load_ops(captions(130))
@@ -473,8 +618,8 @@ class TestOps(unittest.TestCase):
             self.assertEqual(ops.begin(_path(TB.MAX_LINES), "Spanish"), ("chat", ""))
             status, why = ops.begin(_path(TB.MAX_LINES + 1), "Spanish")
         self.assertEqual(status, "error")
-        self.assertIn("Translate Captions asks the model directly", why)
-        self.assertIn("Switch Coworker to Local LLM or Remote API", why)
+        self.assertIn("With an External Agent, Translate Captions goes through the chat, 50 captions at a time", why)
+        self.assertIn("select 50 or fewer, or switch Coworker to Local LLM or Remote API to translate all 51", why)
         self.assertFalse(ops.JOB["running"])
 
     def test_no_engine_says_so_and_nothing_starts(self):
@@ -572,6 +717,66 @@ class TestChatRoute(unittest.TestCase):
         import types
         menus, ctx, _p, _m = self.menus()
         run(menus, ctx, types)
+
+    def test_the_reply_search_stops_at_the_next_user_message(self):
+        m, _c, _p, _mods = self.menus()
+        q = "Translate the text into French:\n\nHello"
+        history = [{"role": "user", "content": q}, {"role": "user", "content": "another question"},
+                   {"role": "assistant", "content": "answer to another"}]
+        self.assertEqual(m.find_reply(history, q, []), (True, ""))
+
+    def test_a_turn_that_ended_with_no_answer_and_no_error_waits_the_15_s_grace(self):
+        def run(m, c, types_):
+            hist = []
+            state = types_.SimpleNamespace(is_thinking=False, conversation_history=hist, error="")
+            m._thread_state = lambda editor="", create=False: state
+            m.agent_controller_history = lambda _e="": hist
+            lines = []
+            m._PROGRESS.sink = types_.SimpleNamespace(show=lambda t, owner=None: None, clear=lambda owner=None: None,
+                                                      show_for=lambda x, s=0, owner=None: lines.append(x))
+            me = types_.SimpleNamespace(path="a.text", current="Hello", what="the text", shown=True, span="",
+                                        report=lambda *a: None)
+            m.BFACW_OT_translate.execute(me, c)
+            hist.append({"role": "user", "content": m._PENDING["question"]})
+            m._apply_when_answered()
+            m._PENDING["idle"] = time.time() - 8
+            self.assertEqual(m._apply_when_answered(), 0.5, "8 s is inside the grace of a turn that ended quietly")
+            m._PENDING["idle"] = time.time() - m.IDLE_GRACE_S - 1
+            self.assertIsNone(m._apply_when_answered())
+            self.assertIn("the chat turn ended without an answer", lines[-1])
+        import types
+        menus, ctx, _p, _m = self.menus()
+        run(menus, ctx, types)
+
+    def test_execute_dispatch_for_many_captions_started_busy_error_chat(self):
+        import types
+        menus, ctx, _p, _m = self.menus()
+        reports = []
+        started = []
+        outcome = {"v": ("started", "")}
+        fake = types.SimpleNamespace(begin=lambda *a, **k: started.append(a) or outcome["v"], reset=lambda: None,
+                                     start_watching=lambda: started.append("watch"), JOB={"names": ["a", "b", "c"]})
+        sys.modules["_fakecw.translate_ops"] = fake
+        caps = sys.modules["_fakecw.captions"]
+        path = caps.TRANSLATE_PREFIX + json.dumps({"scene": "S", "strips": ["a", "b", "c"]})
+        me = types.SimpleNamespace(path=path, current="x", what="y", shown=True, span="",
+                                   report=lambda lvl, text: reports.append((lvl, text)))
+        menus.agent_controller_history = lambda _e="": []
+        self.assertEqual(menus.BFACW_OT_translate.execute(me, ctx), {'FINISHED'})
+        self.assertIn("watch", started)
+        self.assertIn("Translating 3 captions into", reports[-1][1])
+        self.assertIn("right-click a caption to stop", reports[-1][1])
+        outcome["v"] = ("busy", "Translate Captions is already running (right-click a caption to stop it)")
+        self.assertEqual(menus.BFACW_OT_translate.execute(me, ctx), {'CANCELLED'})
+        self.assertEqual(reports[-1], ({'WARNING'}, outcome["v"][1]))
+        outcome["v"] = ("error", "too small")
+        self.assertEqual(menus.BFACW_OT_translate.execute(me, ctx), {'CANCELLED'})
+        self.assertEqual(reports[-1], ({'ERROR'}, "too small"))
+        self.assertFalse(menus._PENDING)
+        outcome["v"] = ("chat", "")                          # an External Agent, a small job: the chat route
+        self.assertEqual(menus.BFACW_OT_translate.execute(me, ctx), {'FINISHED'})
+        self.assertTrue(menus._PENDING)
+        menus._forget_pending()
 
     def test_a_question_that_is_not_in_the_history_ends_in_seconds_with_a_line(self):
         def run(m, c, types_):

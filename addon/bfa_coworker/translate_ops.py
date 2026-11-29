@@ -9,32 +9,37 @@ Translate Captions in batches (#694), the Blender side.
 The right-click "Translate Captions (N)..." (``ui_context_menus``' ``bfacw.translate``) hands many captions to
 :func:`begin`.  The captions are read on the main thread, a worker thread translates them batch by batch with
 ``ask_json`` (``translate_batches``: numbered lines in, numbered lines out, checked, one retry a batch; the model is
-asked directly, the chat and its history are not involved), and a small modal operator on the main thread
-(``bfacw.translate_watch``) shows the progress in the status bar, takes **Esc** (the same as Make Chapters: Esc
-is the whole window's while the translation runs), and writes the result.
+asked directly, the chat and its history are not involved), and a **timer** on the main thread (no modal operator:
+nothing takes Esc, Blender's autosave and the other tools keep working) shows the progress in the status bar and the
+Video panel and then writes the result.
 
-* **Nothing is written while it runs.**  The finished batches are kept in memory and written **at the end, in one
-  undo step** (one Ctrl+Z takes the whole translation back).  **Stop** (Esc) ends the job after the request that is out
-  and writes what is finished, also in one undo step; the other captions keep their text.
-* A caption whose text the artist changed while it ran is left as they made it.
+* **Nothing is written while it asks.**  The finished batches are kept in memory and written **at the end, in small
+  chunks from the timer** (the status line counts "writing 1,200 of 3,316"), and the one undo step is pushed after the last
+  chunk, so one Ctrl+Z takes the whole translation back.  Word-by-word captions rebuild their word strips for each
+  caption; that pass is made with one map of the strips for the whole write (``captions_ops.word_map``).
+* **Stop** ("Stop Translating Captions" in the captions right-click menu, ``bfacw.translate_stop``) ends the job after
+  the request that is out and writes what is finished, in the same one undo step; the other captions keep their text.
+* A caption whose text the artist changed, renamed or removed while it ran is left alone.
 * Style, timing, position and colour are never touched: only the text is set (``captions_ops.set_caption_text``).
 * An External Agent or Harness runs its own model: up to one batch of captions goes through the chat as before; more
-  says to switch to Local or Remote (the message of Make Chapters).
+  says so.
 """
 
 from __future__ import annotations
 
 __all__ = (
-    "BFACW_OT_translate_watch",
+    "BFACW_OT_translate_stop",
     "begin",
     "classes",
     "finish",
+    "running",
     "stop",
     "reset",
 )
 
 import json
 import threading
+import time
 from typing import Any
 
 import bpy  # pylint: disable=import-error
@@ -42,16 +47,19 @@ from bpy.types import Operator  # pylint: disable=import-error
 
 from . import ask_json
 from . import translate_batches as tb
+from .wand.spec import agent_line
 from .wand_progress import WandProgress
 
 TICK = 0.25
 LIST_LIMIT = 200                # captions listed in the console
-PROGRESS = WandProgress("Translate Captions", "Esc stops.")
+WRITE_CHUNK_S = 0.15           # how long one chunk of the write holds the window
+HINT = "Stop: right-click a caption."
+PROGRESS = WandProgress("Translate Captions", HINT, video_panel=True)
 
 
 def _idle() -> dict[str, Any]:
     return {"running": False, "stop": None, "thread": None, "box": None, "id": 0, "scene": "", "names": [],
-            "originals": [], "language": "", "message": "", "level": "ok"}
+            "originals": [], "language": "", "message": "", "level": "ok", "phase": "", "write": None}
 
 
 JOB: dict[str, Any] = _idle()
@@ -66,6 +74,10 @@ def reset() -> None:
     JOB.clear()
     JOB.update(new)
     PROGRESS.reset()
+
+
+def running() -> bool:
+    return bool(JOB["running"])
 
 
 def stop() -> bool:
@@ -104,7 +116,7 @@ def begin(path: str, language: str, source: str = "", asker: Any = None, context
     engine cannot be asked directly and the job is small (the caller uses the chat); ``("busy" | "error", why)``."""
     _clear_dead_job()
     if JOB["running"]:
-        return "busy", "Translate Captions is already running (Esc stops it)"
+        return "busy", "Translate Captions is already running (right-click a caption to stop it)"
     scene, names = read_path(path)
     if scene is None or scene.sequence_editor is None:
         return "error", "The scene of these captions is gone: nothing was translated"
@@ -120,6 +132,10 @@ def begin(path: str, language: str, source: str = "", asker: Any = None, context
         except ask_json.Unavailable as ex:
             if ex.kind == "external" and len(keep) <= tb.MAX_LINES:
                 return "chat", ""
+            if ex.kind == "external":
+                return "error", ("With an External Agent, Translate Captions goes through the chat, {:d} captions at a "
+                                 "time: select {:d} or fewer, or switch Coworker to Local LLM or Remote API to translate "
+                                 "all {:,d}.".format(tb.MAX_LINES, tb.MAX_LINES, len(keep)))
             return "error", str(ex)
     if context is None:
         from . import scene_reader_ops
@@ -137,7 +153,8 @@ def begin(path: str, language: str, source: str = "", asker: Any = None, context
     thread = threading.Thread(target=_work, args=(box, asker, texts, language, source, context, stop_event, job_id),
                               name="bfacw-translate", daemon=True)
     JOB["thread"] = thread
-    PROGRESS.hint = "Esc stops."
+    JOB["phase"] = "asking"
+    PROGRESS.hint = HINT
     PROGRESS.begin("starting")
     PROGRESS.step("batch 1 of {:d}, 0 of {:,d} captions".format(len(batches), len(texts)), since_start=True)
     thread.start()
@@ -158,42 +175,53 @@ def _work(box: dict[str, Any], asker: Any, texts: list[str], language: str, sour
 
 
 def start_watching() -> bool:
-    """Start the modal watcher (Esc, status bar); a timer takes over when there is no window (a script, the bridge)."""
-    try:
-        watching = 'RUNNING_MODAL' in bpy.ops.bfacw.translate_watch('INVOKE_DEFAULT')
-    except RuntimeError:
-        watching = False
-    if not watching and not bpy.app.timers.is_registered(_job_tick):
+    """Start the timer that shows the progress and writes the result (persistent: a file load does not drop it)."""
+    if not bpy.app.timers.is_registered(_job_tick):
         bpy.app.timers.register(_job_tick, first_interval=TICK, persistent=True)
-    return watching
+    return True
 
 
 # -- ending -----------------------------------------------------------------------------------------------
 
-def _write(scene: Any, res: dict[str, Any]) -> tuple[int, list[int]]:
-    """Set the translations in the caption strips, one undo step.  ``(written, positions not written)`` (a strip that
-    is gone, or whose text the artist changed since the job began, is left alone)."""
+def _prepare_write() -> None:
+    res = (JOB["box"] or {}).get("result") or {}
+    JOB["phase"] = "writing"
+    JOB["write"] = {"items": sorted(res.get("translations", {}).items()), "i": 0, "written": 0, "skipped": [],
+                    "names": None, "res": res}
+
+
+def _write_some(budget_s: float | None = None) -> bool:
+    """Set the next translations in the caption strips (for *budget_s* seconds, or all).  ``True`` when all are done.
+    The strips are looked up by name each time (a strip that is gone, or whose text the artist changed since the job
+    began, is left alone), so an undo or an edit between two chunks cannot leave a stale pointer."""
     from . import captions_ops
+    w = JOB["write"]
+    scene = bpy.data.scenes.get(JOB["scene"])
+    if scene is None or scene.sequence_editor is None:
+        w["i"] = len(w["items"])
+        return True
+    if w["names"] is None:
+        w["names"] = captions_ops.word_map(scene)
     strips = captions_ops._all(scene.sequence_editor)       # pylint: disable=protected-access
-    written, skipped = 0, []
-    for pos, text in sorted(res["translations"].items()):
-        name = JOB["names"][pos]
-        strip = strips.get(name)
+    t0 = time.monotonic()
+    items = w["items"]
+    while w["i"] < len(items):
+        pos, text = items[w["i"]]
+        w["i"] += 1
+        strip = strips.get(JOB["names"][pos])
         if strip is None or str(strip.text) != JOB["originals"][pos]:
-            skipped.append(pos)
+            w["skipped"].append(pos)
             continue
-        captions_ops.set_caption_text(scene, strip, text)
-        written += 1
-    if written:
-        try:
-            bpy.ops.ed.undo_push(message="Translate Captions")
-        except RuntimeError:
-            pass
-    return written, skipped
+        captions_ops.set_caption_text(scene, strip, text, w["names"])
+        w["written"] += 1
+        if budget_s is not None and time.monotonic() - t0 > budget_s:
+            break
+    PROGRESS.step("writing {:,d} of {:,d}".format(w["i"], len(items)), since_start=True)
+    return w["i"] >= len(items)
 
 
 def _console_list(res: dict[str, Any], skipped: list[int]) -> None:
-    left = sorted(set(res["kept"]) | set(skipped))
+    left = sorted(set(res.get("kept", [])) | set(skipped))
     if not left:
         return
     print("[Coworker] Translate Captions: {:,d} captions kept their text (number: strip, text):".format(len(left)))
@@ -203,11 +231,11 @@ def _console_list(res: dict[str, Any], skipped: list[int]) -> None:
         print("  ... and {:,d} more".format(len(left) - LIST_LIMIT))
 
 
-def finish() -> tuple[set[str], str]:
-    """On the main thread, when the worker is over: write what it translated, say what happened.  ``(report level,
-    line)``."""
+def _conclude() -> tuple[set[str], str]:
+    """The write is over (or there is nothing to write): the one undo step and the report."""
     box = JOB["box"] or {}
-    JOB.update(running=False, thread=None)
+    w = JOB["write"] or {}
+    JOB.update(running=False, thread=None, phase="", write=None)
     scene = bpy.data.scenes.get(JOB["scene"])
     language = JOB["language"]
     if scene is None or scene.sequence_editor is None:
@@ -219,80 +247,80 @@ def finish() -> tuple[set[str], str]:
         PROGRESS.finish("stopped after {elapsed}: nothing was written")
         line, level = "Translate Captions failed: {:s}".format(why), "error"
     else:
-        res = box["result"]
-        written, skipped = _write(scene, res)
+        res, written, skipped = w["res"], w["written"], w["skipped"]
+        if written:
+            try:
+                bpy.ops.ed.undo_push(message="Translate Captions")
+            except RuntimeError:
+                pass
         _console_list(res, skipped)
         line = tb.summary_text(res, language, written)
         if skipped:
-            line = line[:-1] + " ({:,d} were edited meanwhile and left as they are).".format(len(skipped))
+            line = line[:-1] + " ({:,d} were changed, renamed or removed meanwhile and left as they are).".format(len(skipped))
         level = "ok" if (written and not res["error"]) else "warn"
         if res["error"]:
             level = "error" if not written else "warn"
-        PROGRESS.finish("{:s} in {{elapsed}}: {:,d} of {:,d} captions".format(
-            "stopped" if res["stopped"] else ("ended early" if res["error"] else "done"), written, res["total"]))
+        PROGRESS.finish("{:s} in {{elapsed}}: {:s}".format(
+            "stopped" if res["stopped"] else ("ended early" if res["error"] else "done"), line.replace("{", "(").replace("}", ")")))
     JOB.update(message=line, level=level)
     _redraw()
     return {"ok": {'INFO'}, "warn": {'WARNING'}}.get(level, {'ERROR'}), line
 
 
+def finish() -> tuple[set[str], str]:
+    """When the worker is over: write all that it translated at once and say what happened (``(report level, line)``).
+    The timer writes in chunks instead (:func:`_job_tick`); this is the same work without the pauses."""
+    box = JOB["box"] or {}
+    if "result" in box and not box.get("error"):
+        if JOB["write"] is None:
+            _prepare_write()
+        _write_some(None)
+    return _conclude()
+
+
 def _job_tick() -> float | None:
-    """The fallback when no modal operator could start: a timer takes the answer."""
+    """The timer: the progress line while the worker asks; then the write, a chunk at a time; then the report."""
     if not JOB["running"]:
         return None
-    thread = JOB["thread"]
-    if thread is not None and thread.is_alive():
-        PROGRESS.refresh()
-        return TICK
-    level, line = finish()
-    print("[Coworker] " + line)
-    del level
-    return None
-
-
-class BFACW_OT_translate_watch(Operator):  # type: ignore[misc]
-    """Wait for the captions being translated and write them when they are done (Esc stops)"""
-    bl_idname = "bfacw.translate_watch"
-    bl_label = "Translate Captions"
-    bl_options = {'INTERNAL'}
-
-    _timer = None
-
-    def invoke(self, context: Any, _event: Any) -> set[str]:
-        if not JOB["running"] or context.window is None:
-            return {'CANCELLED'}
-        wm = context.window_manager
-        self._timer = wm.event_timer_add(TICK, window=context.window)
-        wm.modal_handler_add(self)
-        return {'RUNNING_MODAL'}
-
-    def _end(self, context: Any) -> None:
-        if self._timer is not None:
-            context.window_manager.event_timer_remove(self._timer)
-            self._timer = None
-
-    def modal(self, context: Any, event: Any) -> set[str]:
-        if not JOB["running"]:
-            self._end(context)
-            return {'CANCELLED'}
-        if event.type == 'ESC':
-            if event.value == 'PRESS':
-                stop()
-            return {'RUNNING_MODAL'}
-        if event.type != 'TIMER':
-            return {'PASS_THROUGH'}
+    if JOB["phase"] == "asking":
         thread = JOB["thread"]
         if thread is not None and thread.is_alive():
             PROGRESS.refresh()
-            return {'PASS_THROUGH'}
-        self._end(context)
-        level, line = finish()
-        self.report(level, line)
+            return TICK
+        box = JOB["box"] or {}
+        if "result" in box and not box.get("error") and box["result"]["translations"]:
+            _prepare_write()
+        else:
+            _level, line = _conclude()
+            print("[Coworker] " + line)
+            return None
+    if JOB["phase"] == "writing":
+        done = _write_some(WRITE_CHUNK_S)
+        PROGRESS.refresh()
+        _redraw()
+        if not done:
+            return 0.02
+        _level, line = _conclude()
         print("[Coworker] " + line)
-        return {'FINISHED'}
+        return None
+    return TICK
 
-    def cancel(self, context: Any) -> None:
-        self._end(context)
+
+class BFACW_OT_translate_stop(Operator):  # type: ignore[misc]
+    """Stop translating the captions: what is already translated is written, the rest keeps its text"""
+    bl_idname = "bfacw.translate_stop"
+    bl_label = "Stop Translating Captions"
+    bl_description = agent_line(__doc__)
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, _context: Any) -> bool:
+        return bool(JOB["running"]) and JOB["phase"] == "asking"
+
+    def execute(self, _context: Any) -> set[str]:
+        stop()
+        return {'FINISHED'}
 
 
 def classes() -> tuple[type, ...]:
-    return (BFACW_OT_translate_watch,)
+    return (BFACW_OT_translate_stop,)

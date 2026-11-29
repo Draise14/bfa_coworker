@@ -426,12 +426,28 @@ def _blmcp_index_lookup(
 # ---------------------------------------------------------------------------
 # Background build.
 
+def _blmcp_plan_mode(bpy) -> bool:
+    """True while the Coworker chat is in Plan mode (its mode, or the External Agent's Plan, which the chat follows).
+
+    The bridge does not pass the mode to tool-code; the chat's own mode is the one source, read here without
+    importing the add-on.  Anything unreadable (no add-on, a plain Blender MCP) is "not Plan".  Never raises.
+    """
+    try:
+        props = getattr(bpy.context.window_manager, "bfacw_chat_props", None)
+        return str(getattr(props, "chat_mode", "")) == "PLAN"
+    except Exception:
+        return False
+
+
 def _blmcp_trigger_index_build(lib_path: str, bpy) -> tuple[bool, str]:
     """Start a disposable headless indexer for *lib_path*.
 
     Returns ``(started, message)``. A marker file with a short TTL
     prevents redundant concurrent builds. Never raises.
     """
+    if _blmcp_plan_mode(bpy):
+        # Plan mode promises to change no file; the build writes the cache file and a script (#706).
+        return False, "Plan mode: the index is not built (it writes a cache file); build it outside Plan mode"
     marker_path = _blmcp_marker_path(lib_path, bpy)
     try:
         if os.path.exists(marker_path):
@@ -539,3 +555,50 @@ class _blmcp_remove_appended:
         except Exception:
             pass
         return False
+
+
+# ---------------------------------------------------------------------------
+# Reading one asset's tags and description out of a library file (#706).
+
+_BLMCP_ASSET_ATTR = {
+    "MATERIAL": "materials",
+    "NODETREE": "node_groups",
+    "OBJECT": "objects",
+    "WORLD": "worlds",
+    "COLLECTION": "collections",
+    "ACTION": "actions",
+}
+
+
+def _blmcp_load_asset(bpy, blend_path: str, attr: str, asset_name: str):
+    """``(datablock, asset_data)`` of one asset, appended from *blend_path*; ``(None, None)`` when it is not there.
+
+    The caller holds ``_blmcp_remove_appended``, which removes what this appends.  Inside the load block
+    ``data_to.<attr>[0]`` is still the NAME; the datablock is read after the block.  When the asset is already
+    linked into the open file, the appended copy has no asset data: the library's own copy is read instead
+    (a second load with ``link=True`` gives the linked datablock that is already there, nothing new).
+    """
+    with bpy.data.libraries.load(blend_path) as (_data_from, data_to):
+        setattr(data_to, attr, [asset_name])
+    loaded = getattr(data_to, attr)
+    datablock = loaded[0] if loaded else None
+    if datablock is None or isinstance(datablock, str):
+        return None, None
+    asset_data = getattr(datablock, "asset_data", None)
+    if asset_data is None:
+        try:
+            with bpy.data.libraries.load(blend_path, link=True) as (_data_from, linked_to):
+                setattr(linked_to, attr, [asset_name])
+            linked = getattr(linked_to, attr)
+            asset_data = getattr(linked[0], "asset_data", None) if linked and linked[0] is not None else None
+        except Exception:
+            asset_data = None
+    return datablock, asset_data
+
+
+def _blmcp_asset_description(datablock, asset_data) -> str:
+    """The asset's description (``asset_data.description``); a node group's own description when that is empty."""
+    text = getattr(asset_data, "description", "") if asset_data else ""
+    if not text and datablock is not None:
+        text = getattr(datablock, "description", "")
+    return text if isinstance(text, str) else ""

@@ -448,7 +448,12 @@ def _caption_job(job: dict[str, Any], results: list) -> str:
                               int(p.get("max_chars", 0) or 0), int(p.get("max_lines", 0) or 0),
                               bool(p.get("replace_edited", False)), **_look_params(p))
     except CaptionsError as ex:
-        raise CaptionsError(" ".join([str(ex)] + [e for e in errors if e and e not in str(ex)])) from None
+        # #693: a transcription that failed is what went wrong; "hasn't been transcribed yet: ask Coworker to
+        # transcribe it" is only its consequence (and wrong advice), so the cause comes first and alone.
+        real = [e for e in errors if e]
+        if real and "hasn't been transcribed yet" in str(ex):
+            raise CaptionsError(" ".join(real)) from None
+        raise CaptionsError(" ".join([str(ex)] + [e for e in real if e not in str(ex)])) from None
     if job.get("undo", True):
         try:
             bpy.ops.ed.undo_push(message="Auto Captions")

@@ -2439,6 +2439,19 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
             if st.error and not st.download_text:
                 lines(sub, st.error, 'ERROR')
 
+            # 5. The sound a failed transcription kept (#693)
+            sub = box.box()
+            sub.label(text="5. Kept sound", icon='FILE_SOUND')
+            from . import speech_cache
+            kept = speech_cache.root(whisper_manager.data_dir())
+            count, size = speech_cache.summary(kept)
+            import textwrap
+            note = ("A transcription that fails after reading a long video's sound keeps that sound and the finished "
+                    "pieces for the next try: in {:s}, for up to 7 days or until it succeeds. Now: {:d} item{:s}, "
+                    "{:s}.").format(str(kept), count, "" if count == 1 else "s", whisper_manager._fmt_bytes(size))
+            lines(sub, chr(10).join(textwrap.wrap(note, 110)), 'INFO')
+            sub.operator("bfacw.speech_clear_kept", text="Clear Kept Sound", icon='TRASH')
+
         # Remote
         rbox = layout.box()
         rbox.label(text="Remote", icon='WORLD')

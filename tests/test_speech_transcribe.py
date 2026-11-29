@@ -870,7 +870,7 @@ class TestTool(_TempData):
             inside.set()
             gate.wait(5)
 
-        def write_wav(media, out, stop=None):
+        def write_wav(media, out, stop=None, **_k):
             if block_in == "wav":
                 wait()
             Path(out).write_bytes(b"RIFF" + b"\0" * 64)
@@ -915,7 +915,7 @@ class TestTool(_TempData):
         t.join(5)
         self.assertEqual(calls, {"start": 0, "stop": 1, "write": 0}, "and none is started after the Stop")
         self.assertEqual(job.error, speech.STOPPED)
-        self.assertEqual(list((Path(tempfile.gettempdir()) / "bfa_coworker_speech").glob("k.*")), [], "no WAV left")
+        self.assertEqual(list((wm.data_dir() / "sound_cache").glob("k.*")), [], "no WAV left")
 
     def test_stop_while_transcribing_stops_the_server_and_saves_nothing(self):
         job, gate, t, calls = self._stoppable("transcribe")
@@ -984,7 +984,7 @@ class TestStop(_TempData):
     def _job(self, transcribe):
         job = speech._Job()
         p = {"route": "local", "model": "small", "cache_model": "small", "language": "en", "build": "cpu"}
-        with mock.patch.object(speech, "_write_wav", lambda media, out, stop=None: Path(out).write_bytes(b"RIFF")), \
+        with mock.patch.object(speech, "_write_wav", lambda media, out, stop=None, **_k: Path(out).write_bytes(b"RIFF")), \
                 mock.patch.object(wm, "start_server", lambda *a: ""), \
                 mock.patch.object(wm, "is_ready", lambda: True), \
                 mock.patch.object(wm, "transcribe_wav", transcribe):
@@ -1099,6 +1099,23 @@ class _FakeSound:
 _PIECES = speech.wav_pieces
 
 
+def _whole_pieces(seconds):
+    """Reads of *seconds* each, no smaller slices (#693 reads in slices that follow the disk's speed)."""
+    class Stack:
+        def __enter__(self):
+            self.ps = [mock.patch.object(speech, "wav_pieces", lambda f, r: _PIECES(f, r, seconds)),
+                       mock.patch.object(speech, "SLICE_START_S", seconds),
+                       mock.patch.object(speech, "SLICE_MIN_S", seconds),
+                       mock.patch.object(speech, "SLICE_MAX_S", seconds)]
+            for p in self.ps:
+                p.start()
+
+        def __exit__(self, *exc):
+            for p in self.ps:
+                p.stop()
+    return Stack()
+
+
 class TestWav(unittest.TestCase):
     """The 16 kHz mono WAV is read through aud's reader chain and written by ``wave``."""
 
@@ -1132,7 +1149,8 @@ class TestWav(unittest.TestCase):
             return (w.getframerate(), w.getnchannels(), w.getsampwidth()), w.getnframes()
 
     def test_pieces_cover_the_sound_exactly(self):
-        self.assertEqual(speech.wav_pieces(1059660, 44100.0), [(0.0, -1.0, -1)], "a short clip is one read")
+        self.assertEqual(speech.wav_pieces(1059660, 44100.0), [(0.0, -1.0, -1)],
+                         "a clip shorter than a piece is one piece")
         self.assertEqual(speech.wav_pieces(0, 44100.0), [(0.0, -1.0, -1)], "an unknown length too")
         self.assertEqual(speech.wav_pieces(int(speech.PIECE_S) * 48000, 48000.0), [(0.0, -1.0, -1)],
                          "exactly one piece long")
@@ -1155,12 +1173,13 @@ class TestWav(unittest.TestCase):
 
     def test_a_long_sound_is_read_in_pieces_and_keeps_its_length(self):
         self.sound = _FakeSound(self.log, rate=48000.0, length=int(1500.5 * 48000))
-        with mock.patch.object(speech, "wav_pieces", lambda f, r: _PIECES(f, r, 600.0)):
+        with _whole_pieces(600.0):
             _spec, frames = self.wav("long.mp4")
         self.assertEqual([e for e in self.log if e[0] == "limit"],
-                         [("limit", 0.0, 600.0), ("limit", 600.0, 1200.0), ("limit", 1200.0, -1.0)])
+                         [("limit", 0.0, 600.0), ("limit", 599.9, 1200.0), ("limit", 1199.9, -1.0)])      # #693: 0.1 s pre-roll
         # Each full piece is cut to its exact frames (the stand-in gives one more); the last runs to the end.
-        self.assertEqual(frames, 2 * 9600000 + int(300.5 * 16000))
+        # (the stand-in's float rounding gives one frame less once the 0.1 s pre-roll is read and dropped)
+        self.assertAlmostEqual(frames, 2 * 9600000 + int(300.5 * 16000), delta=1)
 
     def test_sound_format_for_messages(self):
         self.assertEqual(speech.sound_format("C:/a/Talk.WAV", (44100.0, 2)), ".wav, 44.1 kHz stereo")
@@ -1200,7 +1219,7 @@ class TestWav(unittest.TestCase):
                 self.n += 1
                 return self.n > 1
         self.sound = _FakeSound(self.log, rate=48000.0, length=int(1500.5 * 48000))
-        with mock.patch.object(speech, "wav_pieces", lambda f, r: _PIECES(f, r, 600.0)):
+        with _whole_pieces(600.0):
             with self.assertRaises(speech._Stopped):
                 speech._write_wav(str(self.tmp / "long.mp4"), str(self.tmp / "out.wav"), stop=StopAfter())
         self.assertEqual([e for e in self.log if e[0] == "limit"], [("limit", 0.0, 600.0)], "no second piece read")
@@ -1230,7 +1249,7 @@ class TestStopPerCaller(_TempData):
                 inside.set()
                 gate.wait(5)
 
-        def write_wav(media, out, stop=None):
+        def write_wav(media, out, stop=None, **_k):
             wait(os.path.basename(media), "wav")
             Path(out).write_bytes(b"RIFF" + b"\0" * 64)
 
@@ -1295,7 +1314,7 @@ class TestStopPerCaller(_TempData):
             t.join(5)
 
     def wavs(self):
-        return list((Path(tempfile.gettempdir()) / "bfa_coworker_speech").glob("*.16k.wav"))
+        return list((wm.data_dir() / "sound_cache").glob("*.16k.wav"))
 
     STOPPED = {"status": "cancelled", "message": "Transcription stopped."}
 

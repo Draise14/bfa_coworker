@@ -17,6 +17,7 @@ __all__ = (
     "BFACW_OT_speech_start",
     "BFACW_OT_speech_stop",
     "BFACW_OT_speech_open_folder",
+    "BFACW_OT_speech_clear_kept",
     "CLASSES",
 )
 
@@ -149,6 +150,20 @@ class BFACW_OT_speech_open_folder(bpy.types.Operator):  # type: ignore[misc]
         return {'FINISHED'}
 
 
+class BFACW_OT_speech_clear_kept(bpy.types.Operator):  # type: ignore[misc]
+    bl_idname = "bfacw.speech_clear_kept"
+    bl_label = "Clear Kept Sound"
+    bl_description = ("Delete the sound and the finished pieces that a failed transcription kept for its next try "
+                      "(what a running transcription uses stays)")
+
+    def execute(self, context):
+        del context
+        from . import speech_cache
+        n = speech_cache.clear(speech_cache.root(whisper_manager.data_dir()))
+        self.report({'INFO'}, "Removed {:d} kept item{:s}".format(n, "" if n == 1 else "s"))
+        return {'FINISHED'}
+
+
 CLASSES = (
     BFACW_OT_speech_download_server,
     BFACW_OT_speech_download_model,
@@ -156,4 +171,5 @@ CLASSES = (
     BFACW_OT_speech_start,
     BFACW_OT_speech_stop,
     BFACW_OT_speech_open_folder,
+    BFACW_OT_speech_clear_kept,
 )

@@ -77,6 +77,7 @@ from bpy.types import Menu, Operator, PropertyGroup  # pylint: disable=import-er
 from bpy_extras.io_utils import ExportHelper, ImportHelper  # pylint: disable=import-error
 
 from . import captions as cap
+from . import glyphs
 from . import short_plan
 from .captions import CaptionsError
 from .shared import icon as safe_icon
@@ -223,7 +224,31 @@ def _measure(font: Any) -> Any:
         font = _font()                  # Blender's default font is the bundled Inter
     if font is None:
         return None
-    path = bpy.path.abspath(font.filepath)
+    return _measure_path(bpy.path.abspath(font.filepath))
+
+
+def _fallback_path() -> str:
+    """The font Blender draws a text strip with when it has none set (#717): the bundled DejaVu Sans Mono, then its
+    other fonts for the glyphs that one lacks; "" when the file isn't there."""
+    folder = bpy.utils.system_resource('DATAFILES', path="fonts")
+    path = os.path.join(folder, "DejaVuSansMono.woff2") if folder else ""
+    return path if path and os.path.isfile(path) else ""
+
+
+def _measure_unset() -> Any:
+    """``measure(text, px) -> width`` of a strip with no font set (:func:`_fallback_path`; measured live: the width of
+    Chinese, Korean and the other scripts is the fallback font's), or None."""
+    path = _fallback_path()
+    return _measure_path(path) if path else None
+
+
+def _line_base(line: Any) -> Any:
+    """The regular-face measure of caption *line*'s font as it draws: a strip with no font set is measured in the fallback
+    font, not in Inter (#717)."""
+    return _measure(line.font) if line.font is not None else _measure_unset()
+
+
+def _measure_path(path: str) -> Any:
     try:
         import blf  # pylint: disable=import-error
     except ImportError:
@@ -245,13 +270,13 @@ def _measure(font: Any) -> Any:
 def _line_measure(line: Any) -> Any:
     """``measure(text, px) -> width`` as *line*'s text strip draws it: in its font, and wider when it is
     bold (:func:`captions.bold_measure`); None when the font can't be measured (#594)."""
-    font = line.font or _font()
-    base = _measure(font)
+    font = line.font
+    base = _line_base(line)
     if base is None:
         return None
     if not line.use_bold:
         return base
-    return cap.bold_measure(base, cap.font_family(font.filepath if font is not None else ""))
+    return cap.bold_measure(base, cap.font_family(font.filepath if font is not None else "DejaVuSansMono.woff2"))
 
 
 # -- transcripts (#375 adds local transcription; until then a transcript file) ---------------
@@ -810,7 +835,7 @@ def _animate(scene: Any, line: Any, style: dict, animation: str, words: list | N
     lines = [ln for ln in str(line.text).split("\n") if ln] or [""]
     reveal = None
     if cap.animation_key(animation) == "TYPEWRITER":
-        measure = _measure(line.font or _font()) or cap.measure_fallback
+        measure = _line_base(line) or cap.measure_fallback
         widest = max(lines, key=lambda ln: measure(ln, float(line.font_size)))
         reveal = cap.reveal_crops(widest, measure, float(line.font_size), render.resolution_x, line.location[0])
     ease, _wease, speed = cap.tag_easing(tag_of(line))      # #605: none in a tag from before: As the Style, Normal
@@ -1079,6 +1104,52 @@ def _text_strip(ed: Any, name: str, channel: int, fs: int, fe: int, text: str, s
     return s
 
 
+def fallback_clause(count: int, no_words: bool = False) -> str:
+    """The one clause of a done line that tells *count* captions are drawn in Blender's fallback font (#717); with
+    *no_words* (a Word-by-word style) it adds that those captions get no word highlight."""
+    return "{:d} caption{:s} use{:s} Blender's fallback font: the style's font lacks {:s} characters{:s}.".format(
+        count, "" if count == 1 else "s", "s" if count == 1 else "", "its" if count == 1 else "their",
+        " (no word highlight on {:s})".format("it" if count == 1 else "them") if no_words else "")
+
+
+def _style_font(text: str, chosen: Any, default: Any) -> Any:
+    """The font a new caption strip with *text* gets (#717): the artist's own font (*chosen*) always; else the style's
+    (*default*, Blender's bundled Inter) when it draws the text (:func:`glyphs.keeps_font`), else None, so that Blender's
+    fallback fonts draw it (a strip with a font set draws empty boxes for the glyphs that font lacks)."""
+    if chosen is not None:
+        return chosen
+    return default if glyphs.keeps_font(text) else None
+
+
+def _is_style_font(font: Any, inter: Any) -> bool:
+    """*font* (a strip's) is the style's own: none, this session's Inter, Blender's built-in default, or any file called
+    ``Inter.woff2`` (another install or version folder, another machine: a font is not "chosen by hand" for that)."""
+    if font is None or font == inter or str(font.filepath).startswith("<builtin"):
+        return True
+    return os.path.basename(str(font.filepath).replace(chr(92), "/")).lower() == cap.FONT_FILE.lower()
+
+
+def refresh_font(strip: Any) -> bool:
+    """Caption line *strip*'s font after its text changed (Translate Captions, Edit by Transcript, a hand edit): the
+    style's font when it surely covers the text, else none (#717), the same rule as a new caption.  A font the artist
+    chose (kept in the tag) or put on the strip by hand is never touched.  True when the caption now has no font because
+    the style's font lacks its characters."""
+    tag = tag_of(strip) or {}
+    if tag.get("role") != "line" or (tag.get("choices") or {}).get("font"):
+        return False
+    inter = _font()
+    current = strip.font
+    if inter is None or not _is_style_font(current, inter):
+        return False
+    if glyphs.keeps_font(strip.text):
+        if current is None:
+            strip.font = inter
+        return False
+    if current is not None:
+        strip.font = None
+    return True
+
+
 _TRANSFORM_PATHS = ("offset_x", "offset_y", "scale_x", "scale_y", "rotation")
 
 
@@ -1191,6 +1262,8 @@ def _add_highlights(scene: Any, line: Any, framed: dict, style: dict, font: Any,
     (:func:`_animate_any`)."""
     ed = scene.sequence_editor
     if measure is None or not framed.get("words"):
+        return 0
+    if line.font is None:           # #717: drawn in Blender's fallback fonts: their advances, rows and reading direction aren't the ones a word is placed by
         return 0
     tag = tag_of(line) or {}
     if framed.get("label") is not None:
@@ -1369,9 +1442,9 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
         taken.update(range(channel, channel + need))
         picked.append((lane, lane_groups, channel, need, lp))
     replaced = remove_captions(scene, keys, None if targets is None else doomed_lines)
-    font = font or _font()
+    chosen, font = font, font or _font()        # the artist's own font, or the style's: Inter (#717: a line Inter may lack gets none)
     number = _next_number(ed, set())
-    made = words = 0
+    made = words = fallback = fallback_words = 0
     notes = []
     speakers = []
     for lane, lane_groups, channel, need, lp in picked:
@@ -1392,17 +1465,24 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
             for c in framed:
                 number += 1
                 text = cap.apply_case(cap.with_label(c["text"], lane["label"]), st["case"])
+                own = _style_font(text, chosen, font)
+                if own is None and font is not None:
+                    fallback += 1
+                    fallback_words += 1 if lp["words"] != "none" else 0
                 s = _text_strip(ed, "cap_{:04d}".format(number), channel, c["frame_start"], c["frame_end"], text,
-                                st, font)
+                                st, own)
                 name = s.name
+                # No font, no words (#717): a word-motion caption is made in the highlight form, as _rebuild_words does when
+                # its text turns to the fallback font; the watch would otherwise drop it to plain with a note.
+                mine = dict(look, wanim="HIGHLIGHT") if own is None and font is not None and lp["words"] == "motion" else look
                 s[cap.TAG] = dict(_line_tag(key, st["key"], lane["chars"], lane["lines"], scene, c["frame_start"],
-                                            c.get("words"), look),
+                                            c.get("words"), mine),
                                   sig=_signature(s))      # what it is now: a later run tells hand edits (#538)
                 made += 1
                 lane_made += 1
                 hl = []
                 if lp["words"] != "none":
-                    words += _add_highlights(scene, s, dict(c, label=lane["label"]), st, font, measure)
+                    words += _add_highlights(scene, s, dict(c, label=lane["label"]), st, own, measure)
                     s = _all(ed).get(name)              # strips were added: look the line up again
                     hl = _words_of(ed, s)
                 # After the signature: the keys change none of what it holds (#542).
@@ -1423,8 +1503,11 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
         result["speakers"] = speakers
     if targets is not None:
         result["kept_edited"] = len(kept)
+    if fallback:
+        result["fallback_font"] = fallback
+        notes.append(fallback_clause(fallback, fallback_words > 0))
     if notes:
-        result["note"] = notes[0]
+        result["note"] = " ".join(dict.fromkeys(notes))
     return result
 
 
@@ -1654,8 +1737,8 @@ def import_srt(scene: Any, path: str, style: str = "CLEAN", max_chars: int = 0, 
         if st["highlight"]:         # one-line captions inside the cue, the words spread over it
             caps.extend(cap.build_captions(timed, chars, 1, max_duration=1e9, min_duration=0.0))
         else:
-            cue_lines = cue["text"].split("\n")
-            caps.append({"text": cue["text"], "lines": cue_lines, "start": cue["start"], "end": cue["end"],
+            cue_lines = cap.srt_lines(cue["text"], chars)      # Blender breaks only at spaces: a Chinese or Thai line is broken here (#717)
+            caps.append({"text": "\n".join(cue_lines), "lines": cue_lines, "start": cue["start"], "end": cue["end"],
                          "words": timed})
     framed = cap.to_frames(caps, _fps(scene), scene.frame_start)
     ed = scene.sequence_editor
@@ -2021,6 +2104,10 @@ def _rebuild_words(scene: Any, name: str, even: bool = False, names: dict[str, l
     style = dict(st, uppercase=False, highlight=highlight or st["highlight"])     # the text already is as shown
     font = line.font or _font()
     made = _add_highlights(scene, line, framed, style, font, _measure(font))
+    if not made and mode == "motion":       # #717: never a clear caption; its words come back (as highlights) when the text is Inter's again
+        _demote(scene, name, "HIGHLIGHT", "its characters are drawn in Blender's fallback font, which the word motions can't follow"
+                if line.font is None else "no word could be placed")
+        return False
     anim = tag.get("anim")
     if names is not None and made:      # the new words are named "<line>_wNN" (none of them was left from before)
         names[name] = [n for n in ("{:s}_w{:02d}".format(name, i + 1) for i in range(made)) if n in pool]
@@ -2295,19 +2382,23 @@ def translate_request(scene: Any, strips: list) -> tuple[str, str, str]:
     return path, cap.batch_text([s.text for s in strips]), what
 
 
-def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[str]] | None = None) -> None:
+def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[str]] | None = None) -> bool:
     """*text* into a caption strip, laid out for its style (and the letter case it was made in, #594);
-    its word strips follow.  *names*: :func:`word_map`, when many captions are set in a row."""
+    its word strips follow.  *names*: :func:`word_map`, when many captions are set in a row.  #717: the strip's font
+    follows its new text (:func:`refresh_font`); True when the caption now has no font because the style's lacks its
+    characters."""
     tag = tag_of(strip) or {}
     key = tag.get("style") or ""
     style = cap.STYLES.get(key, cap.STYLES["CLEAN"])
     if style["highlight"]:      # one line: the word strips are placed along it
-        new = " ".join(text.split())
+        new = "\n".join(cap.srt_lines(" ".join(text.split()), int(tag.get("chars") or 36)))      # a long unspaced line is broken between characters (#717)
     else:
         new = "\n".join(cap.layout_lines(text.split(), int(tag.get("chars") or 36), int(tag.get("lines") or 2),
                                          force=True) or [text])
     strip.text = cap.apply_case(new, cap.effective_case(key, (tag.get("choices") or {}).get("case")))
+    fallback = refresh_font(strip)          # before the word strips are made: they take the line's font
     text_changed(strip, scene, names)
+    return fallback
 
 
 def word_map(scene: Any) -> dict[str, list[str]]:
@@ -2322,6 +2413,7 @@ def text_changed(strip: Any, scene: Any = None, names: dict[str, list[str]] | No
     tag = tag_of(strip) or {}
     if tag.get("role") != "line":
         return
+    refresh_font(strip)
     if cap.tag_words(tag)[0] == "none":
         return
     scene = scene or strip.id_data

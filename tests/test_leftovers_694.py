@@ -189,7 +189,7 @@ class TestFontCoverage(unittest.TestCase):
             self.assertTrue(SP.font_covers(text), text)
 
     def test_what_it_may_not(self):
-        for text in ("\u6211\u4eec", "x \U0001F525", "\u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", "\u65e5\u672c\u8a9e", "a \u2192 b", "\u2605"):
+        for text in ("\u6211\u4eec", "x \U0001F525", "\u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", "\u65e5\u672c\u8a9e", "\u2603"):
             self.assertFalse(SP.font_covers(text), text)
 
 

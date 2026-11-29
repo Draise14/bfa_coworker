@@ -125,6 +125,7 @@ __all__ = (
     "speaker_name",
     "srt_time",
     "strip_tags",
+    "srt_lines",
     "strips_report",
     "style_key",
     "to_frames",
@@ -140,6 +141,15 @@ import math
 import re
 import zlib
 from typing import Any, Callable, Iterable, Sequence
+
+try:
+    from . import glyphs
+except ImportError:         # loaded on its own (the tests load this file by its path): glyphs.py is next to it
+    import importlib.util
+    import os
+    _spec = importlib.util.spec_from_file_location("bfacw_glyphs", os.path.join(os.path.dirname(__file__), "glyphs.py"))
+    glyphs = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
+    _spec.loader.exec_module(glyphs)  # type: ignore[union-attr]
 
 SCHEMA = "bfa_coworker.transcript/1"
 TAG = "bfacw_caption"                   # the custom property on every caption strip
@@ -289,22 +299,28 @@ def layout_lines(words: Sequence[str], max_chars: int, max_lines: int, force: bo
     """*words* laid out in at most *max_lines* lines of at most *max_chars*; None when they
     don't fit.  Two lines are balanced (a slightly shorter top line is preferred), breaking
     after a comma when it costs little, never between glued words.  With *force* it always
-    answers: a word longer than a line gets a line of its own, and there may be more lines."""
+    answers: a word longer than a line gets a line of its own, and there may be more lines.
+
+    A line is counted in :func:`glyphs.units`: a Chinese, Japanese or Korean character or an emoji is wider than a Latin
+    one and counts more, so a line of them fits the frame (#717); for a Latin text a unit is a character.  With *force* a
+    word of an unspaced script (Chinese, Japanese, Thai: no spaces to break at) longer than a line is broken between its
+    characters."""
     words = [w for w in words if w]
     if not words:
         return [] if force else None
     max_chars = max(1, int(max_chars))
     max_lines = max(1, int(max_lines))
     one = _join(words)
-    if len(one) <= max_chars:
+    if glyphs.units(one) <= max_chars:
         return [one]
     if max_lines >= 2 and len(words) >= 2:
         best: tuple[float, int] | None = None
         for k in range(1, len(words)):
             top, bottom = _join(words[:k]), _join(words[k:])
-            if len(top) > max_chars or len(bottom) > max_chars:
+            ut, ub = glyphs.units(top), glyphs.units(bottom)
+            if ut > max_chars or ub > max_chars:
                 continue
-            score = abs(len(top) - len(bottom)) + (0.5 if len(top) > len(bottom) else 0.0)
+            score = abs(ut - ub) + (0.5 if ut > ub else 0.0)
             if glued(words[k - 1], words[k]):
                 score += max_chars
             if is_clause_end(words[k - 1]) or is_sentence_end(words[k - 1]):
@@ -321,13 +337,33 @@ def layout_lines(words: Sequence[str], max_chars: int, max_lines: int, force: bo
     lines: list[str] = []
     cur: list[str] = []
     for w in words:
-        if cur and len(_join(cur + [w])) > max_chars:
+        if glyphs.units(w) > max_chars and glyphs.has_unspaced(w):
+            if cur:
+                lines.append(_join(cur))
+            pieces = glyphs.break_unspaced(w, max_chars)
+            lines.extend(pieces[:-1])
+            cur = [pieces[-1]]
+            continue
+        if cur and glyphs.units(_join(cur + [w])) > max_chars:
             lines.append(_join(cur))
             cur = []
         cur.append(w)
     if cur:
         lines.append(_join(cur))
     return lines
+
+
+def srt_lines(text: str, max_chars: int) -> list[str]:
+    """The lines of an SRT cue's *text* as they are written, except that a line with Chinese, Japanese, Thai or another
+    script written without spaces that is wider than *max_chars* (:func:`glyphs.units`) is broken between its characters
+    (#717): a text strip breaks only at spaces, so such a line would run out of the frame.  Every other line is kept."""
+    out: list[str] = []
+    for line in str(text).split("\n"):
+        if glyphs.has_unspaced(line) and glyphs.units(line) > max(1, int(max_chars)):
+            out.extend(layout_lines(line.split(), max_chars, 99, force=True) or [line])
+        else:
+            out.append(line)
+    return out
 
 
 def _fits(group: Sequence[dict], max_chars: int, max_lines: int) -> bool:
@@ -379,7 +415,7 @@ def _split(seg: list[dict], max_chars: int, max_lines: int, max_duration: float)
     """*seg* in captions, by the cheapest split (dynamic programming over the word gaps)."""
     texts = [w["w"] for w in seg]
     n = len(seg)
-    total = len(_join(texts))
+    total = glyphs.units(_join(texts))
     capacity = max_chars * max_lines
     duration = seg[-1]["end"] - seg[0]["start"]
     count = max(1, math.ceil(total / capacity), math.ceil(duration / max_duration) if max_duration > 0 else 1)
@@ -391,15 +427,15 @@ def _split(seg: list[dict], max_chars: int, max_lines: int, max_duration: float)
         for i in range(j - 1, -1, -1):
             size = j - i
             if size > 1:
-                if len(_join(texts[i:j])) > capacity or not _fits(seg[i:j], max_chars, max_lines):
+                if glyphs.units(_join(texts[i:j])) > capacity or not _fits(seg[i:j], max_chars, max_lines):
                     break               # longer groups only get longer
                 if seg[j - 1]["end"] - seg[i]["start"] > max_duration:
                     break
             if best[i] == math.inf:
                 continue
-            length = len(_join(texts[i:j]))
+            length = glyphs.units(_join(texts[i:j]))
             cost = best[i] + 10.0 + 10.0 * ((length - target) / max_chars) ** 2
-            if size == 1 and n > 1 and len(texts[i]) <= ORPHAN_CHARS:
+            if size == 1 and n > 1 and glyphs.units(texts[i]) <= ORPHAN_CHARS:
                 cost += 30.0            # a lone short word
             if j < n:                   # the caption ends between texts[j-1] and texts[j]
                 if glued(texts[j - 1], texts[j]):

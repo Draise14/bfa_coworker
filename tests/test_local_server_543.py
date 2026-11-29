@@ -609,7 +609,7 @@ class TestStartLocalLlama(unittest.TestCase):
         start = src.index("def _start_llm_backend")
         body = src[start:src.index("thread = threading.Thread(target=_start_llm_backend", start)]
         self.assertIn("stopped_by_user(proc)", body)
-        self.assertIn('_set_chat_status("Stopped")', body)
+        self.assertIn('_say("Stopped")', body)
 
 
 if __name__ == "__main__":

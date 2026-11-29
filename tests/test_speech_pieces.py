@@ -1123,5 +1123,243 @@ class TestKeptWork(_Files):
         self.assertIn("What to do: Try again: the speech server is started again by itself.", cut)
 
 
+# ---------------------------------------------------------------------------
+# 8. A piece the speech server did not answer (#711)
+
+class _Flaky:
+    """Wraps a stand-in server: the calls listed in *fail_calls* (1-based, counted over every request) raise *error*;
+    ``always`` fails every request from *always_from* on."""
+
+    def __init__(self, inner, fail_calls=(), always_from=0, error=None):
+        self.inner, self.fail_calls, self.always_from = inner, set(fail_calls), always_from
+        self.error = error or OSError(10060, "A connection attempt failed because the connected party did not "
+                                             "properly respond after a period of time")
+        self.requests = 0
+
+    def __call__(self, path, *a, **k):
+        self.requests += 1
+        if self.requests in self.fail_calls or (self.always_from and self.requests >= self.always_from):
+            raise self.error
+        return self.inner(path, *a, **k)
+
+
+class TestSendAgain(_Files):
+
+    def setUp(self):
+        super().setUp()
+        self.pauses = []
+        for p in (mock.patch.object(speech, "_pause", lambda stop, seconds: self.pauses.append(seconds)),
+                  mock.patch.object(wm, "running_port", lambda: 8123)):         # the server process is alive
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_pieces(self, server, stop=None):
+        with mock.patch.object(wm, "transcribe_wav", server):
+            return speech.transcribe_pieces(self.wav, "0123456789abcdef", 5, dict(PLAN), "", media="C:/m/talk.mp4",
+                                            stop=stop)
+
+    def test_a_piece_that_times_out_once_is_sent_again_and_not_duplicated(self):
+        clean = self.run_pieces(_Server())
+        inner = _Server()
+        flaky = _Flaky(inner, fail_calls=(2,))
+        doc = self.run_pieces(flaky)
+        sent = clean["engine"]["pieces"]["sent"]
+        self.assertEqual(flaky.requests, sent + 1, "one request more: the piece that did not answer")
+        self.assertEqual(len(inner.calls), sent, "the server answered each piece once")
+        self.assertEqual([w["w"] for w in doc["words"]], [w["w"] for w in clean["words"]], "no piece twice")
+        self.assertEqual(len(doc["words"]), len(clean["words"]))
+        self.assertEqual(doc["engine"]["pieces"]["resent"], 1)
+        self.assertNotIn("resent", clean["engine"]["pieces"], "nothing sent again: nothing said")
+        self.assertEqual(self.pauses, [speech.SEND_PAUSES_S[0]], "a short pause before the second send")
+        self.assertEqual(self.pieces_left(), [], "no piece WAV left")
+        out = speech.shape_result(doc, {"content_start": 0.0, "fps": 25.0, "left": 0, "right": 100000},
+                                  "talk", limit=5, seconds=3.0)
+        self.assertEqual(out["pieces"]["resent"], 1)
+        self.assertIn("1 piece was sent twice because the speech server did not answer the first time",
+                      out["message"])
+        again = speech.shape_result(doc, {"content_start": 0.0, "fps": 25.0, "left": 0, "right": 100000},
+                                    "talk", limit=5, cached=True)
+        self.assertNotIn("sent twice", again["message"], "a cached transcript is not news")
+
+    def test_one_piece_sent_twice_another_three_times(self):
+        inner = _Server()
+        doc = self.run_pieces(_Flaky(inner, fail_calls=(1, 3, 4)))      # piece 1 once; piece 2 (second send) twice
+        self.assertEqual(doc["engine"]["pieces"]["resent"], 2, "pieces, not sends")
+        self.assertEqual(self.pauses, [2.0, 2.0, 6.0])
+
+    def test_a_piece_that_never_answers_stops_the_job_after_the_tries(self):
+        inner = _Server()
+        flaky = _Flaky(inner, always_from=2)                            # piece 1 answers, then silence
+        with self.assertRaises(OSError) as cm:
+            self.run_pieces(flaky)
+        self.assertEqual(flaky.requests, 1 + len(speech.SEND_PAUSES_S) + 1, "3 sends of the piece, no more")
+        self.assertEqual(len(inner.calls), 1)
+        self.assertEqual(self.pauses, list(speech.SEND_PAUSES_S))
+        self.assertIn("10060", str(cm.exception))
+        self.assertIn("the piece was sent 3 times", str(cm.exception))
+        msg = speech.failure_message("Talk", str(cm.exception), "the sound and 1 finished piece is kept in X")
+        self.assertIn("The speech server stopped answering", msg)
+        self.assertIn("Nothing is lost", msg)
+        self.assertEqual(self.pieces_left(), [])
+
+    def test_a_server_that_exited_fails_at_once(self):
+        inner = _Server()
+        flaky = _Flaky(inner, always_from=1, error=ConnectionRefusedError(10061, "refused"))
+        with mock.patch.object(wm, "running_port", lambda: 0):          # the process is gone
+            with self.assertRaises(ConnectionRefusedError):
+                self.run_pieces(flaky)
+        self.assertEqual(flaky.requests, 1, "not sent again")
+        self.assertEqual(self.pauses, [], "and no wait")
+
+    def test_an_answer_that_is_an_error_is_not_sent_again(self):
+        flaky = _Flaky(_Server(), always_from=1, error=RuntimeError("whisper-server answered HTTP 400: bad"))
+        with self.assertRaises(RuntimeError):
+            self.run_pieces(flaky)
+        self.assertEqual(flaky.requests, 1)
+
+    def test_a_connection_that_is_cut_is_sent_again_too(self):
+        import http.client
+        flaky = _Flaky(_Server(), fail_calls=(1,), error=http.client.RemoteDisconnected("Remote end closed connection"))
+        doc = self.run_pieces(flaky)
+        self.assertEqual(doc["engine"]["pieces"]["resent"], 1)
+
+    def test_stop_during_the_pause_ends_the_job(self):
+        stop = threading.Event()
+        flaky = _Flaky(_Server(), fail_calls=(1,))
+        with mock.patch.object(speech, "_pause", lambda st, seconds: stop.set()):
+            with self.assertRaises(speech._Stopped):
+                self.run_pieces(flaky, stop=stop)
+        self.assertEqual(flaky.requests, 1, "not sent again after a Stop")
+
+    def test_the_job_ends_with_the_message_and_keeps_the_pieces(self):
+        wm.set_data_dir(self.tmp / "whisper")
+        self.addCleanup(wm.set_data_dir, None)
+        src = self.wav
+        inner = _Server()
+        flaky = _Flaky(inner, always_from=3)
+        with mock.patch.object(speech, "_write_wav",
+                               lambda media, out, stop=None, **_k: Path(out).write_bytes(Path(src).read_bytes())), \
+                mock.patch.object(wm, "start_server", lambda *a, **k: ""), \
+                mock.patch.object(wm, "is_ready", lambda: True), \
+                mock.patch.object(wm, "build_info", lambda build: {}), \
+                mock.patch.object(wm, "transcribe_wav", flaky):
+            job = speech._Job()
+            speech._work(job, str(self.tmp / "talk.mp4"), "0123456789abcdef", 5, dict(PLAN, language="en"),
+                         {"port": 1}, "", "")
+        self.assertIsNone(job.doc)
+        self.assertIn("the piece was sent 3 times", job.error)
+        kept = [p for p in (wm.data_dir() / "sound_cache").rglob("*") if p.is_file()]
+        self.assertTrue(kept, "the sound and the two finished pieces stay for the next try (#700)")
+
+    def test_a_piece_that_answers_after_a_retry_in_a_job_says_so_in_the_job_result(self):
+        wm.set_data_dir(self.tmp / "whisper")
+        self.addCleanup(wm.set_data_dir, None)
+        src = self.wav
+        flaky = _Flaky(_Server(), fail_calls=(2,))
+        with mock.patch.object(speech, "_write_wav",
+                               lambda media, out, stop=None, **_k: Path(out).write_bytes(Path(src).read_bytes())), \
+                mock.patch.object(wm, "start_server", lambda *a, **k: ""), \
+                mock.patch.object(wm, "is_ready", lambda: True), \
+                mock.patch.object(wm, "build_info", lambda build: {}), \
+                mock.patch.object(wm, "transcribe_wav", flaky):
+            job = speech._Job()
+            speech._work(job, str(self.tmp / "talk.mp4"), "0123456789abcdef", 5, dict(PLAN, language="en"),
+                         {"port": 1}, "", "")
+        self.assertEqual(job.error, "")
+        self.assertEqual(job.doc["engine"]["pieces"]["resent"], 1)
+
+
+class TestRequestTimeout(unittest.TestCase):
+
+    def test_derived_from_the_piece_and_the_queue_not_a_bare_constant(self):
+        self.assertEqual(wm.request_timeout(0.0), wm.REQUEST_BASE_S)
+        self.assertEqual(wm.request_timeout(54.0), wm.REQUEST_BASE_S + wm.REQUEST_PER_AUDIO_S * 54.0)
+        self.assertLess(wm.request_timeout(10.0), wm.request_timeout(60.0), "longer sound, longer wait")
+        one = wm.request_timeout(54.0)
+        self.assertEqual(wm.request_timeout(54.0, ahead=2), 3 * one, "each request ahead in the queue is waited for")
+        self.assertLess(one, 3600.0, "no longer the hour it was")
+        self.assertGreater(wm.REQUEST_PER_AUDIO_S, 1.0, "slower than real time is allowed for")
+
+    def test_transcribe_wav_uses_it(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "a.wav"
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\0\0" * 16000 * 30)                       # 30 s
+        seen = []
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return b"{}"
+
+        def fake_urlopen(req, timeout=None):
+            seen.append((timeout, wm.requests_in_flight()))
+            return _Resp()
+
+        with mock.patch.object(wm.urllib.request, "urlopen", fake_urlopen):
+            wm.transcribe_wav(path, "en", port=1)
+            self.assertEqual(seen[-1], (wm.request_timeout(30.0), 1))
+            wm.transcribe_wav(path, "en", port=1, timeout=7.0)
+            self.assertEqual(seen[-1][0], 7.0, "a caller's own number still wins")
+        self.assertEqual(wm.requests_in_flight(), 0)
+
+    def test_a_request_behind_another_waits_for_it(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "a.wav"
+        path.write_bytes(b"RIFF" + b"\0" * 40 + b"\0" * 32000 * 10)     # 10 s
+        seen, gate, inside = [], threading.Event(), threading.Event()
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return b"{}"
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(timeout)
+            if len(seen) == 1:
+                inside.set()
+                gate.wait(5)
+            return _Resp()
+
+        with mock.patch.object(wm.urllib.request, "urlopen", fake_urlopen):
+            first = threading.Thread(target=wm.transcribe_wav, args=(path, "en"), kwargs={"port": 1}, daemon=True)
+            first.start()
+            self.assertTrue(inside.wait(5))
+            wm.transcribe_wav(path, "en", port=1)
+            gate.set()
+            first.join(5)
+        self.assertEqual(seen[1], 2 * seen[0], "the second sits behind the first in the server's queue")
+        self.assertEqual(wm.requests_in_flight(), 0)
+
+    def test_the_counter_comes_back_after_an_error(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "a.wav"
+        path.write_bytes(b"RIFF" + b"\0" * 64)
+
+        def boom(req, timeout=None):
+            raise OSError(10060, "timed out")
+
+        with mock.patch.object(wm.urllib.request, "urlopen", boom):
+            with self.assertRaises(OSError):
+                wm.transcribe_wav(path, "en", port=1)
+        self.assertEqual(wm.requests_in_flight(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

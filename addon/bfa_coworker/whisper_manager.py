@@ -944,10 +944,39 @@ def piece_fields(prompt: str = "", retry: bool = False) -> tuple[tuple[str, str]
     return fields
 
 
+# How long one request may wait for its answer (#711).  The socket timeout counts every wait on the
+# socket (connecting, then reading the answer), and the answer comes only when the piece is done.
+# whisper-server takes one request at a time (the others wait in its queue), so the worst wait is
+# its own transcription plus the transcriptions of every request ahead of it: (ahead + 1) x
+# (REQUEST_BASE_S + REQUEST_PER_AUDIO_S x seconds of sound).  4 x real time is slower than the slowest
+# computer seen so far (a CPU build, large model, about 1 x); the base covers the first request after
+# a start (the graphics card compiles its kernels then: 27 s seen).
+REQUEST_BASE_S = 60.0
+REQUEST_PER_AUDIO_S = 4.0
+_WAV_BYTES_PER_S = 32000.0          # 16 kHz, 16 bit, mono
+_requests_lock = threading.Lock()
+_requests_in_flight = 0             # requests this window has on its server right now
+
+
+def request_timeout(audio_s: float, ahead: int = 0) -> float:
+    """Seconds one request for *audio_s* seconds of sound may wait for its answer when *ahead* other
+    requests are in the server's queue (see :data:`REQUEST_BASE_S`)."""
+    return (max(0, int(ahead)) + 1) * (REQUEST_BASE_S + REQUEST_PER_AUDIO_S * max(0.0, float(audio_s)))
+
+
+def requests_in_flight() -> int:
+    with _requests_lock:
+        return _requests_in_flight
+
+
 def transcribe_wav(wav_path: str | os.PathLike, language: str = "auto", prompt: str = "",
-                   port: int | None = None, timeout: float = 3600.0,
+                   port: int | None = None, timeout: float | None = None,
                    extra: list[tuple[str, str]] | tuple = ()) -> dict[str, Any]:
-    """POST the WAV to this window's whisper-server; returns its ``verbose_json``."""
+    """POST the WAV to this window's whisper-server; returns its ``verbose_json``.
+
+    *timeout* None: :func:`request_timeout` of this WAV's length with the requests already on the
+    server ahead of it (#711)."""
+    global _requests_in_flight  # pylint: disable=global-statement
     stops = stop_count()
     port = port or running_port()
     if not port:
@@ -955,7 +984,16 @@ def transcribe_wav(wav_path: str | os.PathLike, language: str = "auto", prompt: 
     body, ctype = _multipart(inference_fields(language, prompt, extra), "file", wav_path)
     req = urllib.request.Request("http://127.0.0.1:{:d}/inference".format(int(port)), data=body,
                                  headers={"Content-Type": ctype}, method="POST")
+    with _requests_lock:
+        ahead = _requests_in_flight
+        _requests_in_flight += 1
     try:
+        if timeout is None:
+            try:
+                audio_s = max(0, os.path.getsize(wav_path) - 44) / _WAV_BYTES_PER_S
+            except OSError:
+                audio_s = 0.0
+            timeout = request_timeout(audio_s, ahead)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as ex:
@@ -967,6 +1005,9 @@ def transcribe_wav(wav_path: str | os.PathLike, language: str = "auto", prompt: 
         if stop_count() != stops:
             raise Stopped() from None
         raise
+    finally:
+        with _requests_lock:
+            _requests_in_flight -= 1
 
 
 # OpenAI's endpoint takes at most 25 MB per file (about 13 minutes of 16 kHz mono WAV).

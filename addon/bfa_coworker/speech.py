@@ -36,6 +36,7 @@ __all__ = (
     "chat_owner",
     "plan",
     "repeat_context",
+    "resent_text",
     "setup_problem",
     "settings_from_prefs",
     "shape_result",
@@ -49,6 +50,7 @@ __all__ = (
     "was_stopped",
 )
 
+import http.client
 import os
 import re
 import shutil
@@ -474,8 +476,11 @@ def shape_result(doc: dict[str, Any], timing: dict[str, float], strip_name: str,
         failed = [f for f in pieces.get("failed") or [] if isinstance(f, (list, tuple)) and len(f) >= 2]
         out["pieces"] = {"count": int(pieces.get("count") or 0), "no_speech": int(pieces.get("no_speech") or 0),
                          "failed": [[f[0], f[1]] for f in failed]}
+        if not cached and int(pieces.get("resent") or 0):
+            out["pieces"]["resent"] = int(pieces["resent"])
+            failed_note += " {:s}.".format(resent_text(int(pieces["resent"])))
         if failed:
-            failed_note = (" {:d} piece{:s} kept repeating itself even when tried again, so {:s} no words: {:s}."
+            failed_note += (" {:d} piece{:s} kept repeating itself even when tried again, so {:s} no words: {:s}."
                            ).format(len(failed), "" if len(failed) == 1 else "s", "it has" if len(failed) == 1 else
                                     "they have", ", ".join("{:s}-{:s}".format(_clock_text(f[0]), _clock_text(f[1]))
                                                            for f in failed[:6]))
@@ -485,6 +490,12 @@ def shape_result(doc: dict[str, Any], timing: dict[str, float], strip_name: str,
         " Call again with offset={:d} for the next words (limit=0 gives the plain text).".format(
             out["next_offset"]) if more else "")
     return out
+
+
+def resent_text(count: int) -> str:
+    """The done line's words for pieces the speech server did not answer the first time (#711)."""
+    return "{:d} piece{:s} {:s} sent twice because the speech server did not answer the first time".format(
+        count, "" if count == 1 else "s", "was" if count == 1 else "were")
 
 
 def _error(message: str, **extra: Any) -> dict[str, Any]:
@@ -554,6 +565,53 @@ def _detected_language(vj: dict[str, Any]) -> str:
     return transcripts.language_code(str((vj or {}).get("language") or ""))
 
 
+# A piece the speech server did not answer (#711): connecting or waiting for the answer failed (a connection
+# timeout, [WinError 10060], seen in about 3 of 10 transcriptions of a 2-hour file) while the server process is
+# still alive.  The job sends the piece again after a short pause, twice at most, before it gives up.
+SEND_PAUSES_S: tuple[float, ...] = (2.0, 6.0)
+
+
+class _NoAnswer(OSError):
+    """The speech server did not answer a piece in all its tries (the last error is in the text)."""
+
+
+def _pause(stop: Any, seconds: float) -> None:
+    if stop is not None and hasattr(stop, "wait"):
+        stop.wait(seconds)
+    else:
+        time.sleep(seconds)
+
+
+def _send_piece(path: str, lang: str, prompt: str, extra: Any, n: int, m: int, stop: Any, resent: list[int]) -> Any:
+    """:func:`whisper_manager.transcribe_wav` of one piece, sent again when the server did not answer.
+
+    Only a connection error or a timeout is tried again, and only while the server process is alive: a server
+    that exited (or was stopped) fails at once.  *resent* ``[pieces, sends]``: counted here, so the done line
+    can say it."""
+    sent_twice = False
+    for attempt in range(len(SEND_PAUSES_S) + 1):
+        try:
+            return whisper_manager.transcribe_wav(path, lang, prompt, extra=extra)
+        except (OSError, http.client.HTTPException) as ex:
+            if not whisper_manager.running_port():
+                raise                           # the process is gone: no point in waiting
+            if attempt >= len(SEND_PAUSES_S):
+                raise _NoAnswer("{:s}; the piece was sent {:d} times".format(
+                    str(ex) or type(ex).__name__, attempt + 1)) from None
+            print("[Coworker] transcription: piece {:d} of {:d}: the speech server did not answer ({:s}); "
+                  "sending it again in {:g} s".format(n, m, str(ex) or type(ex).__name__, SEND_PAUSES_S[attempt]))
+            if stop is not None and stop.is_set():
+                raise _Stopped() from None
+            _pause(stop, SEND_PAUSES_S[attempt])
+            if stop is not None and stop.is_set():
+                raise _Stopped() from None
+            if not sent_twice:
+                sent_twice = True
+                resent[0] += 1
+            resent[1] += 1
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: str = "", media: str = "",
                       progress: Callable[[int, int, str], None] | None = None, stop: Any = None,
                       build_label: str = "", version: str = "",
@@ -590,6 +648,7 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
     parts: list[tuple[float, float | None, dict[str, Any]]] = []
     failed: list[list[Any]] = []
     no_speech = retried = reused = 0
+    resent = [0, 0]                 # pieces sent again after no answer (#711), sends in all
     for n, (a, b) in enumerate(pieces, 1):
         if stop is not None and stop.is_set():
             raise _Stopped()
@@ -618,7 +677,7 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
                 path = wav
             did_retry = False
             try:
-                vj = whisper_manager.transcribe_wav(path, lang, prompt, extra=whisper_manager.piece_fields(prompt))
+                vj = _send_piece(path, lang, prompt, whisper_manager.piece_fields(prompt), n, m, stop, resent)
                 why = _loops(vj, length)
                 if why:
                     retried += 1
@@ -626,7 +685,7 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
                     print("[Coworker] transcription: piece {:d} of {:d} loops ({:s}); trying again".format(n, m, why))
                     if stop is not None and stop.is_set():
                         raise _Stopped()
-                    vj = whisper_manager.transcribe_wav(path, lang, "", extra=whisper_manager.piece_fields(retry=True))
+                    vj = _send_piece(path, lang, "", whisper_manager.piece_fields(retry=True), n, m, stop, resent)
                     why = _loops(vj, length)
             finally:
                 if path != wav:
@@ -654,6 +713,10 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
     engine = doc.setdefault("engine", {})
     engine["pieces"] = {"scheme": transcripts.PIECES_SCHEME, "count": m, "sent": len(parts) + len(failed),
                         "no_speech": no_speech, "retried": retried, "failed": failed}
+    if resent[0]:
+        engine["pieces"]["resent"] = resent[0]
+        print("[Coworker] transcription: {:d} piece{:s} had to be sent again (the speech server did not answer "
+              "the first time)".format(resent[0], "" if resent[0] == 1 else "s"))
     return doc
 
 

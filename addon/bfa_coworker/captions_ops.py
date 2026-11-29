@@ -462,7 +462,9 @@ def _caption_job(job: dict[str, Any], results: list) -> str:
     if errors:
         result["note"] = " ".join(errors + ([result["note"]] if "note" in result else []))
     job["warn"] = _warn(result)
-    return "Auto Captions: " + _summary(result)
+    # #711: pieces the speech server did not answer the first time were sent again; the done line says so.
+    resent = sum(int(((r.get("pieces") or {}).get("resent")) or 0) for r in results if isinstance(r, dict))
+    return "Auto Captions: " + _summary(result) + (". " + _speech().resent_text(resent) if resent else "")
 
 
 def _look_params(p: dict[str, Any]) -> dict[str, Any]:

@@ -8,7 +8,7 @@ Translate Captions in batches (#694), the Blender side.
 
 The right-click "Translate Captions (N)..." (``ui_context_menus``' ``bfacw.translate``) hands many captions to
 :func:`begin`.  The captions are read on the main thread, a worker thread translates them batch by batch with
-``ask_json`` (``translate_batches``: numbered lines in, numbered lines out, checked, one retry a batch; the model is
+``ask_json`` (``translate_batches``: numbered lines in, numbered lines out, checked; a line that fails is asked again, twice at most; the model is
 asked directly, the chat and its history are not involved), and a **timer** on the main thread (no modal operator:
 nothing takes Esc, Blender's autosave and the other tools keep working) shows the progress in the status bar and the
 Video panel and then writes the result.
@@ -17,8 +17,8 @@ Video panel and then writes the result.
   chunks from the timer** (the status line counts "writing 1,200 of 3,316"), and the one undo step is pushed after the last
   chunk, so one Ctrl+Z takes the whole translation back.  Word-by-word captions rebuild their word strips for each
   caption; that pass is made with one map of the strips for the whole write (``captions_ops.word_map``).
-* **Stop** ("Stop Translating Captions" in the captions right-click menu, ``bfacw.translate_stop``) ends the job after
-  the request that is out and writes what is finished, in the same one undo step; the other captions keep their text.
+* **Stop** ("Stop Translating Captions" in the captions right-click menu, ``bfacw.translate_stop``) ends the job before the
+  next request (a request already out is waited for, a retry is not sent) and writes what is finished, in the same one undo step; the other captions keep their text.
 * A caption whose text the artist changed, renamed or removed while it ran is left alone.
 * Style, timing, position and colour are never touched: only the text is set (``captions_ops.set_caption_text``).
 * An External Agent or Harness runs its own model: up to one batch of captions goes through the chat as before; more
@@ -224,8 +224,9 @@ def _same_text(a: str, b: str) -> bool:
 def _prepare_write() -> None:
     res = (JOB["box"] or {}).get("result") or {}
     JOB["phase"] = "writing"
+    PROGRESS.hint = ""                     # Stop does nothing any more while the write goes on: the line does not offer it (#724)
     JOB["write"] = {"items": sorted(res.get("translations", {}).items()), "i": 0, "written": 0, "skipped": [],
-                    "names": None, "res": res, "restart": False, "fallback": 0}
+                    "names": None, "res": res, "restart": False, "fallback": 0, "fallback_words": 0}
     _add_undo_handlers()
 
 
@@ -236,7 +237,7 @@ def _write_some(budget_s: float | None = None) -> bool:
     from . import captions_ops
     w = JOB["write"]
     if w.get("restart"):                   # an undo or a redo came in: what was written may be gone; look at every caption again
-        w.update(i=0, written=0, skipped=[], names=None, restart=False, fallback=0)
+        w.update(i=0, written=0, skipped=[], names=None, restart=False, fallback=0, fallback_words=0)
         PROGRESS.step("an undo came in, writing again: 0 of {:,d}".format(len(w["items"])), since_start=True)
         return False
     scene = bpy.data.scenes.get(JOB["scene"])
@@ -260,6 +261,8 @@ def _write_some(budget_s: float | None = None) -> bool:
             continue
         if captions_ops.set_caption_text(scene, strip, text, w["names"]):
             w["fallback"] = w.get("fallback", 0) + 1       # #717: drawn in Blender's fallback font, the style's lacks its characters
+            if captions_ops.cap.tag_words(captions_ops.tag_of(strip) or {})[0] != "none":
+                w["fallback_words"] = w.get("fallback_words", 0) + 1       # a Word-by-word caption: no word highlight on it
         w["written"] += 1
         if budget_s is not None and time.monotonic() - t0 > budget_s:
             break
@@ -308,7 +311,7 @@ def _conclude() -> tuple[set[str], str]:
             line = line[:-1] + " ({:,d} were changed, renamed or removed meanwhile and left as they are).".format(len(skipped))
         if w.get("fallback"):
             from . import captions_ops
-            line += " " + captions_ops.fallback_clause(w["fallback"])
+            line += " " + captions_ops.fallback_clause(w["fallback"], w.get("fallback_words", 0) > 0)
         level = "ok" if (written and not res["error"]) else "warn"
         if res["error"]:
             level = "error" if not written else "warn"

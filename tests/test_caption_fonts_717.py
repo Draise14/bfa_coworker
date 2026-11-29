@@ -535,6 +535,8 @@ class TestTranslateDoneLine(unittest.TestCase):
         ops, _bpy, _scene, _strips, _undo, patch = TT._load_ops(texts, written)
         cops = patch[TT._PKG + ".captions_ops"]
         cops.fallback_clause = ops_real.fallback_clause
+        cops.tag_of = lambda strip: {}                                           # #724: the job asks whether a caption has word strips
+        cops.cap = TT.types.SimpleNamespace(tag_words=lambda tag: ("none", "NONE"))
         cops.set_caption_text = lambda _scene, strip, text, names=None: (setattr(strip, "text", text) or strip.name in ("cap1", "cap3"))
         status, done = TT.TestOps().run_job(ops, patch, 6, TT.Model())
         self.assertEqual(status, ("started", ""))

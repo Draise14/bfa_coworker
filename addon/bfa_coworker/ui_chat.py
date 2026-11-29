@@ -4041,6 +4041,7 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
     bl_idname = "bfacw.agent_start"
     bl_label = "Start Coworker"
     bl_description = "Start the Coworker agent: MCP bridge, MCP server, and LLM backend"
+    _start_seq = [0]        # the newest Start's number: an older start's late status writes are dropped (#719)
 
     @classmethod
     def description(cls, _context, _properties) -> str:
@@ -4293,21 +4294,31 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
         if llm_cfg.mode == "local":
             llm_state = llm_manager.get_state()
 
-            def _set_chat_status(msg: str) -> None:
-                bpy.app.timers.register(
-                    lambda m=msg: setattr(props, "chat_status", m) or _redraw_areas_safe(),
-                    first_interval=0.0,
-                )
+            def _set_chat_status(msg: str, only_if=None) -> None:
+                # *only_if* is asked when the timer runs, on the UI thread, so after an operator
+                # (Stop, Restart) that was still running when the thread decided has returned (#719).
+                def _write(m=msg):
+                    if only_if is None or only_if():
+                        setattr(props, "chat_status", m)
+                    _redraw_areas_safe()
+                bpy.app.timers.register(_write, first_interval=0.0)
 
             if not llm_state.is_running:
                 _stop_tok = llm_manager.stop_token()    # a Stop after this press cancels this start (#719)
+                BFACW_OT_agent_start._start_seq[0] += 1
+                _my_seq = BFACW_OT_agent_start._start_seq[0]
+
+                def _say(msg: str, only_if=None) -> None:
+                    # Dropped when a newer Start has begun (Restart's): a late "Stopped" must not land on it.
+                    _set_chat_status(msg, lambda: BFACW_OT_agent_start._start_seq[0] == _my_seq
+                                     and (only_if is None or only_if()))
 
                 def _ended_by_stop():
-                    # Stop Coworker already wrote "Stopped" (it also ends the MCP server). A stop from
-                    # code (the model alone) leaves the agent up: say what is true (#719).
-                    if agent_controller._agent_state.mcp_server_running:
-                        _set_chat_status("Local model off: it was stopped before it started. "
-                                         "Press Stop and Start Coworker to load it")
+                    # Stop Coworker writes "Stopped" (and ends the MCP server) and may still be running
+                    # when this is called; the timer decides. A stop from code (the model alone) leaves
+                    # the agent up: say what is true (#719).
+                    _say("Local model off: it was stopped before it started. Press Stop and Start Coworker to load it",
+                         lambda: bool(agent_controller._agent_state.mcp_server_running))
 
                 def _start_llm_backend():
                     existing_path = prefs.existing_model_path
@@ -4333,12 +4344,12 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                         if proc is None or proc.poll() is not None:
                             _err = llm_manager.get_state().error or "llama-server did not start"
                             agent_controller._agent_state.error = _err
-                            _set_chat_status("Error: " + _err)
+                            _say("Error: " + _err)
                             return
                     if proc is None:
                         _err = llm_manager.get_state().error or "llama-server failed to start"
                         agent_controller._agent_state.error = _err
-                        _set_chat_status("Error: " + _err)
+                        _say("Error: " + _err)
                         return
                     # Wait for the model to actually load before claiming
                     # readiness.  Posting the welcome right after Popen makes
@@ -4348,16 +4359,16 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                     if llm_manager.stop_requested_since(_stop_tok):
                         _ended_by_stop()    # Stop landed right after the launch: no "Loading model..." after "Stopped" (#719)
                         return
-                    _set_chat_status("Loading model... (large models can take a few minutes)")
+                    _say("Loading model... (large models can take a few minutes)")
                     if not llm_manager.wait_until_ready(timeout=300.0, proc=proc):
                         if llm_manager.stopped_by_user(proc):
                             # Stop pressed while it loaded: not a startup error (#543).
                             if llm_manager.get_llama_process() is None:
-                                _set_chat_status("Stopped")
+                                _say("Stopped")
                             return
                         _err = llm_manager.get_state().error or "llama-server did not become ready"
                         agent_controller._agent_state.error = _err
-                        _set_chat_status("Error: " + _err)
+                        _say("Error: " + _err)
                         return
                     # Warm up tools + post welcome message (background thread).
                     _bridge_port, _mcp_port, _llm_port = effective_ports(prefs)
@@ -4371,7 +4382,7 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                         mcp_port=warmup_mcp,
                     )
                     # Mark connected on the main thread after warmup completes.
-                    _set_chat_status("Connected")
+                    _say("Connected")
 
                 thread = threading.Thread(target=_start_llm_backend, daemon=True)
                 thread.start()

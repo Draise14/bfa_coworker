@@ -63,7 +63,7 @@ def register(mcp: FastMCP) -> None:
         """
         try:
             data = json.loads(keyframes_json)
-        except (json.JSONDecodeError, TypeError) as ex:
+        except (ValueError, TypeError, RecursionError) as ex:
             return {"status": "error", "message": "Invalid JSON: {:s}".format(str(ex))}
 
         try:
@@ -71,6 +71,43 @@ def register(mcp: FastMCP) -> None:
         except ValueError as ex:
             return {"status": "error", "message": str(ex)}
         return send_code(code, strict_json=True)
+
+
+# Runs in Blender.  The checks come first and write nothing: a path that cannot be keyed is
+# refused with a message, never half done (the value is written before the key otherwise).
+_HELPERS = """
+def _check(obj, owner_path, prop, index, value):
+    try:
+        owner = obj.path_resolve(owner_path) if owner_path else obj
+    except Exception:
+        return 'cannot find ' + repr(owner_path) + ' on ' + obj.name
+    rna = getattr(getattr(owner, 'bl_rna', None), 'properties', None)
+    where = (owner_path + '.' if owner_path else '') + prop
+    if rna is None or prop not in rna.keys():
+        return repr(where) + ' is not a property of ' + obj.name + ' (a light value is data.energy, a modifier value modifiers["Name"].width)'
+    pr = rna[prop]
+    if pr.type not in ('BOOLEAN', 'INT', 'FLOAT'):
+        return repr(where) + ' is not a number or on/off property; only those can be keyed'
+    if pr.is_readonly or not pr.is_animatable:
+        return repr(where) + ' is read-only or cannot be animated; choose another property'
+    if pr.is_array and (index is None or index >= pr.array_length):
+        return repr(where) + ' has ' + str(pr.array_length) + ' values; name one, e.g. ' + prop + '[0]'
+    if not pr.is_array and index is not None:
+        return repr(where) + ' is a single value; leave out the [n]'
+    if pr.type == 'INT' and float(value) != int(value):
+        return repr(where) + ' is a whole-number property; send a whole number'
+    return ''
+
+def _put(obj, owner_path, prop, index, value, frame):
+    owner = obj.path_resolve(owner_path) if owner_path else obj
+    kind = owner.bl_rna.properties[prop].type
+    value = bool(value) if kind == 'BOOLEAN' else int(value) if kind == 'INT' else float(value)
+    if index is None:
+        setattr(owner, prop, value)
+    else:
+        getattr(owner, prop)[index] = value
+    owner.keyframe_insert(prop, index=-1 if index is None else index, frame=frame)
+"""
 
 
 def _build_keyframe_code(data: object) -> str:
@@ -83,12 +120,9 @@ def _build_keyframe_code(data: object) -> str:
     if not isinstance(data, dict) or not isinstance(data.get("objects", []), list):
         raise ValueError('keyframes_json must be an object like {"objects": [{"name": ..., "frames": [...]}]}.')
     objects = data.get("objects", [])
-    lines = [
-        "import bpy",
-        "result = {'status': 'ok', 'keyframed': []}",
-        "scene = bpy.context.scene",
-        "",
-    ]
+    names: list[str] = []
+    specs: list[str] = []          # (object index, owner path, property, index, value) of every data path
+    body: list[str] = []
 
     for n, obj_data in enumerate(objects):
         if not isinstance(obj_data, dict):
@@ -99,28 +133,23 @@ def _build_keyframe_code(data: object) -> str:
             raise ValueError("objects[{:d}].name must be text, got {!r}.".format(n, name))
         if not isinstance(frames, list):
             raise ValueError("objects[{:d}].frames must be a list, got {!r}.".format(n, frames))
+        names.append(name)
 
-        lines.append("# Object " + str(n + 1))
-        lines.append("obj = bpy.data.objects.get({!r})".format(name))
-        lines.append("if obj is None:")
-        lines.append("    result['status'] = 'error'")
-        lines.append("    result['message'] = 'Object ' + {!r} + ' not found'".format(name))
-        lines.append("    result['keyframed'] = []")
-        lines.append("    raise SystemExit(0)")
-
+        body.append("# Object " + str(n + 1))
+        body.append("obj = _objs[{:d}]".format(n))
         for k, f in enumerate(frames):
             here = "objects[{:d}].frames[{:d}]".format(n, k)
             if not isinstance(f, dict):
                 raise ValueError("{:s} must be an object with a frame number, got {!r}.".format(here, f))
             frame = int_literal(here + ".frame", f.get("frame", 1))
-            lines.append("")
-            lines.append("scene.frame_set({:s})".format(frame))
+            body.append("")
+            body.append("scene.frame_set({:s})".format(frame))
 
             for key, prop in (("location", "location"), ("rotation", "rotation_euler"), ("scale", "scale")):
                 if key in f:
                     values = number_list_literal(here + "." + key, f[key], 3)
-                    lines.append("obj.{:s} = {:s}".format(prop, values))
-                    lines.append("obj.keyframe_insert(data_path={!r}, frame={:s})".format(prop, frame))
+                    body.append("obj.{:s} = {:s}".format(prop, values))
+                    body.append("obj.keyframe_insert(data_path={!r}, frame={:s})".format(prop, frame))
 
             data_paths = f.get("data_paths", [])
             if not isinstance(data_paths, list):
@@ -131,20 +160,37 @@ def _build_keyframe_code(data: object) -> str:
                     raise ValueError('{:s} must be {{"path": ..., "value": ...}}, got {!r}.'.format(where, dp))
                 owner, prop, index = split_property_path(dp.get("path", ""))
                 value = number_literal(where + ".value", dp.get("value", 0.0))
-                # The path is only ever passed to Blender as a string (path_resolve / data_path),
-                # never joined into code as ``obj.<path>``.
-                lines.append("_owner = obj.path_resolve({!r}) if {!r} else obj".format(owner, owner))
-                if index is None:
-                    lines.append("setattr(_owner, {!r}, {:s})".format(prop, value))
-                    lines.append("obj.keyframe_insert(data_path={!r}, frame={:s})".format(
-                        (owner + "." if owner else "") + prop, frame))
-                else:
-                    lines.append("getattr(_owner, {!r})[{:d}] = {:s}".format(prop, index, value))
-                    lines.append("obj.keyframe_insert(data_path={!r}, index={:d}, frame={:s})".format(
-                        (owner + "." if owner else "") + prop, index, frame))
+                # The path is only ever passed to Blender as a string (path_resolve), never joined
+                # into code as ``obj.<path>``; the key goes on the owner (a light's own energy), not
+                # on the object, which Blender refuses for a path that spans datablocks.
+                specs.append("({:d}, {!r}, {!r}, {!r}, {:s})".format(n, owner, prop, index, value))
+                body.append("_put(obj, {!r}, {!r}, {!r}, {:s}, {:s})".format(owner, prop, index, value, frame))
+        body.append("result['keyframed'].append({!r})".format(name))
+        body.append("")
 
-        lines.append("result['keyframed'].append({!r})".format(name))
-        lines.append("")
-
-    lines.append("result['message'] = 'Keyframed {:d} objects'".format(len(objects)))
+    lines = [
+        "import bpy",
+        "result = {'status': 'ok', 'keyframed': []}",
+        "scene = bpy.context.scene",
+        _HELPERS,
+        "_names = {!r}".format(names),
+        "_objs = [bpy.data.objects.get(_n) for _n in _names]",
+        "_specs = [{:s}]".format(", ".join(specs)),
+        "_problem = ''",
+        "for _n, _o in zip(_names, _objs):",
+        "    if _o is None:",
+        "        _problem = 'Object ' + _n + ' not found'",
+        "        break",
+        "if not _problem:",
+        "    for _i, _owner, _prop, _idx, _val in _specs:",
+        "        _problem = _check(_objs[_i], _owner, _prop, _idx, _val)",
+        "        if _problem:",
+        "            break",
+        "if _problem:",
+        "    result['status'] = 'error'",
+        "    result['message'] = _problem + '. Nothing was changed.'",
+        "    result['keyframed'] = []",
+        "    raise SystemExit(0)",
+        "",
+    ] + body + ["result['message'] = 'Keyframed {:d} objects'".format(len(objects))]
     return "\n".join(lines)

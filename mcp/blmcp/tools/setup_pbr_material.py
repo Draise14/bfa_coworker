@@ -18,6 +18,7 @@ __all__ = (
     "register",
 )
 
+from blmcp.tools.download_polyhaven_asset import _VALID_RESOLUTIONS
 from blmcp.tools_helpers.code_literals import is_plain_asset_id, number_literal, parse_rgba
 from blmcp.tools_helpers.connection import send_code  # pylint: disable=import-error
 from blmcp.tools_helpers.polyhaven_pbr import (  # pylint: disable=import-error
@@ -85,9 +86,12 @@ def register(mcp: FastMCP) -> None:
         except ValueError as ex:
             return {"status": "error", "message": str(ex)}
         if use_polyhaven_textures and polyhaven_asset_id:
+            if polyhaven_resolution not in _VALID_RESOLUTIONS:
+                return {"status": "error", "message": "Invalid polyhaven_resolution {!r}. Choose from: {:s}.".format(
+                    polyhaven_resolution, ", ".join(_VALID_RESOLUTIONS))}
             if not is_plain_asset_id(polyhaven_asset_id):
                 return {"status": "error", "message": "polyhaven_asset_id {!r} is not a Poly Haven id "
-                        "(letters, digits, _ - . only).".format(polyhaven_asset_id)}
+                        "(lower-case letters, digits, _ and - only).".format(polyhaven_asset_id)}
             return _setup_with_polyhaven(
                 material_name=material_name,
                 asset_id=polyhaven_asset_id,

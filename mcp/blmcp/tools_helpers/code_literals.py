@@ -76,9 +76,9 @@ def parse_rgba(label: str, text: object) -> list[float]:
 # A plain Blender data path: ``location``, ``location[1]``, ``modifiers["Bevel"].width``,
 # ``data.energy``, ``["my_prop"]``-style custom properties are not plain and are refused.
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
-_KEY = r'\[(?:\d{1,6}|"[^"\\[\]\x00-\x1f]{1,64}")\]'
-_PATH_RE = re.compile(r"^{0}(?:{1})?(?:\.{0}(?:{1})?)*$".format(_IDENT, _KEY))
-_LAST_INDEX_RE = re.compile(r"^(.*)\[(\d{1,6})\]$")
+_KEY = r'\[(?:[0-9]{1,6}|"[^"\\[\]\x00-\x1f]{1,64}")\]'
+_PATH_RE = re.compile(r"{0}(?:{1})?(?:\.{0}(?:{1})?)*".format(_IDENT, _KEY))
+_LAST_INDEX_RE = re.compile(r"(.*)\[([0-9]{1,6})\]", re.DOTALL)
 
 
 def split_property_path(path: object) -> tuple[str, str, int | None]:
@@ -90,12 +90,12 @@ def split_property_path(path: object) -> tuple[str, str, int | None]:
     ``[n]`` / ``["name"]``) is a ``ValueError``: it is only ever handed to Blender as a
     string for ``path_resolve``, never run as code.
     """
-    if not isinstance(path, str) or not _PATH_RE.match(path):
+    if not isinstance(path, str) or not _PATH_RE.fullmatch(path):
         raise ValueError(
             "path {!r} is not a plain property path; use names joined by dots, e.g. location, "
             "location[0], data.energy or modifiers[\"Bevel\"].width.".format(path))
     index: int | None = None
-    match = _LAST_INDEX_RE.match(path)
+    match = _LAST_INDEX_RE.fullmatch(path)
     if match:
         path, index = match.group(1), int(match.group(2))
     owner, _dot, name = path.rpartition(".")
@@ -105,9 +105,9 @@ def split_property_path(path: object) -> tuple[str, str, int | None]:
     return owner, name, index
 
 
-_ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$")
+_ASSET_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
 def is_plain_asset_id(value: object) -> bool:
-    """A Poly Haven id (``concrete_floor_01``): letters, digits, ``_ - .``; never a path (no ``..`` and no slashes)."""
-    return isinstance(value, str) and bool(_ASSET_ID_RE.match(value)) and ".." not in value
+    """A Poly Haven id (``concrete_floor_01``): lower-case letters, digits, ``_`` and ``-``, at most 64; never a path."""
+    return isinstance(value, str) and bool(_ASSET_ID_RE.fullmatch(value))

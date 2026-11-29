@@ -17,13 +17,28 @@ __all__ = (
     "template_params",
 )
 
-import json
 import math
 import string
 
 # Parameters that are text (they go inside "..." in a template); every other parameter is a number.
 # A value is never pasted into the code as it came: text is escaped, numbers are checked (#691).
 _TEXT_PARAMS = ("name", "mat_name", "engine")
+
+
+def _escape_text(text):
+    """*text* as the inside of a double-quoted Python literal: plain printable ASCII stays as it is,
+    everything else is a backslash-u or backslash-U escape (one escape per character, so an emoji
+    or a lone surrogate comes back exactly; JSON would split an emoji into two surrogates)."""
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if ch == '"' or ch == "\\":
+            out.append("\\" + ch)
+        elif 32 <= code < 127:
+            out.append(ch)
+        else:
+            out.append("\\u{:04x}".format(code) if code <= 0xFFFF else "\\U{:08x}".format(code))
+    return "".join(out)
 
 
 def _merge_params(params=None):
@@ -42,7 +57,7 @@ def _merge_params(params=None):
     merged.update({k: v for k, v in params.items() if k in _TEMPLATE_DEFAULTS})
     for key, value in merged.items():
         if key in _TEXT_PARAMS:
-            merged[key] = json.dumps(str(value), ensure_ascii=False)[1:-1]
+            merged[key] = _escape_text(str(value))
         elif isinstance(value, (bool, int)):
             merged[key] = int(value)
         elif isinstance(value, float) and math.isfinite(value):
@@ -415,6 +430,8 @@ def _plan_to_code(steps):
             raise ValueError("Step {:d} must be an object like {{\"template\": \"create_cube\", \"params\": {{}}}} "
                              "or {{\"code\": \"...\"}}, got {!r}.".format(i + 1, step))
         tmpl_name = step.get("template")
+        if tmpl_name is not None and not isinstance(tmpl_name, str):
+            raise ValueError("Step {:d}: template must be a name like create_cube, got {!r}.".format(i + 1, tmpl_name))
         params = step.get("params", {})
         if tmpl_name and tmpl_name in _TEMPLATES:
             try:

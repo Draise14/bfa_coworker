@@ -174,7 +174,7 @@ def register(mcp: FastMCP) -> None:
         if not is_plain_asset_id(asset_id):
             return (
                 f"Invalid asset_id {asset_id!r}: use the id from search_polyhaven_assets "
-                "(letters, digits, _ - . only)."
+                "(lower-case letters, digits, _ and - only)."
             )
 
         if asset_type not in ("hdris", "textures", "models"):

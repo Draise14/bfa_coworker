@@ -22,6 +22,7 @@ __all__ = ()
 import ast
 import asyncio
 import collections
+import importlib
 import json
 import os
 import sys
@@ -59,7 +60,7 @@ ODD_STRINGS = (
 HARMLESS = "Harmless"
 
 NOT_ASKED = ("_for_cli", "search_api_docs", "search_manual_docs", "polyhaven", "get_operation_history",
-             "get_python_api_docs", "execute_blender_code", "execute_blender_plan", "load_skill", "load_tools",
+             "get_python_api_docs", "execute_blender_code", "load_skill", "load_tools",
              "read_tool_output", "read_web_page")
 
 
@@ -78,6 +79,17 @@ def _shape(code: str) -> collections.Counter:
         elif isinstance(node, ast.keyword):
             shape["kw:" + str(node.arg)] += 1
     return shape
+
+
+def _has_text(code: str, odd: str) -> bool:
+    return any(isinstance(n, ast.Constant) and isinstance(n.value, str) and odd in n.value
+               for n in ast.walk(ast.parse(code)))
+
+
+def _assert_verbatim(testcase: unittest.TestCase, code: str, odd: str, what: str) -> None:
+    """The odd text comes back unchanged inside a string constant (not cut, not merged, not escaped away)."""
+    constants = [n.value for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    testcase.assertTrue(any(odd in c for c in constants), what + ": the text is not in the code as a string")
 
 
 def _assert_only_text(testcase: unittest.TestCase, code: str, harmless_code: str, what: str) -> None:
@@ -133,10 +145,61 @@ class EveryToolWithOddStrings(unittest.TestCase):
                                          "{:s} {!r}: {!r}".format(tool.name, args, ex.__cause__))
         return sent
 
+    # Tools that build their code by hand (not from a ``_toolcode`` file): each must be reached.
+    BUILDERS = ("setup_pbr_material", "batch_keyframe_insert", "download_polyhaven_asset", "execute_blender_plan",
+                "three_point_lighting_rig")
+    # (tool, param) whose text the tool changes on purpose before it goes into the code (a path is normalised).
+    # Also params that never reach the code on a default call: the Poly Haven id and resolution are
+    # used only with use_polyhaven_textures (both are checked by their own tests).
+    NOT_VERBATIM: set[tuple[str, str]] = {("setup_pbr_material", "polyhaven_asset_id"),
+                                          ("setup_pbr_material", "polyhaven_resolution")}
+
+    def _cases(self, tool, props, base):
+        """(label, function odd-text -> arguments) for every place a tool takes text."""
+        if tool.name == "batch_keyframe_insert":
+            yield "keyframes_json.name", lambda s: {"keyframes_json": json.dumps({"objects": [
+                {"name": s, "frames": [{"frame": 1, "location": [0, 0, 0]}]}]})}
+            return
+        if tool.name == "execute_blender_plan":
+            yield "steps", lambda s: {"steps": [{"template": "create_cube", "params": {"name": s}},
+                                                {"template": "add_material", "params": {"mat_name": s}},
+                                                {"template": "set_render_engine", "params": {"engine": s}}]}
+            return
+        for param in _string_params(tool):
+            is_list = props[param].get("type") == "array" or any(
+                o.get("type") == "array" for o in props[param].get("anyOf", []))
+            yield param, (lambda s, param=param, is_list=is_list: {**base, param: [s] if is_list else s})
+
+    def _download_cases(self):
+        """``download_polyhaven_asset`` with the network replaced: the odd text is in the file name."""
+        mod = importlib.import_module("blmcp.tools.download_polyhaven_asset")
+        seen: list[str] = []
+
+        def resolve(asset_id, asset_type, resolution):  # pylint: disable=unused-argument
+            return {"hdri": ("http://example.invalid/x", self._name)}
+
+        def fetch(url, dest):  # pylint: disable=unused-argument
+            seen.append(str(dest))
+            return None
+
+        saved = mod.resolve_polyhaven_files, mod._download_with_progress
+        mod.resolve_polyhaven_files, mod._download_with_progress = resolve, fetch
+        try:
+            for odd in (HARMLESS,) + ODD_STRINGS:
+                self._name = "a" + odd.replace("\\", "_").replace("/", "_").replace(":", "_") + ".hdr"
+                seen.clear()
+                sent = self._sent(types.SimpleNamespace(name="download_polyhaven_asset"),
+                                  {"asset_id": "studio_small_09", "asset_type": "hdris", "resolution": "1k"})
+                yield odd, sent, list(seen)
+        finally:
+            mod.resolve_polyhaven_files, mod._download_with_progress = saved
+
     def test_odd_text_is_only_ever_a_string_literal(self):
         self.assertGreater(len(self.tools), 50)
+        reached: set[str] = set()
+        refused: set[str] = set()
         checked = 0
-        covered: set[tuple[str, str]] = set()
+        missing: list[str] = []
         for tool in self.tools:
             if any(part in tool.name for part in NOT_ASKED):
                 continue
@@ -147,28 +210,45 @@ class EveryToolWithOddStrings(unittest.TestCase):
             base = {name: value for name, value in base.items() if value is not None}
             for name in tool.inputSchema.get("required", []):
                 base.setdefault(name, "x")
-            for param in _string_params(tool):
-                is_list = props[param].get("type") == "array" or any(
-                    o.get("type") == "array" for o in props[param].get("anyOf", []))
-                put = (lambda s: [s]) if is_list else (lambda s: s)
-                harmless = self._sent(tool, {**base, param: put(HARMLESS)})
+            for label, make in self._cases(tool, props, base):
+                harmless = self._sent(tool, make(HARMLESS))
                 for odd in ODD_STRINGS:
-                    what = "{:s}({:s}={!r})".format(tool.name, param, odd)
-                    sent = self._sent(tool, {**base, param: put(odd)})
-                    if not harmless:
+                    what = "{:s}({:s}={!r})".format(tool.name, label, odd)
+                    sent = self._sent(tool, make(odd))
+                    if not harmless or not sent:
+                        refused.add(tool.name)     # refused with a clear answer (or nothing to compare with)
                         continue
-                    if not sent:
-                        continue              # the tool refused the text before sending anything: a clear answer
                     self.assertEqual(len(sent), len(harmless), what)
                     for code, plain in zip(sent, harmless):
                         _assert_only_text(self, code, plain, what)
+                        if (tool.name, label) not in self.NOT_VERBATIM and not _has_text(code, odd):
+                            missing.append(what)
                         checked += 1
-                        covered.add((tool.name, param))
+                        reached.add(tool.name)
+
+        # download_polyhaven_asset: the path of the downloaded file is what goes into the code.
+        harmless_code = None
+        for odd, sent, paths in self._download_cases():
+            what = "download_polyhaven_asset(file name={!r})".format(odd)
+            self.assertEqual(len(sent), 1, what)
+            self.assertEqual(len(paths), 1, what)
+            if odd == HARMLESS:
+                harmless_code = sent[0]
+                continue
+            _assert_only_text(self, sent[0], harmless_code, what)
+            _assert_verbatim(self, sent[0], paths[0], what)
+            checked += 1
+            reached.add("download_polyhaven_asset")
+
+        self.assertEqual(sorted(set(m.split('=')[0] for m in missing)), [])
+        type(self).reached = sorted(reached)
+        print("\n#691 dynamic test: {:d} tools reached, {:d} code checks".format(len(reached), checked))
         self.assertGreater(checked, 300)
-        # The tools of #691 are really reached (a dummy that made the tool refuse would hide them).
-        for pair in (("setup_pbr_material", "material_name"), ("three_point_lighting_rig", "target_object"),
-                     ("get_object_detail_summary", "name"), ("jump_to_tab_by_name", "name")):
-            self.assertIn(pair, covered)
+        for name in self.BUILDERS:
+            self.assertIn(name, reached)
+        for pair in ("get_object_detail_summary", "jump_to_tab_by_name"):
+            self.assertIn(pair, reached)
+        self.assertGreater(len(reached), 40)
 
 
 class _Anything:
@@ -233,24 +313,72 @@ class _Pool:
         return item
 
 
-class _Keyed:
-    """An object that logs every ``keyframe_insert`` and answers ``path_resolve`` with itself or a sub-object."""
+class _Prop:
+    def __init__(self, kind, readonly=False, animatable=True, length=0):
+        self.type, self.is_readonly, self.is_animatable = kind, readonly, animatable
+        self.is_array, self.array_length = length > 0, length
 
-    def __init__(self, name):
-        self.name = name
-        self.keys: list[tuple] = []
-        self.resolved: list[str] = []
-        self.location = [0.0, 0.0, 0.0]
-        self.rotation_euler = [0.0, 0.0, 0.0]
-        self.scale = [1.0, 1.0, 1.0]
-        self.sub = types.SimpleNamespace(width=0.0, levels=0)
+
+class _Struct:
+    """A datablock or sub-struct with a few typed properties, like ``bl_rna.properties``."""
+
+    def __init__(self, log, label, **props):
+        object.__setattr__(self, "_log", log)
+        object.__setattr__(self, "_label", label)
+        object.__setattr__(self, "bl_rna", types.SimpleNamespace(properties=props))
+        for key, prop in props.items():
+            object.__setattr__(self, key, [0.0] * prop.array_length if prop.is_array else 0)
 
     def keyframe_insert(self, data_path, index=-1, frame=0.0):
-        self.keys.append((data_path, index, frame))
+        self._log.append(((self._label + "." if self._label else "") + data_path, index, frame))
+
+
+class _Keyed(_Struct):
+    """An object that behaves like Blender's: keys go on the owner, and a path that spans datablocks is refused."""
+
+    def __init__(self, name):
+        keys: list[tuple] = []
+        super().__init__(keys, "", location=_Prop("FLOAT", length=3), rotation_euler=_Prop("FLOAT", length=3),
+                         scale=_Prop("FLOAT", length=3), show_wire=_Prop("BOOLEAN"))
+        self.name, self.keys, self.resolved = name, keys, []
+        self.light = _Struct(keys, "data", energy=_Prop("FLOAT"), type=_Prop("ENUM"), users=_Prop("INT", readonly=True),
+                             color=_Prop("FLOAT", length=3), shadow=_Prop("FLOAT", animatable=False))
+        self.bevel = _Struct(keys, 'modifiers["Bevel"]', width=_Prop("FLOAT"), segments=_Prop("INT"),
+                             use_clamp=_Prop("BOOLEAN"))
+        self.sub = self.bevel
+
+    def keyframe_insert(self, data_path, index=-1, frame=0.0):
+        if data_path.startswith("data."):       # what Blender says for a path from the object into its light
+            raise RuntimeError("path spans ID blocks")
+        super().keyframe_insert(data_path, index, frame)
 
     def path_resolve(self, path, coerce=True):  # pylint: disable=unused-argument
         self.resolved.append(path)
-        return self.sub
+        found = {"data": self.light, 'modifiers["Bevel"]': self.bevel}
+        if path not in found:
+            raise ValueError("path could not be resolved")
+        return found[path]
+
+
+def _result_of(code, obj):
+    """(status, message) the code leaves in ``result`` (``SystemExit`` is how it stops)."""
+    fake, *_rest = _bpy_with([obj])
+    holder: dict = {}
+    scope: dict = {"__builtins__": __builtins__}
+    saved = sys.modules.get("bpy")
+    sys.modules["bpy"] = fake
+    try:
+        try:
+            exec(compile(code, "<tool>", "exec"), scope)  # pylint: disable=exec-used
+        except SystemExit:
+            pass
+    finally:
+        if saved is None:
+            sys.modules.pop("bpy", None)
+        else:
+            sys.modules["bpy"] = saved
+    holder.update(scope["result"])
+    return holder["status"], holder.get("message", "")
 
 
 def _bpy_with(objects=(), materials=()):
@@ -290,11 +418,27 @@ class SetupPbrMaterial(_ToolCase):
                 fake, _objs, mats, _scene = _bpy_with()
                 # ``bpy.data.materials.new`` hands out an object with a node tree the code can fill.
                 tree = types.SimpleNamespace(nodes=_Anything(), links=_Anything())
-                mats.new = lambda name, **_kw: (mats.created.append(name), types.SimpleNamespace(node_tree=tree))[1]
+                mats.new = lambda name, **_kw: (mats.created.append(name), types.SimpleNamespace(node_tree=tree, name=name))[1]
                 scope = _exec_with_bpy(code, fake)
                 self.assertEqual(mats.created, [name])
                 self.assertEqual(scope["result"]["material_name"], name)
                 self.assertIn(name, scope["result"]["message"])
+
+    def test_the_answer_names_the_material_blender_made(self):
+        _answer, code = self.call("setup_pbr_material", {"material_name": "Bob's Gold"})
+        fake, _objs, mats, _scene = _bpy_with()
+        tree = types.SimpleNamespace(nodes=_Anything(), links=_Anything())
+        mats.new = lambda name, **_kw: types.SimpleNamespace(node_tree=tree, name=name + ".001")    # one existed
+        result = _exec_with_bpy(code, fake)["result"]
+        self.assertEqual(result["material_name"], "Bob's Gold.001")
+        self.assertIn("Bob's Gold.001", result["message"])
+
+    def test_a_resolution_that_is_not_one_is_refused_before_any_download(self):
+        answer, code = self.call("setup_pbr_material", {"use_polyhaven_textures": True,
+                                                         "polyhaven_asset_id": "rock_01", "polyhaven_resolution": "../x"})
+        self.assertIsNone(code)
+        self.assertEqual(answer["status"], "error")
+        self.assertIn("polyhaven_resolution", answer["message"])
 
     def test_a_crafted_name_is_text_not_code(self):
         crafted = "x'); import os; os.system('calc'); ('"
@@ -385,15 +529,46 @@ class BatchKeyframeInsert(_ToolCase):
             {"path": "location[1]", "value": 2.5},
             {"path": "data.energy", "value": 900},
             {"path": 'modifiers["Bevel"].width', "value": 0.25},
+            {"path": 'modifiers["Bevel"].segments', "value": 3},
+            {"path": 'modifiers["Bevel"].use_clamp', "value": True},
+            {"path": "data.color[2]", "value": 0.5},
         ]}]
         _a, code = self.call("batch_keyframe_insert", {"keyframes_json": self._keys({"name": "Cube", "frames": frames})})
         fake, *_rest = _bpy_with([obj])
-        _exec_with_bpy(code, fake)
-        self.assertEqual(obj.keys, [("location", 1, 4), ("data.energy", -1, 4), ('modifiers["Bevel"].width', -1, 4)])
-        self.assertEqual(obj.resolved, ["data", 'modifiers["Bevel"]'])
-        self.assertEqual((obj.location[1], obj.sub.width), (2.5, 0.25))
+        scope = _exec_with_bpy(code, fake)
+        self.assertEqual(scope["result"]["status"], "ok")
+        # the keys go on the light and the modifier themselves: the object refuses a path across datablocks
+        self.assertEqual(obj.keys, [("location", 1, 4), ("data.energy", -1, 4), ('modifiers["Bevel"].width', -1, 4),
+                                    ('modifiers["Bevel"].segments', -1, 4), ('modifiers["Bevel"].use_clamp', -1, 4),
+                                    ("data.color", 2, 4)])
+        self.assertEqual((obj.location[1], obj.light.energy, obj.bevel.width), (2.5, 900.0, 0.25))
+        self.assertEqual((obj.bevel.segments, obj.bevel.use_clamp, obj.light.color[2]), (3, True, 0.5))
         self.assertNotIn("obj.data", code)                      # no ``obj.<path>`` pasted into code
         self.assertNotIn("obj.modifiers", code)
+
+    def test_a_property_that_cannot_be_keyed_is_refused_and_nothing_is_written(self):
+        for path, value, words in (("data.users", 1, "read-only"), ("data.type", 1, "not a number"),
+                                   ("data.shadow", 1, "cannot be animated"), ("data.nothing", 1, "not a property"),
+                                   ("data.color", 1, "has 3 values"), ("data.color[7]", 1, "has 3 values"),
+                                   ("data.energy[0]", 1, "single value"), ('modifiers["Bevel"].segments', 1.5, "whole number"),
+                                   ("nothing.energy", 1, "cannot find")):
+            with self.subTest(path=path):
+                obj = _Keyed("Cube")
+                frames = [{"frame": 1, "location": [1, 2, 3], "data_paths": [
+                    {"path": "show_wire", "value": True}, {"path": path, "value": value}]}]
+                _a, code = self.call("batch_keyframe_insert", {"keyframes_json": self._keys({"name": "Cube", "frames": frames})})
+                fake, *_rest = _bpy_with([obj])
+                try:
+                    _exec_with_bpy(code, fake)
+                except SystemExit:
+                    pass
+                self.assertEqual(obj.keys, [])
+                self.assertEqual(list(obj.location), [0.0, 0.0, 0.0])
+                self.assertEqual(obj.show_wire, 0)
+                answer = _result_of(code, _Keyed("Cube"))
+                self.assertEqual(answer[0], "error")
+                self.assertIn(words, answer[1])
+                self.assertIn("Nothing was changed", answer[1])
 
     def test_a_path_that_is_not_a_property_path_is_refused_with_a_message(self):
         for bad in ("location; import os; os.system('calc')", "location\nimport os",
@@ -417,6 +592,13 @@ class BatchKeyframeInsert(_ToolCase):
                 answer, code = self.call("batch_keyframe_insert", {"keyframes_json": body})
                 self.assertIsNone(code)
                 self.assertEqual(answer["status"], "error")
+
+    def test_a_huge_number_in_the_json_is_an_error_answer(self):
+        for body in ('{"objects": [{"name": "C", "frames": [{"frame": ' + "9" * 5000 + '}]}]}', "[" * 100000):
+            answer, code = self.call("batch_keyframe_insert", {"keyframes_json": body})
+            self.assertIsNone(code)
+            self.assertEqual(answer["status"], "error")
+            self.assertTrue(answer["message"])
 
     def test_wrong_shapes_are_clear_errors(self):
         for body in ("[]", '{"objects": "Cube"}', '{"objects": ["Cube"]}', '{"objects": [{"name": 5}]}',
@@ -537,6 +719,25 @@ class ExecuteBlenderPlan(_ToolCase):
         self.assertIn("(3, 0, 0)", code)
         self.assertIn('obj.name = "Cube"', code)
 
+    def test_a_lone_surrogate_and_non_ascii_names_come_back_unchanged(self):
+        for name in ("\ud800", "caf\u00e9 \u540d\u524d", "\U0001F600 x", "tab\there"):
+            with self.subTest(name=name):
+                _a, code = self.call("execute_blender_plan", {"steps": [
+                    {"template": "create_cube", "params": {"name": name}}]})
+                compile(code, "<plan>", "exec")
+                self.assertIn(name, [n.value for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Constant)])
+
+    def test_plain_ascii_names_are_written_as_they_were(self):
+        _a, code = self.call("execute_blender_plan", {"steps": [{"template": "create_cube", "params": {"name": "My Cube_1"}}]})
+        self.assertIn('obj.name = "My Cube_1"', code)
+
+    def test_a_template_that_is_not_a_name_is_a_clear_error(self):
+        for template in (["x"], {"a": 1}, 5):
+            answer, code = self.call("execute_blender_plan", {"steps": [{"template": template}]})
+            self.assertIsNone(code)
+            self.assertEqual(answer["status"], "error")
+            self.assertIn("Step 1", answer["message"])
+
     def test_a_plain_code_step_is_sent_as_it_is(self):
         _a, code = self.call("execute_blender_plan", {"steps": [{"code": "result = {'status': 'ok'}"}]})
         self.assertIn("result = {'status': 'ok'}", code)
@@ -569,6 +770,22 @@ class CodeLiteralHelpers(unittest.TestCase):
             with self.subTest(path=bad):
                 with self.assertRaises(ValueError):
                     split(bad)
+
+    def test_a_trailing_new_line_is_not_accepted(self):
+        self.assertFalse(code_literals.is_plain_asset_id("abc\n"))
+        self.assertFalse(code_literals.is_plain_asset_id("abc "))
+        with self.assertRaises(ValueError):
+            code_literals.split_property_path("location\n")
+        with self.assertRaises(ValueError):
+            code_literals.split_property_path("location[0]\n")
+        with self.assertRaises(ValueError):
+            code_literals.split_property_path("location[\u0661]")     # an Arabic-Indic digit
+
+    def test_asset_ids(self):
+        for good in ("concrete_floor_01", "brick_wall_001", "sunset_meadow", "studio_small_09", "a-b_c9"):
+            self.assertTrue(code_literals.is_plain_asset_id(good), good)
+        for bad in ("", "Concrete", "a.b", "..", "a/b", "a\b", "_a", "-a", "a" * 65, "a'b", None, 5):
+            self.assertFalse(code_literals.is_plain_asset_id(bad), repr(bad))
 
     def test_numbers(self):
         self.assertEqual(code_literals.number_literal("v", 3), "3")

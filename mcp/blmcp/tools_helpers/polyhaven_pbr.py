@@ -484,8 +484,9 @@ def build_pbr_material_code(
         "    else:",
         "        _obj.data.materials.append(mat)",
         "",
-        "result = {'status': 'ok', 'message': 'Created PBR material: ' + _name, "
-        "'material_name': _name, "
+        "# Blender may rename (Gold.001) or cut a long name: answer with the name it gave.",
+        "result = {'status': 'ok', 'message': 'Created PBR material: ' + mat.name, "
+        "'material_name': mat.name, "
         f"'maps_used': {[k for k in texture_map_paths if not k.startswith('tex_')]!r}}}",
     ]
 

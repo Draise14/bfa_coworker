@@ -348,6 +348,31 @@ class TestChatStartEndToEnd(_Real):
         self.assertEqual(_Proc.made, [])
         self.assertEqual(b.props.chat_status, "Stopped")
 
+    def test_restart_in_the_gap_stops_that_start_and_says_the_server_is_off(self):
+        """Restart's own stop is a Stop: a Start whose thread has not reached the launch is cancelled
+        (it used to launch anyway, behind Restart's back). Restart found no server running before it,
+        so its own start loads none, and the status says so truthfully."""
+        b = self._blender()
+        deferred: list = []
+
+        class _Deferred:
+            def __init__(self, target=None, daemon=None, name=None) -> None:
+                self.target = target
+
+            def start(self) -> None:
+                deferred.append(self.target)
+        b.ns["threading"] = types.SimpleNamespace(Thread=_Deferred)
+        self.block = False
+        b._run_op("BFACW_OT_agent_start", {})
+        b._run_op("BFACW_OT_agent_restart", {})
+        b.ns["threading"] = types.SimpleNamespace(Thread=_base._SyncThread)
+        for target in deferred:
+            target()
+        b.run_timers()
+        self.assertEqual(_Proc.made, [])
+        self.assertTrue(b.props.chat_status.startswith("Local model off"))
+        self.assertFalse(self.m.start_in_progress())
+
     def test_a_following_chat_start_ends_quietly_when_the_owner_was_cancelled(self):
         """The owner is a Preferences start (its Stop leaves the MCP server up): the chat Start follows
         it, the owner is cancelled, and the chat ends on "Stopped", not on "llama-server did not start"."""

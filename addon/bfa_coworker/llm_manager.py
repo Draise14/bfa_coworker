@@ -3874,11 +3874,21 @@ def stopped_by_user(proc: "subprocess.Popen | None") -> bool:
 # racing for the port and the graphics memory are refused: the second one launches nothing.
 _launching = False
 _tls = threading.local()        # per calling thread: the last call found another launch under way
+# #719: every Stop (stop_local_llama) bumps this counter under the lock. A start remembers the value
+# it began under and, under the lock just before the Popen, launches nothing if it has moved. A
+# counter, not a flag: nothing to clear, so a Start pressed after a Stop is never cancelled by it.
+_stop_gen = 0
+# The start that owns the launch mark, and the stop count it began under. A start whose count is
+# behind (a Stop came) is doomed: it launches nothing, so it does not hold a new Start back.
+_launch_gen = 0
+_launch_owner = 0
+_launch_seq = 0
 
 
 def start_in_progress() -> bool:
-    """True while a launch of ``llama-server`` is between its call and its Popen (#712)."""
-    return _launching
+    """True while a launch of ``llama-server`` is between its call and its Popen (#712). A start that
+    a Stop has already cancelled (#719) is not counted: it will launch nothing."""
+    return _launching and _launch_gen == _stop_gen
 
 
 def last_start_was_busy() -> bool:
@@ -3887,29 +3897,64 @@ def last_start_was_busy() -> bool:
     return bool(getattr(_tls, "busy", False))
 
 
+def stop_token() -> int:
+    """The stop count now. A caller that starts on a thread takes it on the button's thread and
+    passes it to :func:`start_local_llama`, so a Stop pressed before that thread reaches the
+    launch still cancels this start (#719)."""
+    with _lock:
+        return _stop_gen
+
+
+def stop_requested_since(token: int) -> bool:
+    """True when a Stop was pressed after *token* was taken (#719)."""
+    with _lock:
+        return _stop_gen != token
+
+
+def last_start_was_cancelled() -> bool:
+    """True when this thread's last :func:`start_local_llama` launched nothing because Stop was
+    pressed first (#719). No error is set then: the caller ends quietly."""
+    return bool(getattr(_tls, "cancelled", False))
+
+
 def start_local_llama(
     model_path: Path | str | None = None,
     port: int | None = None,
     allow_download: bool = False,
+    stop_token: int | None = None,
 ) -> "subprocess.Popen | None":
     """Launch ``llama-server`` (see :func:`_start_local_llama`); never two launches at once (#712).
 
     A call while another launch is under way returns ``None`` and launches nothing
     (:func:`last_start_was_busy` is then true for the calling thread). The mark is cleared on
-    every way out (launched, failed, raised), so a failed or stopped start leaves nothing behind."""
-    global _launching
+    every way out (launched, failed, raised), so a failed or stopped start leaves nothing behind.
+    *stop_token* (from the module's :func:`stop_token`): a Stop since then cancels this start,
+    which returns ``None`` with :func:`last_start_was_cancelled` true and no error (#719).
+    Without one, the start counts from this call."""
+    global _launching, _launch_gen, _launch_owner, _launch_seq
     _tls.busy = False
+    _tls.cancelled = False
     with _lock:
-        if _launching:
+        if stop_token is not None and stop_token != _stop_gen:
+            print("[Coworker] start_local_llama: Stop was pressed before this start, not launching")
+            _tls.cancelled = True
+            return None
+        gen = _stop_gen if stop_token is None else stop_token
+        if _launching and _launch_gen == _stop_gen:
             print("[Coworker] start_local_llama: another start is under way, returning None")
             _tls.busy = True
             return None
+        # (An owner that Stop has cancelled is not waited for: it ends at its own check, launching nothing.)
         _launching = True
+        _launch_gen = _tls.start_gen = gen
+        _launch_seq += 1
+        owner = _launch_owner = _launch_seq
     try:
         return _start_local_llama(model_path, port, allow_download)
     finally:
         with _lock:
-            _launching = False
+            if _launch_owner == owner:      # not a newer start's mark
+                _launching = False
 
 
 def _start_local_llama(
@@ -4280,30 +4325,40 @@ def _start_local_llama(
             stdio_target = log_handle if log_handle is not None else subprocess.DEVNULL
         print("[Coworker] start_local_llama:   args = {:s}".format(str(args)))
         print("[Coworker] start_local_llama:   log = {:s}".format(str(_llama_server_log_path())))
-        if sys.platform == "win32":
-            # CREATE_NO_WINDOW (default): silent, every line captured for the
-            # failure tail.  CREATE_NEW_CONSOLE (Debug mode): visible console.
-            proc = subprocess.Popen(
-                args,
-                stdin=subprocess.DEVNULL,
-                stdout=stdio_target,
-                stderr=stdio_target,
-                creationflags=_CREATE_NEW_CONSOLE if show_console else _CREATE_NO_WINDOW,
-                env=env,
-            )
-        else:
-            # Linux / macOS: own session (terminal signals do not reach
-            # it), but on Linux the kernel still SIGTERMs it when Blender
-            # dies (process_guard parent-death signal).
-            proc = subprocess.Popen(
-                args,
-                stdin=subprocess.DEVNULL,
-                stdout=stdio_target,
-                stderr=stdio_target,
-                start_new_session=True,
-                preexec_fn=_process_guard.linux_preexec(),
-                env=env,        # HF_TOKEN / HF_HOME / HF_HUB_CACHE, as on Windows (#684)
-            )
+        # #719: the Stop check and the Popen are one step under the lock, and the handle is stored in
+        # it. A Stop either came first (counted: nothing launches) or finds the process (and stops it).
+        with _lock:
+            if _stop_gen != getattr(_tls, "start_gen", _stop_gen):
+                if log_handle is not None:
+                    log_handle.close()
+                print("[Coworker] start_local_llama: Stop was pressed before the launch, not launching")
+                _tls.cancelled = True
+                return None
+            if sys.platform == "win32":
+                # CREATE_NO_WINDOW (default): silent, every line captured for the
+                # failure tail.  CREATE_NEW_CONSOLE (Debug mode): visible console.
+                proc = subprocess.Popen(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdio_target,
+                    stderr=stdio_target,
+                    creationflags=_CREATE_NEW_CONSOLE if show_console else _CREATE_NO_WINDOW,
+                    env=env,
+                )
+            else:
+                # Linux / macOS: own session (terminal signals do not reach
+                # it), but on Linux the kernel still SIGTERMs it when Blender
+                # dies (process_guard parent-death signal).
+                proc = subprocess.Popen(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdio_target,
+                    stderr=stdio_target,
+                    start_new_session=True,
+                    preexec_fn=_process_guard.linux_preexec(),
+                    env=env,        # HF_TOKEN / HF_HOME / HF_HUB_CACHE, as on Windows (#684)
+                )
+            _llama_process = proc
         if log_handle is not None:
             # The child holds its own copy of the handle (inherited / dup'd); ours would leak.
             log_handle.close()
@@ -4321,7 +4376,6 @@ def _start_local_llama(
         _set_error("Failed to launch llama-server: {:s}".format(str(ex)))
         return None
 
-    _llama_process = proc
     with _lock:
         _state.is_running = True
         _state.current_mode = "local"
@@ -4336,6 +4390,7 @@ def _start_local_llama(
 def stop_local_llama() -> None:
     """Gracefully terminate the ``llama-server`` subprocess."""
     global _llama_process
+    global _stop_gen
 
     print("[Coworker] stop_local_llama: called")
     # NOTE: `_shutting_down` lives on AgentState (agent_controller),
@@ -4343,6 +4398,7 @@ def stop_local_llama() -> None:
     _state.error = "Stopping LLM..."
 
     with _lock:
+        _stop_gen += 1      # #719: cancels a start that has not launched yet
         proc = _llama_process
 
     print("[Coworker] stop_local_llama:   tracked proc = {:s}".format(str(proc)))

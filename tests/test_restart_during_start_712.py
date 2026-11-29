@@ -160,20 +160,6 @@ class TestOneLaunchAtATime(unittest.TestCase):
         self.assertFalse(self.m.start_in_progress())
         self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
 
-    def test_stop_before_the_launch_does_not_stop_it_but_leaves_no_mark(self):
-        """Known, tracked separately (it is so on main): Stop pressed before the launch has nothing to
-        stop, so the server still launches afterwards. What this shows: the mark is cleared at the
-        end of that launch, so Start and Restart work again."""
-        first = self._first_start_in_a_thread()
-        self.m.stop_local_llama()           # nothing to stop yet
-        self.gate.set()
-        first.join(10)
-        self.assertEqual(len(_FakePopen.made), 1)       # it launched anyway
-        self.assertFalse(self.m.start_in_progress())
-        self.m.stop_local_llama()           # the user's next Stop does stop it
-        self.block = False
-        self.assertIsNotNone(self.m.start_local_llama(model_path=str(self.model)))
-
 
 class _Fake(_base._FakeLlm):
     """The stand-in manager of the restart tests, with the launch mark and the one-at-a-time rule."""
@@ -208,7 +194,7 @@ class _Fake(_base._FakeLlm):
         self.stops += 1
         super().stop_local_llama()
 
-    def start_local_llama(self, model_path=None, port=None, allow_download=False):
+    def start_local_llama(self, model_path=None, port=None, allow_download=False, stop_token=None):
         alive = self.proc is not None and self.proc.poll() is None
         self.busy = self.launching
         if self.launching:
@@ -218,7 +204,7 @@ class _Fake(_base._FakeLlm):
             self.error = "llama-server is already running"
             return None
         self.error = ""
-        return super().start_local_llama(model_path, port, allow_download)
+        return super().start_local_llama(model_path, port, allow_download, stop_token)
 
 
 class _Case(_base._RestartCase):

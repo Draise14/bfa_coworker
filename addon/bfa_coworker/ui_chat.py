@@ -4300,21 +4300,24 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                 )
 
             if not llm_state.is_running:
+                _stop_tok = llm_manager.stop_token()    # a Stop after this press cancels this start (#719)
 
                 def _start_llm_backend():
                     existing_path = prefs.existing_model_path
                     if existing_path and os.path.isfile(existing_path):
-                        proc = llm_manager.start_local_llama(model_path=existing_path)
+                        proc = llm_manager.start_local_llama(model_path=existing_path, stop_token=_stop_tok)
                     else:
-                        proc = llm_manager.start_local_llama()
+                        proc = llm_manager.start_local_llama(stop_token=_stop_tok)
+                    if proc is None and llm_manager.last_start_was_cancelled():
+                        return          # Stop came first: nothing launched, the status stays "Stopped" (#719)
                     if proc is None and (llm_manager.last_start_was_busy()
                                          or llm_manager.get_state().error == "llama-server is already running"):
                         # Another start owns the launch (#712; it may be Preferences' Start Local LLM,
                         # which never ends this status): follow it, stop following on Stop.
                         while llm_manager.start_in_progress() and agent_controller._agent_state.mcp_server_running:
                             time.sleep(0.25)
-                        if not agent_controller._agent_state.mcp_server_running:
-                            return
+                        if not agent_controller._agent_state.mcp_server_running                                 or llm_manager.stop_requested_since(_stop_tok):
+                            return      # Stopped (#719: also Preferences' Stop, which leaves the MCP server up)
                         proc = llm_manager.get_llama_process()
                         if proc is None or proc.poll() is not None:
                             _err = llm_manager.get_state().error or "llama-server did not start"
@@ -4331,6 +4334,8 @@ class BFACW_OT_agent_start(Operator):  # type: ignore[misc]
                     # it appear even when llama-server crashes at startup
                     # ("welcome message happens, then closes") and the first
                     # real turn then hangs 120s on a dead port.
+                    if llm_manager.stop_requested_since(_stop_tok):
+                        return          # Stop landed right after the launch: no "Loading model..." after "Stopped" (#719)
                     _set_chat_status("Loading model... (large models can take a few minutes)")
                     if not llm_manager.wait_until_ready(timeout=300.0, proc=proc):
                         if llm_manager.stopped_by_user(proc):

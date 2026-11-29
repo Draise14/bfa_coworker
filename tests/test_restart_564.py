@@ -133,16 +133,26 @@ class _FakeLlm(types.ModuleType):
     def start_in_progress(self) -> bool:      # #712: no launch is under way in these tests
         return False
 
+    def stop_token(self) -> int:              # #719: the stop count; a Stop bumps it
+        return getattr(self, "stop_count", 0)
+
+    def stop_requested_since(self, token) -> bool:
+        return self.stop_token() != token
+
+    def last_start_was_cancelled(self) -> bool:
+        return False
+
     def get_state(self):
         return types.SimpleNamespace(is_running=self.proc is not None and self.proc.poll() is None, error="",
                                      download_active=self.downloading)
 
     def stop_local_llama(self) -> None:
+        self.stop_count = self.stop_token() + 1
         if self.proc is not None:
             self.proc.alive = False
         self.proc = None
 
-    def start_local_llama(self, model_path=None, port=None, allow_download=False):
+    def start_local_llama(self, model_path=None, port=None, allow_download=False, stop_token=None):
         self.starts.append({"model_path": model_path, "port": self.cfg.local_port})
         self.proc = _Proc()
         return self.proc

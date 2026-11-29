@@ -316,9 +316,13 @@ class _BFACW_OT_confirm_model_download(bpy.types.Operator):  # type: ignore[misc
         # Download succeeded -- bring the server up, then continue the start.
         props.chat_status = "Model downloaded -- starting llama-server..."
 
+        _stop_tok = llm.stop_token()    # a Stop after this press cancels this start (#719)
+
         def _bring_up_server() -> None:
-            proc = llm.start_local_llama()
+            proc = llm.start_local_llama(stop_token=_stop_tok)
             if proc is None:
+                if llm.last_start_was_cancelled():
+                    return      # Stop came first: nothing launched, no error (#719)
                 err = llm.get_state().error or "llama-server failed to start"
                 bpy.app.timers.register(
                     lambda e=err: setattr(props, "chat_status", "Error: " + e))
@@ -386,13 +390,15 @@ class _BFACW_OT_start_llm(bpy.types.Operator):  # type: ignore[misc]
                 _result = bpy.ops.bfacw.confirm_model_download('INVOKE_DEFAULT')
                 return {"CANCELLED"} if _result == {"CANCELLED"} else {"FINISHED"}
 
+        _stop_tok = llm.stop_token()    # a Stop after this press cancels this start (#719)
+
         def _do_start():
             # If an existing model path is set, use it directly.
             existing_path = prefs.existing_model_path
             if existing_path and os.path.isfile(existing_path):
-                proc = llm.start_local_llama(model_path=existing_path)
+                proc = llm.start_local_llama(model_path=existing_path, stop_token=_stop_tok)
             else:
-                proc = llm.start_local_llama()
+                proc = llm.start_local_llama(stop_token=_stop_tok)
             if proc is None:
                 return  # Error already set by start_local_llama.
             # Wait for the server to become healthy and surface the result.

@@ -225,7 +225,7 @@ def _prepare_write() -> None:
     res = (JOB["box"] or {}).get("result") or {}
     JOB["phase"] = "writing"
     JOB["write"] = {"items": sorted(res.get("translations", {}).items()), "i": 0, "written": 0, "skipped": [],
-                    "names": None, "res": res, "restart": False}
+                    "names": None, "res": res, "restart": False, "fallback": 0}
     _add_undo_handlers()
 
 
@@ -236,7 +236,7 @@ def _write_some(budget_s: float | None = None) -> bool:
     from . import captions_ops
     w = JOB["write"]
     if w.get("restart"):                   # an undo or a redo came in: what was written may be gone; look at every caption again
-        w.update(i=0, written=0, skipped=[], names=None, restart=False)
+        w.update(i=0, written=0, skipped=[], names=None, restart=False, fallback=0)
         PROGRESS.step("an undo came in, writing again: 0 of {:,d}".format(len(w["items"])), since_start=True)
         return False
     scene = bpy.data.scenes.get(JOB["scene"])
@@ -258,7 +258,8 @@ def _write_some(budget_s: float | None = None) -> bool:
         if strip is None or str(strip.text) != JOB["originals"][pos]:
             w["skipped"].append(pos)         # gone, renamed, or some other text: the artist's (or an undo's) own
             continue
-        captions_ops.set_caption_text(scene, strip, text, w["names"])
+        if captions_ops.set_caption_text(scene, strip, text, w["names"]):
+            w["fallback"] = w.get("fallback", 0) + 1       # #717: drawn in Blender's fallback font, the style's lacks its characters
         w["written"] += 1
         if budget_s is not None and time.monotonic() - t0 > budget_s:
             break
@@ -305,6 +306,9 @@ def _conclude() -> tuple[set[str], str]:
         line = tb.summary_text(res, language, written)
         if skipped:
             line = line[:-1] + " ({:,d} were changed, renamed or removed meanwhile and left as they are).".format(len(skipped))
+        if w.get("fallback"):
+            from . import captions_ops
+            line += " " + captions_ops.fallback_clause(w["fallback"])
         level = "ok" if (written and not res["error"]) else "warn"
         if res["error"]:
             level = "error" if not written else "warn"

@@ -62,6 +62,8 @@ import re
 import unicodedata
 from typing import Any, Sequence
 
+from . import glyphs
+
 TAG_FROM = "coworker_short_of"          # on a short: the scene it was made from
 TAG_WORDS = "coworker_short_words"      # on a short: JSON, the pick's words and title
 ID_BYTES = 63                           # Blender's longest ID name
@@ -221,11 +223,7 @@ def hook_text(pick: dict[str, Any]) -> str:
     return text
 
 
-def _wide(ch: str) -> bool:
-    """A character that is about one em wide: East Asian wide and full-width forms, symbols and emoji."""
-    cp = ord(ch)
-    return (unicodedata.east_asian_width(ch) in ("W", "F") or cp >= 0x1F000 or 0x2190 <= cp <= 0x2BFF
-            or unicodedata.category(ch) == "So")
+_wide = glyphs.is_wide        # the wide-character test lives in glyphs (#717), the captions use it too
 
 
 def estimate_width(text: str, px: float, bold: bool = True) -> float:
@@ -241,15 +239,7 @@ def estimate_width(text: str, px: float, bold: bool = True) -> float:
     return sum(0.0 if unicodedata.combining(c) else (wide if _wide(c) else em) for c in str(text)) * float(px)
 
 
-_COVERED = ((0x20, 0x7E), (0xA0, 0x17F), (0x370, 0x3FF), (0x400, 0x4FF), (0x2000, 0x206F))
-
-
-def font_covers(text: str) -> bool:
-    """Whether Blender's bundled Inter surely has a glyph for every character of *text*: Latin (with Latin-1 and
-    Extended-A), Greek, Cyrillic, general punctuation (quotes, dashes, the ellipsis), digits and spaces.  A conservative
-    test: anything else (CJK, Arabic, Hebrew, Thai, emoji, symbols) is "not sure", and the title is then left without
-    an explicit font so that Blender's own fallback fonts draw it (a strip with a font set gets none)."""
-    return all(any(a <= ord(c) <= b for a, b in _COVERED) for c in str(text))
+font_covers = glyphs.font_covers      # moved to glyphs (#717): the captions decide their font the same way
 
 
 def _break_word(word: str, width: float, px: float, measure: Any, cur: str) -> tuple[list[str], str]:

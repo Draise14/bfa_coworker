@@ -99,7 +99,7 @@ Release notes: `_misc/release_notes/release_notes_v1.1.45.md`.
 - **Stop cannot cancel a running render or bake (#419).**
 - **Speed Up (#704):** chapter markers and the chapter list are not moved by a later Cut or Speed Up; Cut, Edit by Transcript and Make Short refuse a sped piece.
 - **Carried over from 1.1.44:** Local checkpoints still re-read the conversation (#545); an unattended Local run crash is not confirmed fixed (#591).
-- **Start, Stop and Restart pressed close together (#712, #719):** both fixes were tested with stand-ins only, not with a real Local server.
+- **Start, Stop and Restart pressed close together (#712, #719):** checked live with a real Local 9B on Bforartists 5.2.3 and Blender 5.2.4 (46 runs: Stop in the first moment of a Start never launched a server and the status stayed "Stopped"; Restart in that moment was refused; never two servers alive). The buttons' operators were called from timers, not clicked, and the 9B loads in about 5 s; a larger model and real clicks were not tried. Start Coworker itself still holds the window for about 2.6 s, and about 10 s on the very first start in a fresh profile, before anything shows (#721).
 - **Not rated by hand yet (#652):** picks, chapters and Follow Subject on faces.
 
 ## [v1.1.44] - 2026-11-27

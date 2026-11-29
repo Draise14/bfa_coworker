@@ -17,10 +17,16 @@ Run with::
 
 __all__ = ()
 
+import importlib
+import sys
+import types
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import test_chapters_542 as T542
 import test_highlights_613 as T613
+import test_short_615 as T615
 import test_wand_remove_silences as W
 
 SP = W._import("short_plan")
@@ -83,14 +89,55 @@ class TestFitHook(unittest.TestCase):
             self.check_fits(fit, rx, ry)
 
     def test_one_very_long_word_is_cut_with_an_ellipsis_and_fits(self):
-        word = "Pneumonoultramicroscopicsilicovolcanoconiosis" * 2
+        word = "Pneumonoultramicroscopicsilicovolcanoconiosis" * 8
         for rx, ry in self.FRAMES:
             fit = SP.fit_hook(word, rx, ry)
             self.assertTrue(fit["shortened"])
             self.assertTrue(fit["text"].endswith("..."))
-            self.assertTrue(word.startswith(fit["text"][:-3]))
+            self.assertTrue(word.startswith("".join(fit["lines"])[:-3]))
             self.assertGreater(len(fit["text"]), 3)
             self.check_fits(fit, rx, ry)
+
+    def test_cjk_without_spaces_wraps_into_up_to_three_lines_and_is_not_shortened_when_it_fits(self):
+        text = "我们在一个下午重新建立了整个项目然后又重新开始制作它"          # 25 wide characters, no spaces
+        for rx, ry in self.FRAMES:
+            fit = SP.fit_hook(text, rx, ry)
+            self.assertFalse(fit["shortened"], (rx, ry))
+            self.assertEqual("".join(fit["lines"]), text)
+            self.assertLessEqual(len(fit["lines"]), 3)
+            self.check_fits(fit, rx, ry)
+        vertical = SP.fit_hook(text, 1080, 1920)
+        self.assertGreater(len(vertical["lines"]), 1)                 # one line would not fit a 1080 wide frame at that size
+
+    def test_cjk_that_needs_more_than_three_lines_is_shortened(self):
+        fit = SP.fit_hook("我们在一个下午重新建立了整个项目" * 8, 1080, 1920)
+        self.assertTrue(fit["shortened"])
+        self.assertTrue(fit["text"].endswith("..."))
+        self.check_fits(fit, 1080, 1920)
+
+    def test_an_emoji_in_a_latin_title(self):
+        fit = SP.fit_hook("We rebuilt it in one afternoon \U0001F525 and it worked", 1080, 1920)
+        self.assertFalse(fit["shortened"])
+        self.check_fits(fit, 1080, 1920)
+        self.assertGreater(SP.estimate_width("\U0001F525", 100), SP.estimate_width("a", 100))       # an emoji is about an em
+        self.assertEqual(SP.estimate_width("\u6211", 100), 100.0)
+
+    def test_the_estimate_does_not_shorten_the_example_title(self):
+        title = "I'm using a trick I learned from Iris and Alan: having multiple fog boxes."
+        for rx, ry in self.FRAMES:
+            fit = SP.fit_hook(title, rx, ry)
+            self.assertFalse(fit["shortened"], (rx, ry, fit["lines"]))
+            self.assertEqual(" ".join(fit["lines"]), title)
+
+    def test_the_lines_are_balanced_no_one_word_last_line(self):
+        title = "I'm using a trick I learned from Iris and Alan: having multiple fog boxes."
+        for rx, ry in self.FRAMES:
+            fit = SP.fit_hook(title, rx, ry)
+            if len(fit["lines"]) > 1:
+                self.assertGreater(len(fit["lines"][-1].split()), 1, fit["lines"])
+        fit = SP.fit_hook("aaa bbb ccc ddd eee fff", 1080, 1920, lambda t, px: len(t) * px * 0.55)
+        self.assertEqual(len(fit["lines"]), 2)
+        self.assertEqual(fit["lines"], ["aaa bbb ccc", "ddd eee fff"])
 
     def test_a_long_word_after_short_ones_is_cut_when_it_alone_is_too_wide(self):
         fit = SP.fit_hook("Look " + "x" * 200, 1080, 1920)
@@ -133,13 +180,25 @@ class TestFitHook(unittest.TestCase):
         self.assertGreater(SP.estimate_width("abcd", 100, bold=True), SP.estimate_width("abcd", 100, bold=False))
 
 
+class TestFontCoverage(unittest.TestCase):
+
+    def test_what_inter_surely_covers(self):
+        for text in ("Plain English: it's 5 o'clock!", "Configurar la iluminaci\u00f3n", "\u00dcber den Wolken", "Za\u017c\u00f3\u0142\u0107",
+                     "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", "\u041f\u0440\u0438\u0432\u0435\u0442", "\u201cQuoted\u201d \u2014 and\u2026", "  "):
+            self.assertTrue(SP.font_covers(text), text)
+
+    def test_what_it_may_not(self):
+        for text in ("\u6211\u4eec", "x \U0001F525", "\u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", "\u65e5\u672c\u8a9e", "a \u2192 b", "\u2605"):
+            self.assertFalse(SP.font_covers(text), text)
+
+
 class TestAutoCount(unittest.TestCase):
 
     def test_the_number_follows_the_length(self):
         self.assertEqual(CH.auto_count(10 * 60), 0)            # short: the model decides
-        self.assertEqual(CH.auto_count(17 * 60), 0)
-        self.assertEqual(CH.auto_count(18 * 60), 3)            # long enough for three
-        self.assertEqual(CH.auto_count(30 * 60), 4)
+        self.assertEqual(CH.auto_count(18 * 60), 0)            # an 18 to 39 minute edit is as it was on main
+        self.assertEqual(CH.auto_count(39 * 60), 0)
+        self.assertEqual(CH.auto_count(40 * 60), 5)
         self.assertEqual(CH.auto_count(60 * 60), 8)            # one every 8 minutes
         self.assertEqual(CH.auto_count(120 * 60), 15)
         self.assertEqual(CH.auto_count(300 * 60), 20)          # never more than 20
@@ -147,11 +206,18 @@ class TestAutoCount(unittest.TestCase):
         self.assertEqual(CH.auto_count(-5), 0)
 
     def test_between_six_and_ten_minutes_a_chapter(self):
-        for minutes in range(18, 240):
+        for minutes in range(40, 400):
             n = CH.auto_count(minutes * 60)
-            self.assertTrue(3 <= n <= 20)
-            if n not in (3, 20):
+            self.assertTrue(5 <= n <= 20)
+            if n not in (5, 20):
                 self.assertTrue(6 <= minutes / n <= 10, (minutes, n))
+
+    def test_the_length_is_the_longer_of_the_range_and_the_speech(self):
+        rows = T542.sentences(120, seconds=60.0)               # 2 hours of speech
+        self.assertEqual(CH.span_seconds(rows, 1, 251, 25.0), (rows[-1]["end"] - rows[0]["start"]) / 25.0)
+        self.assertEqual(CH.auto_count(CH.span_seconds(rows, 1, 251, 25.0)), 15)
+        self.assertEqual(CH.span_seconds(rows, 1, 1 + 20000 * 25, 25.0), 20000.0)     # the range is longer
+        self.assertEqual(CH.span_seconds([], 1, 251, 25.0), 10.0)
 
 
 def rows_of(n, gap_s=100.0):
@@ -195,6 +261,28 @@ class TestSettleKeep(unittest.TestCase):
         self.assertEqual(found, 15 + out["report"]["capped"])
         self.assertIn("Auto: {:d} found, 15 kept".format(found), " ".join(out["report"]["messages"]))
 
+    def test_end_frame_250_does_not_switch_auto_off(self):
+        rows = T542.sentences(120, seconds=60.0)
+        model = T542.Scripted(lambda nums, k: [{"sentence": n, "title": "Chapter {:d} here".format(n)} for n in nums[::2]])
+        out = CH.find_chapters(rows, T542.FPS, 1, 251, model, context=200000)
+        self.assertEqual(out["report"]["auto_target"], 15)
+        self.assertLessEqual(len(out["chapters"]), 15)
+
+    def test_the_model_is_told_the_auto_target_and_an_explicit_count_is_as_before(self):
+        rows = T542.sentences(120, seconds=60.0)
+        model = T542.Scripted(lambda nums, k: [{"sentence": 1, "title": "A"}])
+        CH.find_chapters(rows, T542.FPS, 1, 1 + 7200 * 25, model, context=200000)
+        self.assertIn("Give about", model.requests[0]["system"])
+        model2 = T542.Scripted(lambda nums, k: [{"sentence": 1, "title": "A"}])
+        CH.find_chapters(rows, T542.FPS, 1, 1 + 7200 * 25, model2, count=6, context=200000)
+        self.assertIn("Give about", model2.requests[0]["system"])
+        short = T542.Scripted(lambda nums, k: [{"sentence": 1, "title": "A"}])
+        CH.find_chapters(T542.sentences(60), T542.FPS, 1, 1 + 720 * 25, short)              # 12 minutes
+        self.assertNotIn("Give about", short.requests[0]["system"])
+
+    def test_the_prompt_asks_for_sentence_case(self):
+        self.assertIn("sentence case", CH._PROMPT)
+
     def test_explicit_count_is_not_auto(self):
         rows = T542.sentences(120, seconds=60.0)
         model = T542.Scripted(lambda nums, k: [{"sentence": n, "title": "Chapter {:d} here".format(n)} for n in nums[::2]])
@@ -202,6 +290,13 @@ class TestSettleKeep(unittest.TestCase):
         self.assertEqual(out["report"]["auto_target"], 0)
         self.assertGreaterEqual(len(out["chapters"]), 60)      # at most 60 = 1.5 x 40: Auto's 15 does not apply
         self.assertFalse(any("Auto:" in m for m in out["report"]["messages"]))
+
+    def test_a_mid_length_edit_is_as_on_main(self):
+        rows = T542.sentences(150, seconds=12.0)               # 30 minutes
+        model = T542.Scripted(lambda nums, k: [{"sentence": n, "title": "Topic {:d} here".format(n)} for n in range(1, 150, 6)])
+        out = CH.find_chapters(rows, T542.FPS, 1, 1 + 1800 * 25, model)
+        self.assertEqual(out["report"]["auto_target"], 0)
+        self.assertEqual(out["report"]["capped"], 0)
 
     def test_a_short_edit_keeps_what_the_model_found(self):
         rows = T542.sentences(40, seconds=12.0)
@@ -211,66 +306,212 @@ class TestSettleKeep(unittest.TestCase):
         self.assertEqual(len(out["chapters"]), 4)
 
 
-class TestSentenceCase(unittest.TestCase):
+def evidence(*texts):
+    return CH.lowerable_words(texts)
 
-    def case(self, title, **kw):
-        return CH.sentence_case(title, **kw)
+
+def titled(title, *texts):
+    return CH.sentence_case(title, evidence(*texts))
+
+
+class TestSentenceCase(unittest.TestCase):
+    """Titles are lowered only where the transcript shows the word in small letters and never capitalised inside a sentence."""
 
     def test_the_two_titles_of_the_long_video(self):
-        got = CH.sentence_case_titles([{"title": "Fixing Lighting Issues"}, {"title": "Adjusting prop offsets"}])
+        sents = [{"text": "Now we are fixing lighting issues in the scene."}, {"text": "Then adjusting prop offsets."}]
+        got = CH.sentence_case_titles([{"title": "Fixing Lighting Issues"}, {"title": "Adjusting prop offsets"}], sents)
         self.assertEqual([c["title"] for c in got], ["Fixing lighting issues", "Adjusting prop offsets"])
 
-    def test_first_letter_capital(self):
-        self.assertEqual(self.case("adjusting prop offsets"), "Adjusting prop offsets")
-        self.assertEqual(self.case("Introduction"), "Introduction")
-        self.assertEqual(self.case("  "), "  ")
-        self.assertEqual(self.case(""), "")
+    def test_names_are_left(self):
+        t = "We met Iris and Alan at the studio. Iris likes it."
+        self.assertEqual(titled("Meet Iris And Alan", t), "Meet Iris and Alan")        # "and" is a common word, "Iris" and "Alan" are not lowered
 
-    def test_title_case_is_lowered_after_the_first_word(self):
-        self.assertEqual(self.case("Setting Up The Scene Today"), "Setting up the scene today")
-        self.assertEqual(self.case("Working With Blender Materials"), "Working with Blender materials")
+    def test_a_word_not_in_the_transcript_is_left(self):
+        self.assertEqual(titled("Rendering In Cycles", "Rendering in Cycles is fast. Cycles is good."), "Rendering in Cycles")
+        self.assertEqual(titled("Rendering In Cycles", "Nothing about it."), "Rendering In Cycles")
 
-    def test_acronyms_names_and_mixed_case_words_are_not_damaged(self):
-        self.assertEqual(self.case("Setting Up HDRI Lighting"), "Setting up HDRI lighting")
-        self.assertEqual(self.case("Photos From The iPhone Camera"), "Photos from the iPhone camera")
-        self.assertEqual(self.case("Using Blender Today"), "Using Blender today")
-        self.assertEqual(self.case("Exporting To FBX And glTF"), "Exporting to FBX and glTF")
-        self.assertEqual(self.case("Rendering At 4K With Cycles"), "Rendering at 4K with cycles")
-        self.assertEqual(self.case("HDRI basics"), "HDRI basics")
-        self.assertEqual(self.case("iPhone tricks"), "iPhone tricks")                              # a first word with an inner capital
-        self.assertEqual(self.case("3D Printing Basics Today"), "3D printing basics today")
-        self.assertEqual(self.case("Version 2.5 Release Notes Review"), "Version 2.5 release notes review")
+    def test_spring_lowercase_in_the_transcript_or_absent(self):
+        t = "The making of the film took until spring."
+        self.assertEqual(titled("The Making Of Spring", t), "The making of spring")
+        self.assertEqual(titled("The Making Of Spring", "The making of the film took long."), "The making of Spring")
 
-    def test_a_name_in_a_sentence_case_title_stays_and_is_learnt_for_the_list(self):
-        got = CH.sentence_case_titles([{"title": "Adjusting Krita brushes"}, {"title": "Painting With Krita Brushes"}])
-        self.assertEqual([c["title"] for c in got], ["Adjusting Krita brushes", "Painting with Krita brushes"])
+    def test_german_nouns_stay_capitalised(self):
+        t = ["Wir pr\u00fcfen die Beleuchtung. Dann stellen wir das Licht richtig ein.",
+             "Die Schatten und die Farben m\u00fcssen stimmen. Wir m\u00fcssen alles einstellen.",
+             "Eine gute Kamera ist wichtig. Wir nutzen die Kamera und das Stativ."]
+        cases = {"Die Beleuchtung Richtig Einstellen": "Die Beleuchtung richtig einstellen",
+                 "Das Licht Und Die Schatten": "Das Licht und die Schatten",
+                 "Eine Gute Kamera": "Eine gute Kamera",
+                 "Wir Nutzen Das Stativ": "Wir nutzen das Stativ"}
+        for title, want in cases.items():
+            self.assertEqual(titled(title, *t), want)
 
-    def test_one_capital_word_alone_is_a_name_unless_the_list_has_it_small(self):
-        alone = CH.sentence_case_titles([{"title": "Using Krita"}])
-        self.assertEqual(alone[0]["title"], "Using Krita")
-        listed = CH.sentence_case_titles([{"title": "Adding Lights"}, {"title": "Placing the lights well"}])
-        self.assertEqual(listed[0]["title"], "Adding lights")
+    def test_wrapping_up_list(self):
+        t = ["We are wrapping up now.", "Setting up the rig takes a minute."]
+        got = CH.sentence_case_titles([{"title": "Wrapping Up"}, {"title": "Setting up the rig"}], [{"text": x} for x in t])
+        self.assertEqual([c["title"] for c in got], ["Wrapping up", "Setting up the rig"])
 
-    def test_a_mixed_title_is_left(self):
-        self.assertEqual(self.case("Fixing lighting Issues"), "Fixing lighting Issues")
+    def test_spanish(self):
+        t = "Vamos a configurar la iluminaci\u00f3n de la escena."
+        self.assertEqual(titled("Configurar La Iluminaci\u00f3n", t), "Configurar la iluminaci\u00f3n")
 
-    def test_punctuation_and_other_scripts(self):
-        self.assertEqual(self.case("Why It Fails: Bad Normals"), "Why it fails: bad normals")
-        self.assertEqual(self.case("¿Cómo Funciona Esto Hoy?"), "¿Cómo funciona esto hoy?")
-        self.assertEqual(self.case("日本語のタイトル"), "日本語のタイトル")
+    def test_all_lowercase_input_only_gets_its_first_letter(self):
+        self.assertEqual(titled("adjusting prop offsets", "adjusting prop offsets"), "Adjusting prop offsets")
+        self.assertEqual(CH.sentence_case("adjusting prop offsets"), "Adjusting prop offsets")
+
+    def test_acronyms_inner_capitals_and_digits_are_left(self):
+        t = "setting up hdri lighting for the iphone camera in 4k with the rig"
+        self.assertEqual(titled("Setting Up HDRI Lighting", t), "Setting up HDRI lighting")
+        self.assertEqual(titled("Photos From The iPhone Camera", t), "Photos From the iPhone camera")   # "from" is not in this transcript
+        self.assertEqual(titled("Rendering At 4K With Cycles", t + " Cycles"), "Rendering At 4K with Cycles")
+        self.assertEqual(titled("iPhone tricks", t), "iPhone tricks")
+        self.assertEqual(titled("HDRI basics", t), "HDRI basics")
+
+    def test_the_word_after_a_colon_is_left(self):
+        t = "the rig and the camera"
+        self.assertEqual(titled("Part 2: The Rig", t), "Part 2: The rig")           # "The" follows the colon, "Rig" is a common word
+        self.assertEqual(titled("Part 2: The Rig", "the camera"), "Part 2: The Rig")
+
+    def test_a_word_capitalised_inside_a_sentence_is_never_lowered(self):
+        t = "We like the Lights here. Then the lights go out."
+        self.assertEqual(titled("Adding Lights", t), "Adding Lights")
+
+    def test_other_scripts_and_blank(self):
+        self.assertEqual(titled("\u65e5\u672c\u8a9e\u306e\u30bf\u30a4\u30c8\u30eb", "\u65e5\u672c\u8a9e"), "\u65e5\u672c\u8a9e\u306e\u30bf\u30a4\u30c8\u30eb")
+        self.assertEqual(CH.sentence_case("  "), "  ")
+        self.assertEqual(CH.sentence_case(""), "")
 
     def test_the_chapters_are_copied_with_their_other_fields(self):
         src = [{"sentence": 4, "title": "Fixing Lighting Issues", "frame": 99}]
-        got = CH.sentence_case_titles(src)
+        got = CH.sentence_case_titles(src, [{"text": "fixing lighting issues"}])
         self.assertEqual(got, [{"sentence": 4, "title": "Fixing lighting issues", "frame": 99}])
         self.assertEqual(src[0]["title"], "Fixing Lighting Issues")
 
+    def test_a_list_can_stay_mixed(self):
+        got = CH.sentence_case_titles([{"title": "Fixing Lighting Issues"}, {"title": "Adjusting Cycles Settings"}],
+                                      [{"text": "fixing lighting issues"}, {"text": "adjusting cycles settings in Cycles"}])
+        self.assertEqual([c["title"] for c in got], ["Fixing lighting issues", "Adjusting Cycles settings"])
+
     def test_the_run_applies_it(self):
         rows = T542.sentences(40, seconds=12.0)
+        for r in rows:
+            r["text"] = "We are fixing lighting issues and adjusting prop offsets."
         model = T542.Scripted(lambda nums, k: [{"sentence": 1, "title": "Introduction"}, {"sentence": 15, "title": "Fixing Lighting Issues"},
                                                {"sentence": 30, "title": "Adjusting prop offsets"}])
         out = CH.find_chapters(rows, T542.FPS, 1, 1 + 480 * 25, model)
         self.assertEqual([c["title"] for c in out["chapters"]], ["Introduction", "Fixing lighting issues", "Adjusting prop offsets"])
+
+
+class _Strips(list):
+    def new_effect(self, name, kind, channel, frame, length=1):
+        strip = SimpleNamespace(name=name, type=kind, channel=channel, select=True, frame=frame, length=length)
+        self.append(strip)
+        return strip
+
+
+def _caption(name, font, bold=False, **kw):
+    return SimpleNamespace(name=name, type="TEXT", channel=5, font=font, use_bold=bold, use_italic=False, use_outline=True,
+                           outline_width=0.07, use_shadow=True, shadow_offset=0.03, use_box=False, **kw)
+
+
+class TestHookStrip(unittest.TestCase):
+    """highlight_short._hook with stand-in strips: what it copies from the captions and when it sets no font."""
+
+    def setUp(self):
+        self.pkg, self.stubs = T615.TestBuildFailureRemovesTheCopy._module([])
+        self.inter = SimpleNamespace(filepath="<builtin>", name="Inter")
+        self.georgia = SimpleNamespace(filepath="F:/fonts/georgia.ttf", name="Georgia")
+        self.missing = SimpleNamespace(filepath="F:/fonts/not_there_at_all.ttf", name="Gone")
+        self.captions = []
+        self.stubs[self.pkg + ".captions_ops"] = SimpleNamespace(
+            caption_lines=lambda scene: list(self.captions), _measure=lambda font: None, _font=lambda: self.inter)
+        self.stubs["bpy"].path = SimpleNamespace(abspath=lambda p: p)
+
+    def run_hook(self, text, captions=None, with_captions=True, exclude=frozenset(), rx=1080, ry=1920, files=()):
+        self.captions = list(captions or [])
+        with mock.patch.dict(sys.modules, self.stubs):
+            sys.modules.pop(self.pkg + ".highlight_short", None)
+            hs = importlib.import_module(self.pkg + ".highlight_short")
+            short = SimpleNamespace(render=SimpleNamespace(fps=24, fps_base=1.0, resolution_x=rx, resolution_y=ry),
+                                    sequence_editor=SimpleNamespace(strips=_Strips([SimpleNamespace(channel=1)])))
+            with mock.patch.object(hs.os.path, "isfile", lambda p: p in files):
+                line = hs._hook(short, {"hook": text}, 1, 100, with_captions, exclude)
+            sys.modules.pop(self.pkg + ".highlight_short", None)
+        return line, short.sequence_editor.strips[-1]
+
+    def test_it_copies_the_captions_font_and_look(self):
+        line, strip = self.run_hook("We deleted it", [_caption("c1", self.georgia)], files=("F:/fonts/georgia.ttf",))
+        self.assertIs(strip.font, self.georgia)
+        self.assertFalse(strip.use_bold)                           # the caption's, not the title's own
+        self.assertTrue(strip.use_shadow)
+        self.assertEqual(strip.outline_width, 0.07)
+        self.assertEqual(strip.wrap_width, 1.0)
+        self.assertIn("in the font of the captions", line)
+
+    def test_without_captions_it_is_the_bundled_font_and_the_old_look(self):
+        line, strip = self.run_hook("We deleted it")
+        self.assertIs(strip.font, self.inter)
+        self.assertTrue(strip.use_bold)
+        self.assertEqual(strip.outline_width, 0.12)
+        self.assertIn("bundled font", line)
+        line, strip = self.run_hook("We deleted it", [_caption("c1", self.georgia)], with_captions=False)
+        self.assertIs(strip.font, self.inter)
+
+    def test_a_caption_that_was_there_before_is_not_the_shorts(self):
+        line, strip = self.run_hook("We deleted it", [_caption("old", self.georgia)], exclude=frozenset({"old"}),
+                                    files=("F:/fonts/georgia.ttf",))
+        self.assertIs(strip.font, self.inter)
+        self.assertNotIn("font of the captions", line)
+
+    def test_a_missing_caption_font_is_not_claimed(self):
+        line, strip = self.run_hook("We deleted it", [_caption("c1", self.missing)])
+        self.assertIs(strip.font, self.inter)
+        self.assertNotIn("font of the captions", line)
+
+    def test_a_cjk_title_gets_no_explicit_font_and_up_to_three_lines(self):
+        text = "我们在一个下午重新建立了整个项目然后又重新开始"
+        line, strip = self.run_hook(text, [_caption("c1", self.georgia)], files=("F:/fonts/georgia.ttf",))
+        self.assertFalse(hasattr(strip, "font"))
+        self.assertLessEqual(len(strip.text.split("\n")), 3)
+        self.assertEqual(strip.text.replace("\n", ""), text)
+        self.assertIn("no explicit font", line)
+        self.assertNotIn("shortened", line)
+
+    def test_an_emoji_in_a_latin_title_gets_no_explicit_font(self):
+        line, strip = self.run_hook("We did it 🔥 today")
+        self.assertFalse(hasattr(strip, "font"))
+
+    def test_the_title_fits_and_is_on_its_own_channel(self):
+        _line, strip = self.run_hook("I'm using a trick I learned from Iris and Alan: having multiple fog boxes.")
+        self.assertLessEqual(len(strip.text.split("\n")), 3)
+        self.assertEqual(strip.channel, 2)
+
+
+class TestAutoText(unittest.TestCase):
+
+    def setUp(self):
+        self.bpy, self.ops = T542._load_ops()
+
+    def scene(self, end, strip_ends=()):
+        sc = T542._Scene()
+        sc.frame_start, sc.frame_end = 1, end
+        sc.sequence_editor = SimpleNamespace(meta_stack=[], strips=[
+            SimpleNamespace(type="SOUND", mute=False, frame_final_end=e) for e in strip_ends])
+        return sc
+
+    def test_a_short_edit_says_the_model_decides(self):
+        text = self.ops._auto_text(self.scene(250 * 4))
+        self.assertIn("the model decides", text)
+        self.assertIn("40 minutes", text)
+
+    def test_a_two_hour_edit_says_fifteen(self):
+        text = self.ops._auto_text(self.scene(7200 * 25))
+        self.assertIn("about 15 chapters", text)
+        self.assertIn("2:00:00", text)
+
+    def test_end_frame_250_after_add_movie_uses_the_strip(self):
+        text = self.ops._auto_text(self.scene(250, strip_ends=(7200 * 25 + 1,)))
+        self.assertIn("about 15 chapters", text)
 
 
 class TestWhyFewer(unittest.TestCase):
@@ -284,17 +525,38 @@ class TestWhyFewer(unittest.TestCase):
         self.assertEqual(HL.shortfall_text(report, 8), "6 of 8 picks: 3 candidates were longer than the 60 s limit.")
 
     def test_every_reason_is_counted(self):
-        report = {"picks": 4, "max_seconds": 30.0, "min_seconds": 15.0, "windows": 5, "windows_failed": 1, "merged": 2,
+        report = {"picks": 4, "raw": 12, "max_seconds": 30.0, "min_seconds": 15.0, "windows": 5, "windows_failed": 1, "merged": 2,
                   "overlapped": 1, "rejected": {"too_long": 1, "too_short": 2, "no_such_sentence": 1, "backwards": 1}}
         text = HL.shortfall_text(report, 8)
         for part in ("4 of 8 picks:", "1 candidate was longer than the 30 s limit", "2 candidates were shorter than the 15 s minimum",
                      "2 candidates named sentences that do not exist", "2 candidates were the same piece as another (merged)",
-                     "1 candidate overlapped a better pick", "1 part of 5 could not be read"):
+                     "1 candidate overlapped a better pick"):
             self.assertIn(part, text)
+        self.assertNotIn("could not be read", text)                 # a failed part is said once, by the run's own message
+        self.assertNotIn("named only", text)                        # 4 + 7 explained is 11, not below 8
+
+    def test_the_main_cause_is_said_when_the_counts_do_not_add_up(self):
+        report = {"picks": 3, "raw": 4, "max_seconds": 30.0, "rejected": {"too_long": 1}}
+        text = HL.shortfall_text(report, 8)
+        self.assertEqual(text, "3 of 8 picks: 1 candidate was longer than the 30 s limit, the model named only 4 candidates in all.")
 
     def test_no_refusals_says_the_model_named_few(self):
-        text = HL.shortfall_text({"picks": 2, "candidates": 2, "rejected": {}}, 5)
-        self.assertEqual(text, "2 of 5 picks: the model named only 2 candidates worth keeping.")
+        text = HL.shortfall_text({"picks": 2, "raw": 2, "rejected": {}}, 5)
+        self.assertEqual(text, "2 of 5 picks: the model named only 2 candidates in all.")
+
+    def test_the_numbers_add_up_in_every_branch(self):
+        import itertools
+        for picks, long_, short_, bad, merged, overlap in itertools.product((0, 3), (0, 2), (0, 1), (0, 1), (0, 2), (0, 1)):
+            raw = picks + long_ + short_ + bad + merged + overlap + 1
+            report = {"picks": picks, "raw": raw, "max_seconds": 60.0, "min_seconds": 15.0, "merged": merged, "overlapped": overlap,
+                      "rejected": {k: v for k, v in (("too_long", long_), ("too_short", short_), ("backwards", bad)) if v}}
+            text = HL.shortfall_text(report, 8)
+            self.assertTrue(text.startswith("{:d} of 8 picks: ".format(picks)), text)
+            said = {"longer": long_, "shorter": short_, "named sentences": bad, "merged": merged, "overlapped": overlap}
+            for key, n in said.items():
+                self.assertEqual(key in text, bool(n), (key, text))
+            if picks + long_ + short_ + bad + merged + overlap < 8:
+                self.assertIn("the model named only {:d} candidate".format(raw), text)
 
     def run_find(self, count, answers, sentences=30):
         ss = T613.simple_sentences(sentences)
@@ -320,6 +582,16 @@ class TestWhyFewer(unittest.TestCase):
         self.assertIn("{:d} of 8 picks:".format(report["picks"]), text)
         self.assertIn("2 candidates were longer than the 30 s limit", text)
 
+    def test_a_failed_part_is_said_once_in_one_done_message(self):
+        ss = T613.simple_sentences(30)
+
+        def transport(url, messages, tools, key, model, **kw):
+            return {"choices": [{"message": {"content": "not json"}}]}
+        ask = AJ.make_asker(("http://127.0.0.1:1/v1/chat/completions", "", ""), transport)
+        out = HL.find_highlights(ss, T613.FPS, ask, count=5)
+        text = " ".join(out["report"]["messages"])
+        self.assertLessEqual(text.count("could not be read"), 1)
+
     def test_no_message_when_the_number_was_reached(self):
         answers = [{"first": 1, "last": 4, "label": "a"}, {"first": 8, "last": 11, "label": "b"}]
         out = self.run_find(2, answers)
@@ -330,7 +602,7 @@ class TestWhyFewer(unittest.TestCase):
         answers = [{"first": 1, "last": 4, "label": "a"}, {"first": 3, "last": 6, "label": "b"}]
         out = self.run_find(5, answers)
         r = out["report"]
-        self.assertEqual(r["picks"] + r["overlapped"] + r["merged"], 2)
+        self.assertEqual(r["picks"] + r["overlapped"] + r["merged"] + sum(r["rejected"].values()), r["raw"])
         self.assertIn("of 5 picks:", " ".join(r["messages"]))
 
 

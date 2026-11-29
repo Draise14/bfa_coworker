@@ -271,12 +271,26 @@ def _engine() -> tuple[str, str]:
     return text.replace("Find Highlights", "Make Chapters").replace("The search needs", "Making chapters needs"), kind
 
 
+def _span_seconds(scene: Any) -> float:
+    """The length Auto goes by: the scene's range, or up to the end of the last strip when that is longer (End stays at
+    250 after Add Movie, while the reader reads every strip)."""
+    start = int(scene.frame_start)
+    end = int(scene.frame_end) + 1
+    ed = getattr(scene, "sequence_editor", None)
+    try:
+        ends = [int(s.frame_final_end) for s in ed.strips if s.type in ("SOUND", "MOVIE") and not s.mute] if ed else []
+    except (AttributeError, TypeError, ValueError):
+        ends = []
+    return max(0, max([end] + ends) - start) / _wand._fps(scene)       # pylint: disable=protected-access
+
+
 def _auto_text(scene: Any) -> str:
     """What Auto does for this edit, in words (#694): the number it aims for, from the length of the edit."""
-    seconds = max(0, int(scene.frame_end) + 1 - int(scene.frame_start)) / _wand._fps(scene)       # pylint: disable=protected-access
+    seconds = _span_seconds(scene)
     target = ch.auto_count(seconds)
     if not target:
-        return "Auto: the model decides (this edit is short enough for a description as it is)."
+        return "Auto: the model decides (an edit under {:d} minutes needs no cutting down for a description).".format(
+            int(ch.AUTO_FROM_MINUTES))
     return "Auto: aims for about {:d} chapters for this {:s} edit ({:s}).".format(
         target, ch.format_time(seconds, long=seconds >= 3600), ch.auto_phrase(target))
 
@@ -324,7 +338,7 @@ class BFACW_OT_make_chapters(Operator):
     count_auto: BoolProperty(  # type: ignore[valid-type]
         name="Auto", default=True,
         description="The model names the chapters, then the closest ones are dropped to about one every 8 minutes "
-                    "(at most 20, so the list fits a video description). Edits under 18 minutes: as many as the topics need")
+                    "(5 to 20, so the list fits a video description). Edits under 40 minutes: as many as the topics need")
     count: IntProperty(  # type: ignore[valid-type]
         name="Chapters", default=6, min=3, max=30, description="About how many chapters (the model decides the exact number)")
     min_seconds: FloatProperty(  # type: ignore[valid-type]

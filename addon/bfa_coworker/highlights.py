@@ -405,7 +405,7 @@ def _plural(n: int, one: str, many: str) -> str:
 def shortfall_text(report: Mapping[str, Any], wanted: int) -> str:
     """Why fewer picks came back than were asked, with numbers (``""`` when the wanted number was reached):
     "6 of 8 picks: 3 candidates were longer than the 60 s limit, 1 overlapped a better pick."  From the counts
-    the run keeps: the candidates refused and why, those merged, the picks left out for sharing frames (#694)."""
+    the run keeps: the candidates refused and why, those merged, the picks left out for sharing frames (#694).  A part that could not be read is said once, by the run's own message."""
     got = int(report.get("picks") or 0)
     wanted = int(wanted)
     if got >= wanted or wanted < 1:
@@ -428,13 +428,12 @@ def shortfall_text(report: Mapping[str, Any], wanted: int) -> str:
     if overlap:
         parts.append("{:s} a better pick (a short never shares frames with another)".format(
             _plural(overlap, "candidate overlapped", "candidates overlapped")))
-    failed = int(report.get("windows_failed") or 0)
-    if failed:
-        parts.append("{:s} of {:d} could not be read".format(_plural(failed, "part", "parts"), int(report.get("windows") or failed)))
+    explained = sum(int(v or 0) for v in rej.values()) + merged + overlap
+    named = int(report["raw"]) if report.get("raw") is not None else int(report.get("candidates") or 0)
+    if got + explained < wanted:       # what is counted above does not make up the difference: the model did not name enough
+        parts.append("the model named only {:s} in all".format(_plural(named, "candidate", "candidates")))
     if not parts:
-        left = int(report.get("candidates") or 0)
-        parts.append("the model named only {:s} worth keeping".format(_plural(left, "candidate", "candidates"))
-                     if left else "the model named too few candidates")
+        parts.append("some candidates were left out")
     return "{:d} of {:d} picks: {:s}.".format(got, wanted, ", ".join(parts))
 
 

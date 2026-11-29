@@ -39,6 +39,8 @@ __all__ = (
     "PROP",
     "auto_count",
     "auto_phrase",
+    "lowerable_words",
+    "span_seconds",
     "chapter_schema",
     "check",
     "dumps",
@@ -69,7 +71,8 @@ OVER_FACTOR = 1.5                 # more than this many times the wanted number:
 ANSWER_TOKENS = 700
 MIN_FOR_SITES = 3                 # YouTube needs at least three chapters
 AUTO_MINUTES = 8.0                # Auto (#694): about one chapter every this many minutes (6 to 10 is what a description holds)
-AUTO_FROM_MINUTES = 3 * 6.0       # shorter than this (three chapters of six minutes) Auto sets no number: the model decides
+AUTO_FROM_MINUTES = 40.0          # shorter than this Auto sets no number: the model decides, as it always did
+AUTO_MIN = 5                      # from AUTO_FROM_MINUTES on: at least this many chapters
 AUTO_MAX = 20                     # and never more than this: a description of 67 chapters is not read
 VERSION = 1
 
@@ -79,7 +82,8 @@ _PROMPT = (
     "in brackets, then the sentence.\n\n"
     "Name the sentences where a new topic or step begins. Answer with the number of that sentence and a title of "
     "two to six words that says what the chapter is about, in the words of the video, in the language of the "
-    "transcript, with no numbering and no quotation marks.\n"
+    "transcript, with no numbering and no quotation marks. Write each title in sentence case: only its first word and names get a "
+    "capital, keeping the capitalisation the language itself uses (for example German nouns).\n"
     "Use only the numbers shown, in increasing order, and never give times. {how_many}"
     "A chapter is at least {min_seconds} seconds long. Do not make a chapter of a single remark or an aside. "
     "{position}"
@@ -140,13 +144,22 @@ def check(raw: Any, by_n: Mapping[int, dict], first_n: int, frame_start: int, en
 
 
 def auto_count(seconds: float) -> int:
-    """The number of chapters Auto aims for in a video of *seconds* (#694): about one every :data:`AUTO_MINUTES`
-    minutes, at least :data:`MIN_FOR_SITES` and at most :data:`AUTO_MAX`; 0 (no target) for a video shorter than
-    :data:`AUTO_FROM_MINUTES` minutes, where the model's own number already fits a description.  2 hours: 15."""
+    """The number of chapters Auto aims for in a video of *seconds* (#694): from :data:`AUTO_FROM_MINUTES` minutes on, about
+    one every :data:`AUTO_MINUTES` minutes, at least :data:`AUTO_MIN` and at most :data:`AUTO_MAX`; 0 (no target) for a
+    shorter video, where the model's own number fits a description.  40 minutes: 5; 2 hours: 15."""
     minutes = max(0.0, float(seconds)) / 60.0
     if minutes < AUTO_FROM_MINUTES:
         return 0
-    return max(MIN_FOR_SITES, min(AUTO_MAX, int(round(minutes / AUTO_MINUTES))))
+    return max(AUTO_MIN, min(AUTO_MAX, int(round(minutes / AUTO_MINUTES))))
+
+
+def span_seconds(sentences: Sequence[dict], frame_start: int, end_frame: int, fps: float) -> float:
+    """The length Auto goes by: the scene's range, or the span of the speech when that is longer (the scene's End stays
+    at 250 after Add Movie, while the reader reads every strip)."""
+    span = max(0, int(end_frame) - int(frame_start))
+    if sentences:
+        span = max(span, int(sentences[-1]["end"]) - int(sentences[0]["start"]))
+    return span / float(fps)
 
 
 def auto_phrase(target: int) -> str:
@@ -324,6 +337,7 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
         report["messages"] = messages
         return {"chapters": [], "report": report}
     first_n = sentences[0]["n"]
+    target = 0 if count else auto_count(span_seconds(sentences, frame_start, end_frame, fps))    # Auto only: an explicit number is the artist's
     wins = sr.windows(sentences, context)
     if not wins:
         messages.append("The engine's context is too small for this ({:d} tokens).".format(
@@ -343,7 +357,7 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
         limit = max(3, int(math.ceil(max(1.0, (w["t1"] - w["t0"]) / 60.0) * 1.5)) + 2)
         report["requests"] += 1
         try:
-            result = ask(_messages(part, count, share, w["index"], len(wins), min_seconds, w["index"] == 1),
+            result = ask(_messages(part, count or target, share, w["index"], len(wins), min_seconds, w["index"] == 1),
                          chapter_schema(limit), name="chapters", max_tokens=ANSWER_TOKENS)
         except aj.AskFailed:
             report["requests"] += 1
@@ -354,9 +368,8 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
             report["retries"] += 1
         found.extend(check(result.value.get("chapters"), by_n, first_n, frame_start, end_frame, fps, min_seconds,
                            (w["first"], w["last"]), stats))
-    target = 0 if count else auto_count(max(0, end_frame - frame_start) / fps)       # Auto only: an explicit number is the artist's
     chapters = settle(found, by_n, first_n, frame_start, end_frame, fps, min_seconds, count, stats, keep=target) if found else []
-    chapters = sentence_case_titles(chapters)
+    chapters = sentence_case_titles(chapters, sentences)
     report["auto_target"] = target
     report["capped"] = int(stats.get("capped", 0))
     report["found"] = len(chapters) + report["capped"]
@@ -380,17 +393,9 @@ def find_chapters(sentences: Sequence[dict], fps: float, frame_start: int, end_f
     return {"chapters": chapters, "report": report}
 
 
-# -- one letter case (#694) -----------------------------------------------------------------------------
+# -- letter case (#694) --------------------------------------------------------------------------------
 
-# Words a title may keep small in the middle even when it is Title Cased: a small one is no sign of another case.
-_SMALL = frozenset("a an the and or but nor of in on at to for from by with as vs via per into onto over".split())
-# Names that are written with a capital in any title; "Blender" must never become "blender".
-_NAMES = frozenset((
-    "blender bforartists coworker python windows linux mac macos android ios youtube google adobe photoshop "
-    "illustrator premiere unity unreal godot maya houdini zbrush substance krita gimp github discord twitter "
-    "instagram tiktok facebook amazon apple microsoft nvidia amd intel chatgpt claude gemini openai monday tuesday "
-    "wednesday thursday friday saturday sunday january february march april june july august september october "
-    "november december english german french spanish italian japanese chinese").split())
+_WORD = re.compile(r"[^\W_](?:[^\W_]|['\u2019-])*", re.UNICODE)
 
 
 def _core(word: str) -> tuple[str, str, str]:
@@ -405,19 +410,16 @@ def _core(word: str) -> tuple[str, str, str]:
 
 def _plain(core: str) -> bool:
     """Whether *core* is a plain word (letters, hyphens and apostrophes only): the only kind that is ever changed."""
-    return bool(core) and all(c.isalpha() or c in "-'’" for c in core) and any(c.isalpha() for c in core)
+    return bool(core) and all(c.isalpha() or c in "-'\u2019" for c in core) and any(c.isalpha() for c in core)
 
 
 def _capitalised(core: str) -> bool:
-    """A Capitalised word (``Lighting``, ``Re-Lighting``): every part starts with a capital, the rest is small."""
+    """A Capitalised word (``Lighting``, ``Re-Lighting``): every part starts with a capital, the rest is small.  ``HDRI``,
+    ``iPhone``, ``4K`` and a single letter are not."""
     if not _plain(core):
         return False
-    parts = [p for p in re.split(r"[-'’]", core) if p]
+    parts = [p for p in re.split(r"[-'\u2019]", core) if p]
     return all(len(p) > 1 and p[0].isupper() and p[1:].islower() for p in parts)
-
-
-def _small_shape(core: str) -> bool:
-    return _plain(core) and core == core.lower()
 
 
 def _upper_first(word: str) -> str:
@@ -427,50 +429,50 @@ def _upper_first(word: str) -> str:
     return lead + core[0].upper() + core[1:] + tail
 
 
-def _is_title_cased(words: Sequence[str], common: frozenset[str]) -> bool:
-    """A title is Title Cased when two or more of its later words (the small ones apart) are Capitalised and none of
-    the later words is plain lower case.  One Capitalised word alone is taken for a name, unless the list has that
-    word in small letters elsewhere (*common*: ``Adding Lights`` next to ``using lights``)."""
-    later = [c for c in (_core(w)[1] for w in words[1:]) if c]
-    caps = [c for c in later if _capitalised(c)]           # a capitalised small word (``The``) is a sign of Title Case too
-    if not caps or any(_small_shape(c) and c.lower() not in _SMALL for c in later):
-        return False
-    if len(caps) >= 2:
-        return True
-    return caps[0].lower() in common and caps[0].lower() not in _NAMES
+def lowerable_words(texts: Sequence[str]) -> frozenset[str]:
+    """The words (lower case) the transcript shows in small letters somewhere and never with a capital inside a sentence
+    (#694).  Only those are ever lowered in a title: a name (``Iris``), a noun a language writes with a capital (German),
+    ``Cycles`` or ``Blender`` is seen capitalised in the middle of a sentence, or is not in the transcript at all, and is
+    left as the model wrote it.  No language is assumed."""
+    small: set[str] = set()
+    capital: set[str] = set()
+    for text in texts:
+        text = str(text)
+        start = True
+        for m in _WORD.finditer(text):
+            word = m.group(0)
+            key = word.lower()
+            if word == key:
+                small.add(key)
+            elif not start and _capitalised(word):
+                capital.add(key)
+            start = bool(re.match(r"[\"'”’)\]]*[.!?…。](?:\s|$)", text[m.end():]))
+    return frozenset(small - capital)
 
 
-def sentence_case(title: str, names: frozenset[str] = frozenset(), common: frozenset[str] = frozenset()) -> str:
-    """*title* in sentence case: its first letter a capital, the later words as they are, except that a Title Cased
-    title (``Fixing Lighting Issues``) is lowered after its first word (``Fixing lighting issues``).  A word that is
-    all capitals (``HDRI``), has a capital inside (``iPhone``), a digit or a symbol, a known name (``Blender``) or
-    one of *names* (lower case) is never changed; when unsure the word is left.  *common*: see
-    :func:`_is_title_cased`."""
+def sentence_case(title: str, lowerable: frozenset[str] = frozenset()) -> str:
+    """*title* with its first letter a capital, and a later word that is Capitalised lowered when it is one of *lowerable*
+    (:func:`lowerable_words`: the transcript has it in small letters and never capitalised in a sentence).  Everything
+    else stays as the model wrote it: names, words in capitals (``HDRI``), with a capital inside (``iPhone``), with digits,
+    words not in the transcript, and the first word after a colon (``Part 2: The Rig``)."""
     words = str(title).split(" ")
     first = next((i for i, w in enumerate(words) if w), None)
     if first is None:
         return str(title)
-    lower = _is_title_cased(words[first:], common)
     out = list(words)
     out[first] = _upper_first(words[first])
-    if lower:
-        for i in range(first + 1, len(words)):
-            lead, core, tail = _core(words[i])
-            if _capitalised(core) and core.lower() not in _NAMES and core.lower() not in names:
-                out[i] = lead + core.lower() + tail
+    for i in range(first + 1, len(words)):
+        if not words[i] or words[i - 1].endswith(":"):
+            continue
+        lead, core, tail = _core(words[i])
+        if _capitalised(core) and core.lower() in lowerable:
+            out[i] = lead + core.lower() + tail
     return " ".join(out)
 
 
-def sentence_case_titles(chapters: Sequence[dict]) -> list[dict[str, Any]]:
-    """The chapters with one letter case for the whole list (:func:`sentence_case`).  The list teaches two things: a
-    word seen in small letters in the middle of a title can be lowered when it stands Capitalised alone
-    (``common``), and a word Capitalised in the middle of a title that is not Title Cased
-    (``Adjusting Blender nodes``) is a name that stays (``names``).  The chapters are copied, not changed."""
-    titles = [str(c.get("title", "")) for c in chapters]
-    common = frozenset(_core(w)[1].lower() for t in titles for w in t.split()[1:] if _small_shape(_core(w)[1]))
-    names: set[str] = set()
-    for t in titles:
-        words = t.split()
-        if words and not _is_title_cased(words, common):
-            names.update(_core(w)[1].lower() for w in words[1:] if _capitalised(_core(w)[1]))
-    return [dict(c, title=sentence_case(t, frozenset(names), common)) for c, t in zip(chapters, titles)]
+def sentence_case_titles(chapters: Sequence[dict], sentences: Sequence[dict] = ()) -> list[dict[str, Any]]:
+    """The chapters with their titles in sentence case where the transcript *sentences* show it (:func:`sentence_case`).  The
+    model is asked for sentence case; this only lowers what the transcript proves is a common word, so a list can still
+    be mixed.  The chapters are copied, not changed."""
+    lowerable = lowerable_words([str(s.get("text", "")) for s in sentences])
+    return [dict(c, title=sentence_case(str(c.get("title", "")), lowerable)) for c in chapters]

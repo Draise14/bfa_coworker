@@ -200,32 +200,56 @@ def _hook_measure(font: Any, bold: bool) -> Any:
         return None
 
 
-def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions: bool = True) -> str:
+def _font_usable(font: Any) -> bool:
+    """Whether *font* is a font Blender can draw with: Blender's built-in one, or a file that is there."""
+    if font is None:
+        return False
+    path = str(getattr(font, "filepath", "") or "")
+    if path.startswith("<builtin"):
+        return True
+    try:
+        return os.path.isfile(bpy.path.abspath(path))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions: bool = True,
+          exclude: Any = frozenset()) -> str:
     """The hook title: a text strip over the first three seconds, in the upper part of the frame.  At most three lines, sized
-    to fit the frame (``short_plan.fit_hook``), in the font of the short's captions when it has some (#694)."""
+    to fit the frame (``short_plan.fit_hook``), in the font of the captions Make Short added when it added some (#694).
+    *exclude*: names of caption strips that were there before the captions step (the long edit's, kept in the handles):
+    they are not the short's captions.  A title with a character Inter may not have (CJK, emoji) gets no explicit
+    font, so that Blender's fallback fonts draw it, and its width is estimated."""
     text = sp.hook_text(pick)
     if not text:
         return sp.step_line("Hook Title", "skipped", "the pick has no hook line")
     from . import captions_ops
     ed = short.sequence_editor
     a, b = sp.hook_frames(_fps(short), first, last)
-    try:       # only the captions Make Short just added: a short made without that step keeps the title's own look
-        caption = next(iter(captions_ops.caption_lines(short)), None) if with_captions else None
+    try:
+        caption = next((c for c in captions_ops.caption_lines(short) if c.name not in exclude), None) if with_captions else None
     except Exception:  # pylint: disable=broad-exception-caught
         caption = None
-    font = getattr(caption, "font", None) if caption is not None else None
-    own_font = font is not None
-    if font is None:
-        font = captions_ops._font()       # pylint: disable=protected-access  # Blender's bundled Inter: what the captions use by default, and what is measured
     bold = bool(getattr(caption, "use_bold", True)) if caption is not None else True
-    fit = sp.fit_hook(text, short.render.resolution_x, short.render.resolution_y, _hook_measure(font, bold), bold)
+    covered = sp.font_covers(text)
+    font = None
+    own_font = False
+    if covered:
+        font = getattr(caption, "font", None) if caption is not None else None
+        if font is not None and not _font_usable(font):
+            font = None
+        own_font = font is not None
+        if font is None:
+            font = captions_ops._font()       # pylint: disable=protected-access  # Blender's bundled Inter: what the captions use by default, and what is measured
+    fit = sp.fit_hook(text, short.render.resolution_x, short.render.resolution_y,
+                      _hook_measure(font, bold) if covered else None, bold)
     channel = min(128, max((s.channel for s in ed.strips), default=0) + 1)
     strip = ed.strips.new_effect("Hook Title", 'TEXT', channel, a, length=max(1, b - a))
     strip.text = fit["text"]
     props = [("font_size", fit["size"]), ("color", (1.0, 1.0, 1.0, 1.0)),
              ("use_outline", True), ("outline_color", (0.0, 0.0, 0.0, 1.0)), ("outline_width", 0.12),
              ("use_bold", True), ("location", (0.5, 0.78)), ("anchor_x", "CENTER"), ("anchor_y", "CENTER"),
-             ("alignment_x", "CENTER"), ("wrap_width", 1.0)]       # the lines are broken by fit_hook: no wrap of Blender's
+             ("alignment_x", "CENTER"), ("wrap_width", 1.0)]       # the lines are broken by fit_hook; wrap_width 1.0 is only a safety net
     if caption is not None:
         props += [(key, getattr(caption, key)) for key in _CAPTION_LOOK if hasattr(caption, key)]
     if font is not None:
@@ -236,11 +260,25 @@ def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions
         except (AttributeError, TypeError, ValueError):
             pass                     # a Blender build without that property: the default stays
     strip.select = False
+    if not covered:
+        which = "no explicit font, so Blender's fallback fonts draw the characters"
+    elif own_font:
+        which = "in the font of the captions"
+    else:
+        which = "in Blender's bundled font"
     how = "{:d} line{:s} at {:d} px{:s}, {:s}".format(
-        len(fit["lines"]), "" if len(fit["lines"]) == 1 else "s", fit["size"], ", shortened" if fit["shortened"] else "",
-        "in the font of the captions" if own_font else "in Blender's bundled font")
+        len(fit["lines"]), "" if len(fit["lines"]) == 1 else "s", fit["size"], ", shortened" if fit["shortened"] else "", which)
     return sp.step_line("Hook Title", "done", "\"{:s}\" over the first {:.0f} s ({:s})".format(
         " / ".join(fit["lines"]), (b - a) / _fps(short), how))
+
+
+def _caption_names(short: Any) -> frozenset:
+    """The names of the caption strips already in *short* (the long edit's, cut to the pick and its handles)."""
+    try:
+        from . import captions_ops
+        return frozenset(c.name for c in captions_ops.caption_lines(short))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return frozenset()
 
 
 def output_preset(short: Any, name: str) -> str:
@@ -318,11 +356,12 @@ def build(scene: Any, pick: dict[str, Any], steps: dict[str, bool], window: Any 
         if steps.get("vertical"):
             lines.append(_vertical(short, pick.get("kind", "")))
         captioned = False
+        before_captions = _caption_names(short)
         if steps.get("captions"):
             lines.append(_captions(short, first, last))
             captioned = lines[-1].startswith("Auto Captions: done")
         if steps.get("hook"):
-            lines.append(_hook(short, pick, first, last, captioned))
+            lines.append(_hook(short, pick, first, last, captioned, before_captions))
         lines.append(output_preset(short, name))
     except Exception:
         _discard(short)

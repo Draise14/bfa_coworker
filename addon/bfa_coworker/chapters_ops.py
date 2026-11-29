@@ -271,11 +271,23 @@ def _engine() -> tuple[str, str]:
     return text.replace("Find Highlights", "Make Chapters").replace("The search needs", "Making chapters needs"), kind
 
 
+def _auto_text(scene: Any) -> str:
+    """What Auto does for this edit, in words (#694): the number it aims for, from the length of the edit."""
+    seconds = max(0, int(scene.frame_end) + 1 - int(scene.frame_start)) / _wand._fps(scene)       # pylint: disable=protected-access
+    target = ch.auto_count(seconds)
+    if not target:
+        return "Auto: the model decides (this edit is short enough for a description as it is)."
+    return "Auto: aims for about {:d} chapters for this {:s} edit ({:s}).".format(
+        target, ch.format_time(seconds, long=seconds >= 3600), ch.auto_phrase(target))
+
+
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The dialog: options in boxes with a header each, then where the transcript text goes, then what removes."""
     box = layout.box()
     box.label(text="Count: about how many chapters", icon=safe_icon("SORTSIZE"))
     box.prop(op, "count_auto")
+    if op.count_auto:
+        _wrapped(box, _auto_text(_seq.sequencer_scene(bpy.context) or bpy.context.scene), 50)
     row = box.row()
     row.active = not op.count_auto
     row.prop(op, "count")
@@ -310,7 +322,9 @@ class BFACW_OT_make_chapters(Operator):
     bl_options = {'REGISTER'}          # the markers and the text are written, in one undo step, when the search ends
 
     count_auto: BoolProperty(  # type: ignore[valid-type]
-        name="Auto", default=True, description="As many chapters as the topics need, usually one every few minutes")
+        name="Auto", default=True,
+        description="The model names the chapters, then the closest ones are dropped to about one every 8 minutes "
+                    "(at most 20, so the list fits a video description). Edits under 18 minutes: as many as the topics need")
     count: IntProperty(  # type: ignore[valid-type]
         name="Chapters", default=6, min=3, max=30, description="About how many chapters (the model decides the exact number)")
     min_seconds: FloatProperty(  # type: ignore[valid-type]

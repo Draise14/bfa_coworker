@@ -180,28 +180,64 @@ def _captions(short: Any, first: int, last: int) -> str:
         result["lines_created"], "" if result["lines_created"] == 1 else "s", result.get("style", style)))
 
 
-def _hook(short: Any, pick: dict[str, Any], first: int, last: int) -> str:
-    """The hook title: a text strip over the first three seconds, in the upper part of the frame."""
+# What the hook title takes from the short's captions (#694): the font and the conventions of the look.  Not the colour,
+# the size, the place or the animation: those are the title's own.
+_CAPTION_LOOK = ("use_bold", "use_italic", "use_outline", "outline_color", "outline_width", "use_shadow", "shadow_color",
+                 "shadow_offset", "shadow_angle", "shadow_blur", "use_box", "box_color", "box_margin", "box_roundness")
+
+
+def _hook_measure(font: Any, bold: bool) -> Any:
+    """``measure(text, px)`` in the title's font (bold as the strip draws it), or None when it can't be measured."""
+    from . import captions
+    from . import captions_ops
+    try:
+        base = captions_ops._measure(font or captions_ops._font())      # pylint: disable=protected-access
+        if base is None or not bold:
+            return base
+        face = font or captions_ops._font()                              # pylint: disable=protected-access
+        return captions.bold_measure(base, captions.font_family(face.filepath if face is not None else ""))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+
+
+def _hook(short: Any, pick: dict[str, Any], first: int, last: int, with_captions: bool = True) -> str:
+    """The hook title: a text strip over the first three seconds, in the upper part of the frame.  At most three lines, sized
+    to fit the frame (``short_plan.fit_hook``), in the font of the short's captions when it has some (#694)."""
     text = sp.hook_text(pick)
     if not text:
         return sp.step_line("Hook Title", "skipped", "the pick has no hook line")
+    from . import captions_ops
     ed = short.sequence_editor
     a, b = sp.hook_frames(_fps(short), first, last)
+    try:       # only the captions Make Short just added: a short made without that step keeps the title's own look
+        caption = next(iter(captions_ops.caption_lines(short)), None) if with_captions else None
+    except Exception:  # pylint: disable=broad-exception-caught
+        caption = None
+    font = getattr(caption, "font", None) if caption is not None else None
+    bold = bool(getattr(caption, "use_bold", True)) if caption is not None else True
+    fit = sp.fit_hook(text, short.render.resolution_x, short.render.resolution_y, _hook_measure(font, bold), bold)
     channel = min(128, max((s.channel for s in ed.strips), default=0) + 1)
     strip = ed.strips.new_effect("Hook Title", 'TEXT', channel, a, length=max(1, b - a))
-    strip.text = text
-    h = short.render.resolution_y
-    for key, value in (("font_size", max(12, int(h * 0.05))), ("color", (1.0, 1.0, 1.0, 1.0)),
-                       ("use_outline", True), ("outline_color", (0.0, 0.0, 0.0, 1.0)), ("outline_width", 0.12),
-                       ("use_bold", True), ("location", (0.5, 0.78)), ("anchor_x", "CENTER"), ("anchor_y", "CENTER"),
-                       ("wrap_width", 0.86)):
+    strip.text = fit["text"]
+    props = [("font_size", fit["size"]), ("color", (1.0, 1.0, 1.0, 1.0)),
+             ("use_outline", True), ("outline_color", (0.0, 0.0, 0.0, 1.0)), ("outline_width", 0.12),
+             ("use_bold", True), ("location", (0.5, 0.78)), ("anchor_x", "CENTER"), ("anchor_y", "CENTER"),
+             ("alignment_x", "CENTER"), ("wrap_width", 1.0)]       # the lines are broken by fit_hook: no wrap of Blender's
+    if caption is not None:
+        props += [(key, getattr(caption, key)) for key in _CAPTION_LOOK if hasattr(caption, key)]
+        if font is not None:
+            props.append(("font", font))
+    for key, value in props:
         try:
             setattr(strip, key, value)
         except (AttributeError, TypeError, ValueError):
             pass                     # a Blender build without that property: the default stays
     strip.select = False
-    return sp.step_line("Hook Title", "done", "\"{:s}\" over the first {:.0f} s".format(
-        text, (b - a) / _fps(short)))
+    how = "{:d} line{:s} at {:d} px{:s}, {:s}".format(
+        len(fit["lines"]), "" if len(fit["lines"]) == 1 else "s", fit["size"], ", shortened" if fit["shortened"] else "",
+        "in the font of the captions" if caption is not None and font is not None else "in the default font")
+    return sp.step_line("Hook Title", "done", "\"{:s}\" over the first {:.0f} s ({:s})".format(
+        " / ".join(fit["lines"]), (b - a) / _fps(short), how))
 
 
 def output_preset(short: Any, name: str) -> str:
@@ -278,10 +314,12 @@ def build(scene: Any, pick: dict[str, Any], steps: dict[str, bool], window: Any 
             lines.append(line)
         if steps.get("vertical"):
             lines.append(_vertical(short, pick.get("kind", "")))
+        captioned = False
         if steps.get("captions"):
             lines.append(_captions(short, first, last))
+            captioned = lines[-1].startswith("Auto Captions: done")
         if steps.get("hook"):
-            lines.append(_hook(short, pick, first, last))
+            lines.append(_hook(short, pick, first, last, captioned))
         lines.append(output_preset(short, name))
     except Exception:
         _discard(short)

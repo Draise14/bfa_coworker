@@ -133,7 +133,9 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(  # type: ignore[attr-defined]
             title="Search Poly Haven Assets",
+            # Reads the web from the MCP process (only the search text leaves); no card in Coworker's own chat yet (#702).
             readOnlyHint=True,
+            openWorldHint=True,
         )
     )
     def search_polyhaven_assets(

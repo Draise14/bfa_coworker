@@ -26,7 +26,8 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="Search Assets",
-            readOnlyHint=True,
+            # Without an index it starts a background Blender and writes the index into the user cache: not read-only (#702).
+            readOnlyHint=False,
         )
     )
     def search_assets(

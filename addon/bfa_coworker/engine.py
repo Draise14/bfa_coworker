@@ -99,9 +99,9 @@ WEB_READ_TOOLS: frozenset[str] = frozenset({"read_web_page", "search_polyhaven_a
 # Looking tools whose answer is a picture of the whole Blender window (any editor, scripts, file paths,
 # Preferences): through an External Agent it goes to the agent's own cloud model, so the card stays.
 SENDS_PICTURE: frozenset[str] = frozenset({"get_screenshot_of_window_as_image", "get_screenshot_of_area_as_image"})
-# Declared read-only, but not quite: on a library with no index ``get_asset_tags`` appends the asset into the
-# open file and does not remove it, ``search_assets`` / ``list_asset_catalogs`` can start a background Blender
-# to build the index (and ``search_assets``' fallback appends blocks).  The card stays through an External Agent.
+# The asset tools with a card through an External Agent (#694, #702).  ``search_assets`` / ``list_asset_catalogs`` can
+# start a background Blender to build the index, so they no longer declare ``readOnlyHint``; ``get_asset_tags`` is
+# read-only since its append fallback removes what it appends, and keeps its card (not loosened).
 NOT_QUITE_READ_ONLY: frozenset[str] = frozenset({"get_asset_tags", "search_assets", "list_asset_catalogs"})
 # The tools that need no approval card through an External Agent (#694): the ones that only look, minus the web
 # reads, the pictures of the window and the not-quite-read-only ones.  (``get_node_tree_as_code`` makes and removes

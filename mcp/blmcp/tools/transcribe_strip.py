@@ -26,7 +26,9 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="Transcribe Strip",
-            readOnlyHint=True,
+            # Writes the transcript, may start the speech server and, with the Remote route, sends the audio to a provider (#702).
+            readOnlyHint=False,
+            openWorldHint=True,
         )
     )
     def transcribe_strip(

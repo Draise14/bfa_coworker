@@ -64,7 +64,8 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="Render Sequencer Preview",
-            readOnlyHint=True,
+            # Renders and writes an image file: not read-only (#702).
+            readOnlyHint=False,
         )
     )
     def render_vse_preview(

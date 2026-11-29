@@ -51,7 +51,7 @@ TABLE = {
     "execute_blender_plan": ("scene", True, True),
     "get_active_node_tree": ("nothing", False, False),
     "get_asset_libraries": ("nothing", False, False),
-    "get_asset_tags": ("may append the asset into the open file (no index) and leave it", False, True),
+    "get_asset_tags": ("nothing (no index: appends the asset to read it and removes it again)", False, True),
     "get_attached_image": ("nothing", False, False),
     "get_blendfile_summary_datablocks": ("nothing", False, False),
     "get_blendfile_summary_datablocks_for_cli": ("opens a .blend by path in another Blender", True, True),
@@ -103,7 +103,7 @@ TABLE = {
     "render_viewport_to_path": ("an image file in temp, render settings for a moment", True, True),
     "render_vse_preview": ("an image file in temp, render settings for a moment", True, True),
     "search_api_docs": ("nothing", False, False),
-    "search_assets": ("may start a background Blender for the index; fallback appends blocks", False, True),
+    "search_assets": ("may start a background Blender for the index; fallback appends blocks and removes them", False, True),
     "search_manual_docs": ("nothing", False, False),
     "search_polyhaven_assets": ("nothing (reads the web)", False, True),
     "set_collection_color_tag": ("scene", True, True),
@@ -116,31 +116,48 @@ TABLE = {
     "wire_node_group": ("scene", True, True),
 }
 
-# Declared read-only, and still asking.  The declaration says "doesn't change the scene"; these do more.
+# Declared read-only, and still asking.  The declaration says "doesn't change the scene", which is true for these;
+# the card stays for another reason (#702 took out the ones that really did more than read: the renders, the
+# transcript, the five ``*_for_cli`` tools, ``search_assets`` and ``list_asset_catalogs``).
 DECLARED_READ_ONLY_STILL_ASKS = {
-    "render_viewport_to_path": "a render, an image file, the render settings changed for its length",
-    "render_vse_preview": "a render, an image file, the render settings changed for its length",
-    "transcribe_strip": "writes the transcript file; may send the sound to the Remote speech provider",
-    "get_blendfile_summary_datablocks_for_cli": "opens a .blend file by path",
-    "get_blendfile_summary_missing_files_for_cli": "opens a .blend file by path",
-    "get_blendfile_summary_of_linked_libraries_for_cli": "opens a .blend file by path",
-    "get_blendfile_summary_path_info_for_cli": "opens a .blend file by path",
-    "get_blendfile_summary_usage_guess_for_cli": "opens a .blend file by path",
-    "get_screenshot_of_window_as_image": "a picture of the whole window would go to the agent's own model (External Agent)",
-    "get_screenshot_of_area_as_image": "a picture of an editor would go to the agent's own model (External Agent)",
-    "get_asset_tags": "no index: appends the asset into the open file and may leave it (External Agent)",
-    "search_assets": "may start a background Blender for the index; its fallback appends blocks (External Agent)",
-    "list_asset_catalogs": "may start a background Blender to build the index (External Agent)",
+    "get_screenshot_of_window_as_image": "read-only for the scene; the picture of the whole window would go to the agent's own model (External Agent)",
+    "get_screenshot_of_area_as_image": "read-only for the scene; the picture of an editor would go to the agent's own model (External Agent)",
+    "get_asset_tags": "read-only since #702 (its fallback removes what it appends); the card stays through an External Agent, not loosened",
     "read_web_page": "reads the web (asks per host)",
-    "search_polyhaven_assets": "reads the web (an External Agent asks; our own loop never did)",
-    "get_polyhaven_status": "reads the web (an External Agent asks; our own loop never did)",
+    "search_polyhaven_assets": "reads the web (openWorldHint; an External Agent asks, our own loop never did: follow-up)",
+    "get_polyhaven_status": "reads the web (openWorldHint; an External Agent asks, our own loop never did: follow-up)",
 }
 # Never asks although not declared read-only.
 NOT_DECLARED_BUT_NEVER_ASKS = {
     "update_plan": "only the Goal & Plan panel changes",
-    "list_blender_templates": "lists text; declares destructiveHint=False and no readOnlyHint",
     "delegate_task": "our own loop: the helper chat asks for its own steps (an External Agent still asks)",
 }
+# Not declared read-only (they can start a background Blender and write the index into the user cache), and
+# on PLAN_SAFE_TOOLS: our own loop never asked for them, an External Agent still does (#702).
+NOT_DECLARED_ASKS_ONLY_THROUGH_AN_AGENT = {
+    "search_assets": "may start a background Blender for the index (the fallback appends blocks, removed again)",
+    "list_asset_catalogs": "may start a background Blender to build the index",
+}
+# What every tool declares (#702): pinned, so a changed hint is a decision, not an accident.
+READ_ONLY_TOOLS = frozenset("""
+    ask_user get_active_node_tree get_asset_libraries get_asset_tags get_attached_image
+    get_blendfile_summary_datablocks get_blendfile_summary_missing_files get_blendfile_summary_of_linked_libraries
+    get_blendfile_summary_path_info get_blendfile_summary_usage_guess get_job_status get_node_group_interface
+    get_node_tree_as_code get_object_detail_summary get_objects_summary get_operation_history get_polyhaven_status
+    get_python_api_docs get_scene_digest get_screenshot_of_area_as_image get_screenshot_of_window_as_image
+    get_screenshot_of_window_as_json get_transcript_text get_vse_strip_detail get_vse_strips_summary
+    get_vse_timeline_overview list_blender_templates load_skill load_tools read_edit_sentences read_tool_output
+    read_web_page search_api_docs search_manual_docs search_polyhaven_assets
+""".split())
+# The ones that reach the web declare it (``openWorldHint``).  The unset ones keep the protocol's default (open).
+OPEN_WORLD_DECLARED = frozenset({"read_web_page", "search_polyhaven_assets", "get_polyhaven_status", "transcribe_strip"})
+# #702 listed these as wrongly read-only: now they say so.
+NOT_READ_ONLY_SINCE_702 = frozenset({
+    "render_viewport_to_path", "render_vse_preview", "transcribe_strip", "search_assets", "list_asset_catalogs",
+    "get_blendfile_summary_datablocks_for_cli", "get_blendfile_summary_missing_files_for_cli",
+    "get_blendfile_summary_of_linked_libraries_for_cli", "get_blendfile_summary_path_info_for_cli",
+    "get_blendfile_summary_usage_guess_for_cli",
+})
 _OPTIONS = [{"optionId": "a1", "kind": "allow_once"}, {"optionId": "r1", "kind": "reject_once"}]
 
 
@@ -205,6 +222,8 @@ class TestEveryToolIsInTheTable(unittest.TestCase):
         for tool, annotations in self.registered.items():
             if getattr(annotations, "readOnlyHint", None) is True or tool in NOT_DECLARED_BUT_NEVER_ASKS:
                 continue
+            if tool in NOT_DECLARED_ASKS_ONLY_THROUGH_AN_AGENT:
+                continue
             with self.subTest(tool=tool):
                 self.assertTrue(TABLE[tool][1], "not declared read-only, so it asks in our own loop")
                 self.assertTrue(TABLE[tool][2], "not declared read-only, so it asks through an External Agent")
@@ -214,6 +233,17 @@ class TestEveryToolIsInTheTable(unittest.TestCase):
             self.assertIs(getattr(self.registered[tool], "readOnlyHint", None), True, tool)
         for tool in NOT_DECLARED_BUT_NEVER_ASKS:
             self.assertIsNot(getattr(self.registered[tool], "readOnlyHint", None), True, tool)
+        for tool in NOT_DECLARED_ASKS_ONLY_THROUGH_AN_AGENT:
+            self.assertIsNot(getattr(self.registered[tool], "readOnlyHint", None), True, tool)
+            self.assertEqual(TABLE[tool][1:], (False, True), tool)
+
+    def test_the_declared_hints_are_pinned(self):
+        declared = {t for t, a in self.registered.items() if getattr(a, "readOnlyHint", None) is True}
+        self.assertEqual(sorted(declared ^ READ_ONLY_TOOLS), [], "a read-only declaration changed (#702)")
+        for tool in NOT_READ_ONLY_SINCE_702:
+            self.assertIs(self.registered[tool].readOnlyHint, False, tool)
+        open_world = {t for t, a in self.registered.items() if getattr(a, "openWorldHint", None) is True}
+        self.assertEqual(sorted(open_world ^ OPEN_WORLD_DECLARED), [], "an openWorldHint changed (#702)")
 
     def test_the_kept_cards_are_named_sets(self):
         self.assertEqual(eng.SENDS_PICTURE, {"get_screenshot_of_window_as_image", "get_screenshot_of_area_as_image"})

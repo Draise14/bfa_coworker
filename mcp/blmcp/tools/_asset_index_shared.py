@@ -489,3 +489,54 @@ def _blmcp_index_ensure(lib_path: str, bpy) -> dict | None:
         return index
     _blmcp_trigger_index_build(lib_path, bpy)
     return None
+
+
+
+# ---------------------------------------------------------------------------
+# Leave nothing behind when a tool has to append an asset to look at it (#702).
+
+class _blmcp_remove_appended:
+    """Context manager: every datablock that appeared in ``bpy.data`` inside the block is removed on exit.
+
+    The fallback of ``get_asset_tags`` / ``search_assets`` (a library with no index) appends the asset into the
+    open file to read its tags.  Without this the asset, its materials, node groups, meshes and images stay in
+    the user's file.  Everything is taken from ``bpy.data.user_map()`` (it lists every datablock of every type),
+    so nothing the appended asset dragged in is missed; ``batch_remove`` also takes the dependencies with it.
+    The datablocks that were there before are never touched.  Never raises.
+    """
+
+    def __init__(self, bpy):
+        self._bpy = bpy
+        self._before = None
+
+    @staticmethod
+    def _pointers(bpy):
+        return {datablock.as_pointer() for datablock in bpy.data.user_map()}
+
+    def __enter__(self):
+        try:
+            self._before = self._pointers(self._bpy)
+        except Exception:
+            self._before = None
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb):
+        if self._before is None:
+            return False
+        bpy = self._bpy
+        try:
+            new = [d for d in bpy.data.user_map() if d.as_pointer() not in self._before]
+            if new:
+                try:
+                    bpy.data.batch_remove(new)
+                except Exception:
+                    for datablock in new:       # one by one: a block already gone with its owner is skipped
+                        try:
+                            collection = getattr(bpy.data, datablock.bl_rna.identifier.lower() + "s", None)
+                            if collection is not None:
+                                collection.remove(datablock)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        return False

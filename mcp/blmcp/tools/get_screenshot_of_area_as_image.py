@@ -28,6 +28,8 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         annotations=ToolAnnotations(
             title="Get Area Screenshot",
+            # Read-only for the scene (a temporary file in a temp folder, removed at once). The picture itself goes to the
+            # model, which is why Coworker keeps its approval card for an External Agent (#694, #702).
             readOnlyHint=True,
         )
     )

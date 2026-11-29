@@ -162,7 +162,14 @@ def main(params: Params) -> Result:
             **_catalog_fields(library_name, entry.get("catalog_id", "")),
         )
 
-    # Fallback: live inspection (append in the session -- the pre-Phase C path).
+    # Fallback: live inspection (append in the session -- the pre-Phase C path).  Whatever it appends is removed
+    # again before the answer leaves, so the open file is left as it was (#702).
+    with _blmcp_remove_appended(bpy):
+        return _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_type)
+
+
+def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_type):
+    """Find the asset's blend file and read its tags and facts by appending it (the caller removes it again)."""
     # Find the blend file containing this asset.
     blend_path = None
     for root, _dirs, files in os.walk(lib_path):

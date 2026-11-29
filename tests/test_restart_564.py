@@ -129,6 +129,9 @@ class _FakeLlm(types.ModuleType):
     def get_llama_process(self):
         return self.proc
 
+    def start_in_progress(self) -> bool:      # #712: no launch is under way in these tests
+        return False
+
     def get_state(self):
         return types.SimpleNamespace(is_running=self.proc is not None and self.proc.poll() is None, error="",
                                      download_active=self.downloading)

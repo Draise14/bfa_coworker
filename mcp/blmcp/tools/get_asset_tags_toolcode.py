@@ -239,6 +239,8 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
         if asset_type == "NODETREE":
             # Load node group to inspect its type.
             ng, asset_data = _blmcp_load_asset(bpy, blend_path, "node_groups", asset_name)
+            if ng is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if ng is not None:
                 editor_type = _tree_type_name(ng.type)  # 'GeometryNodeTree' / 'ShaderNodeTree' / 'CompositorNodeTree'
 
@@ -274,6 +276,8 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
 
         elif asset_type == "MATERIAL":
             mat, asset_data = _blmcp_load_asset(bpy, blend_path, "materials", asset_name)
+            if mat is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if mat is not None:
                 if hasattr(mat, "color_tag"):
                     color_tag = str(mat.color_tag)
@@ -291,6 +295,8 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
 
         elif asset_type == "OBJECT":
             obj, asset_data = _blmcp_load_asset(bpy, blend_path, "objects", asset_name)
+            if obj is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if obj is not None:
                 if hasattr(obj, "color_tag"):
                     color_tag = str(obj.color_tag)
@@ -308,6 +314,8 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
 
         elif asset_type == "COLLECTION":
             col, asset_data = _blmcp_load_asset(bpy, blend_path, "collections", asset_name)
+            if col is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if col is not None:
                 if hasattr(col, "color_tag"):
                     color_tag = str(col.color_tag)
@@ -326,6 +334,8 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
 
         elif asset_type == "WORLD":
             world, asset_data = _blmcp_load_asset(bpy, blend_path, "worlds", asset_name)
+            if world is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if world is not None:
                 if hasattr(world, "color_tag"):
                     color_tag = str(world.color_tag)
@@ -343,6 +353,8 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
 
         elif asset_type == "ACTION":
             action, asset_data = _blmcp_load_asset(bpy, blend_path, "actions", asset_name)
+            if action is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if action is not None:
                 if hasattr(action, "color_tag"):
                     color_tag = str(action.color_tag)
@@ -389,6 +401,20 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
         description=description,
         metadata=metadata,
         **_catalog_fields(library_name, catalog_id),
+    )
+
+
+def _not_an_asset(asset_name: str, asset_type: str) -> "Result":
+    """The answer for a datablock of a library file that is not marked as an asset (#706)."""
+    return Result(
+        status="error: '{:s}' is not an asset: it is in the library's file but was not marked as an asset".format(asset_name),
+        asset_name=asset_name,
+        asset_type=asset_type,
+        tags=[],
+        editor_type="",
+        color_tag="NONE",
+        description="",
+        metadata={},
     )
 
 

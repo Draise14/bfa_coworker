@@ -32,6 +32,10 @@ class Params(NamedTuple):
     asset_type: str = ""
 
 
+# How long the fallback may keep the window busy in one call; the index makes the search complete (#706).
+_BLMCP_SEARCH_BUDGET_S = 5.0
+
+
 def main(params: Params) -> Result:
     query, library_name, asset_type = params.query, params.library_name, params.asset_type
     """Search across asset libraries by name, tag, and description.
@@ -42,8 +46,12 @@ def main(params: Params) -> Result:
     import bpy  # pylint: disable=import-error
     import os
 
+    import time
+
     matches = []
     query_lower = query.lower()
+    deadline = time.monotonic() + _BLMCP_SEARCH_BUDGET_S
+    cut_short = False
 
     try:
         for lib in bpy.context.preferences.filepaths.asset_libraries:
@@ -91,15 +99,21 @@ def main(params: Params) -> Result:
                     if not f.endswith(".blend"):
                         continue
                     blend_path = os.path.join(root, f)
+                    if time.monotonic() > deadline:
+                        cut_short = True
+                        break
                     # Try to open and scan for assets.  The names are listed inside the load block; the
                     # tags and descriptions are read after it has closed (#706).
                     try:
-                        with bpy.data.libraries.load(blend_path) as (data_from, _data_to):
+                        with _blmcp_load_assets_only(bpy, blend_path) as (data_from, _data_to):
                             listed = {kind: list(getattr(data_from, attr)) for kind, attr in _BLMCP_ASSET_ATTR.items()}
                         for kind in ("MATERIAL", "NODETREE", "OBJECT", "WORLD", "COLLECTION", "ACTION"):
                             if asset_type and asset_type != kind:
                                 continue
                             for asset_name in listed[kind]:
+                                if time.monotonic() > deadline:
+                                    cut_short = True
+                                    break
                                 if _matches_query(blend_path, asset_name, kind, query_lower):
                                     matches.append({
                                         "name": asset_name,
@@ -126,8 +140,14 @@ def main(params: Params) -> Result:
             total_found=0,
         )
 
+    status = "ok"
+    if cut_short:
+        # No separate note field exists: the status line (still starting with "ok") carries it.
+        status = ("ok: the search was cut short after {:g} s (this library has no index yet, so each asset is "
+                  "opened to be read); the matches are incomplete. Once the index is built the search is "
+                  "complete and fast; ask again in a few minutes".format(_BLMCP_SEARCH_BUDGET_S))
     return Result(
-        status="ok",
+        status=status,
         query=query,
         matches=matches[:20],
         total_found=len(matches),
@@ -150,8 +170,8 @@ def _matches_query(blend_path: str, asset_name: str, asset_type: str, query_lowe
         # Appended to be read, removed again at once: the open file is left as it was (#702).
         with _blmcp_remove_appended(bpy):
             datablock, asset_data = _blmcp_load_asset(bpy, blend_path, attr, asset_name)
-            if datablock is None:
-                return False
+            if datablock is None or asset_data is None:
+                return False        # not there, or not an asset: its own description does not count (#706)
 
             # Check description (the asset's, #706).
             if query_lower in _blmcp_asset_description(datablock, asset_data).lower():
@@ -167,3 +187,11 @@ def _matches_query(blend_path: str, asset_name: str, asset_type: str, query_lowe
         pass
 
     return False
+
+
+def _blmcp_load_assets_only(bpy, blend_path: str):
+    """``bpy.data.libraries.load`` that lists only the assets of the file (the other datablocks are not listed)."""
+    try:
+        return bpy.data.libraries.load(blend_path, assets_only=True)
+    except TypeError:
+        return bpy.data.libraries.load(blend_path)

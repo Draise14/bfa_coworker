@@ -48,7 +48,8 @@ import time
 # 3: an entry's "catalog" (a UUID, the null UUID for no catalog) became "catalog_id" ("" for no catalog)
 #    and "catalog_simple_name", and "is_asset" tells assets from the other datablocks of the .blend files
 #    (the index lists every datablock: search and load find them by name); the catalog's path is read from the library's catalog file when answering.
-_BLMCP_INDEX_SCHEMA = 3
+# 4: an entry's "description" is the asset's own (asset_data.description), not the datablock's, which has none (#706).
+_BLMCP_INDEX_SCHEMA = 4
 
 
 # ---------------------------------------------------------------------------
@@ -138,7 +139,7 @@ def _entry(datablock, asset_type, blend_rel):
         "type": asset_type,
         "file": blend_rel,
         "tags": _tags(asset_data) if asset_data else [],
-        "description": _str_attr(datablock, "description") or "",
+        "description": (_str_attr(asset_data, "description") if asset_data else "") or _str_attr(datablock, "description") or "",
         "author": _str_attr(asset_data, "author") if asset_data else "",
         "copyright": _str_attr(asset_data, "copyright") if asset_data else "",
         "license": _str_attr(asset_data, "license") if asset_data else "",
@@ -267,7 +268,7 @@ def main():
     marker_path = args[2] if len(args) > 2 else ""   # the caller's "build running" marker
     _MARKER[0] = marker_path
     index = {
-        "schema": 3,
+        "schema": 4,
         "library_path": os.path.normpath(lib_dir),
         "built_at": time.time(),
         "files": {},
@@ -570,13 +571,30 @@ _BLMCP_ASSET_ATTR = {
 }
 
 
+def _blmcp_linked_copy(bpy, blend_path: str, attr: str, asset_name: str):
+    """The datablock of *asset_name* that the open file already links from *blend_path*, else None.  Reads only."""
+    import os
+    try:
+        wanted = os.path.normcase(os.path.normpath(blend_path))
+        for lib in bpy.data.libraries:
+            path = bpy.path.abspath(lib.filepath) if hasattr(bpy, "path") else lib.filepath
+            if os.path.normcase(os.path.normpath(path)) != wanted:
+                continue
+            for datablock in getattr(bpy.data, attr):
+                if datablock.name == asset_name and getattr(datablock, "library", None) == lib:
+                    return datablock
+    except Exception:
+        pass
+    return None
+
+
 def _blmcp_load_asset(bpy, blend_path: str, attr: str, asset_name: str):
     """``(datablock, asset_data)`` of one asset, appended from *blend_path*; ``(None, None)`` when it is not there.
 
     The caller holds ``_blmcp_remove_appended``, which removes what this appends.  Inside the load block
     ``data_to.<attr>[0]`` is still the NAME; the datablock is read after the block.  When the asset is already
-    linked into the open file, the appended copy has no asset data: the library's own copy is read instead
-    (a second load with ``link=True`` gives the linked datablock that is already there, nothing new).
+    linked into the open file, the appended copy has no asset data: the library's own copy, the one the open
+    file links, is read instead (looked up, no second load).  Without asset data the datablock is not an asset.
     """
     with bpy.data.libraries.load(blend_path) as (_data_from, data_to):
         setattr(data_to, attr, [asset_name])
@@ -586,13 +604,8 @@ def _blmcp_load_asset(bpy, blend_path: str, attr: str, asset_name: str):
         return None, None
     asset_data = getattr(datablock, "asset_data", None)
     if asset_data is None:
-        try:
-            with bpy.data.libraries.load(blend_path, link=True) as (_data_from, linked_to):
-                setattr(linked_to, attr, [asset_name])
-            linked = getattr(linked_to, attr)
-            asset_data = getattr(linked[0], "asset_data", None) if linked and linked[0] is not None else None
-        except Exception:
-            asset_data = None
+        linked = _blmcp_linked_copy(bpy, blend_path, attr, asset_name)
+        asset_data = getattr(linked, "asset_data", None) if linked is not None else None
     return datablock, asset_data
 
 

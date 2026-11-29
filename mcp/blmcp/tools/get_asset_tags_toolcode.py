@@ -238,22 +238,21 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
     try:
         if asset_type == "NODETREE":
             # Load node group to inspect its type.
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                data_to.node_groups = [asset_name]
-            ng = data_to.node_groups[0]
+            ng, asset_data = _blmcp_load_asset(bpy, blend_path, "node_groups", asset_name)
+            if ng is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if ng is not None:
                 editor_type = _tree_type_name(ng.type)  # 'GeometryNodeTree' / 'ShaderNodeTree' / 'CompositorNodeTree'
 
                 if hasattr(ng, "color_tag"):
                     color_tag = str(ng.color_tag)
 
-                if hasattr(ng, "description"):
-                    description = ng.description or ""
+                description = _blmcp_asset_description(ng, asset_data)
 
-                if hasattr(ng, "asset_data") and ng.asset_data:
-                    catalog_id = str(getattr(ng.asset_data, "catalog_id", "") or "")
-                    if hasattr(ng.asset_data, "tags"):
-                        for tag in ng.asset_data.tags:
+                if asset_data:
+                    catalog_id = str(getattr(asset_data, "catalog_id", "") or "")
+                    if hasattr(asset_data, "tags"):
+                        for tag in asset_data.tags:
                             tags.append(tag.name)
 
                 metadata = {
@@ -276,18 +275,17 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
                 metadata["preview_image_path"] = _get_preview_path(ng)
 
         elif asset_type == "MATERIAL":
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                data_to.materials = [asset_name]
-            mat = data_to.materials[0]
+            mat, asset_data = _blmcp_load_asset(bpy, blend_path, "materials", asset_name)
+            if mat is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if mat is not None:
                 if hasattr(mat, "color_tag"):
                     color_tag = str(mat.color_tag)
-                if hasattr(mat, "description"):
-                    description = mat.description or ""
-                if hasattr(mat, "asset_data") and mat.asset_data:
-                    catalog_id = str(getattr(mat.asset_data, "catalog_id", "") or "")
-                    if hasattr(mat.asset_data, "tags"):
-                        for tag in mat.asset_data.tags:
+                description = _blmcp_asset_description(mat, asset_data)
+                if asset_data:
+                    catalog_id = str(getattr(asset_data, "catalog_id", "") or "")
+                    if hasattr(asset_data, "tags"):
+                        for tag in asset_data.tags:
                             tags.append(tag.name)
                 metadata = {
                     "has_nodes": mat.use_nodes if hasattr(mat, "use_nodes") else False,
@@ -296,18 +294,17 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
                 metadata["preview_image_path"] = _get_preview_path(mat)
 
         elif asset_type == "OBJECT":
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                data_to.objects = [asset_name]
-            obj = data_to.objects[0]
+            obj, asset_data = _blmcp_load_asset(bpy, blend_path, "objects", asset_name)
+            if obj is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if obj is not None:
                 if hasattr(obj, "color_tag"):
                     color_tag = str(obj.color_tag)
-                if hasattr(obj, "description"):
-                    description = obj.description or ""
-                if hasattr(obj, "asset_data") and obj.asset_data:
-                    catalog_id = str(getattr(obj.asset_data, "catalog_id", "") or "")
-                    if hasattr(obj.asset_data, "tags"):
-                        for tag in obj.asset_data.tags:
+                description = _blmcp_asset_description(obj, asset_data)
+                if asset_data:
+                    catalog_id = str(getattr(asset_data, "catalog_id", "") or "")
+                    if hasattr(asset_data, "tags"):
+                        for tag in asset_data.tags:
                             tags.append(tag.name)
                 metadata = {
                     "object_type": obj.type,
@@ -316,18 +313,17 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
                 metadata["preview_image_path"] = _get_preview_path(obj)
 
         elif asset_type == "COLLECTION":
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                data_to.collections = [asset_name]
-            col = data_to.collections[0]
+            col, asset_data = _blmcp_load_asset(bpy, blend_path, "collections", asset_name)
+            if col is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if col is not None:
                 if hasattr(col, "color_tag"):
                     color_tag = str(col.color_tag)
-                if hasattr(col, "description"):
-                    description = col.description or ""
-                if hasattr(col, "asset_data") and col.asset_data:
-                    catalog_id = str(getattr(col.asset_data, "catalog_id", "") or "")
-                    if hasattr(col.asset_data, "tags"):
-                        for tag in col.asset_data.tags:
+                description = _blmcp_asset_description(col, asset_data)
+                if asset_data:
+                    catalog_id = str(getattr(asset_data, "catalog_id", "") or "")
+                    if hasattr(asset_data, "tags"):
+                        for tag in asset_data.tags:
                             tags.append(tag.name)
                 metadata = {
                     "object_count": len(col.objects),
@@ -337,18 +333,17 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
                 metadata["preview_image_path"] = _get_preview_path(col)
 
         elif asset_type == "WORLD":
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                data_to.worlds = [asset_name]
-            world = data_to.worlds[0]
+            world, asset_data = _blmcp_load_asset(bpy, blend_path, "worlds", asset_name)
+            if world is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if world is not None:
                 if hasattr(world, "color_tag"):
                     color_tag = str(world.color_tag)
-                if hasattr(world, "description"):
-                    description = world.description or ""
-                if hasattr(world, "asset_data") and world.asset_data:
-                    catalog_id = str(getattr(world.asset_data, "catalog_id", "") or "")
-                    if hasattr(world.asset_data, "tags"):
-                        for tag in world.asset_data.tags:
+                description = _blmcp_asset_description(world, asset_data)
+                if asset_data:
+                    catalog_id = str(getattr(asset_data, "catalog_id", "") or "")
+                    if hasattr(asset_data, "tags"):
+                        for tag in asset_data.tags:
                             tags.append(tag.name)
                 metadata = {
                     "use_nodes": world.use_nodes if hasattr(world, "use_nodes") else False,
@@ -357,18 +352,17 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
                 metadata["preview_image_path"] = _get_preview_path(world)
 
         elif asset_type == "ACTION":
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                data_to.actions = [asset_name]
-            action = data_to.actions[0]
+            action, asset_data = _blmcp_load_asset(bpy, blend_path, "actions", asset_name)
+            if action is not None and asset_data is None:
+                return _not_an_asset(asset_name, asset_type)
             if action is not None:
                 if hasattr(action, "color_tag"):
                     color_tag = str(action.color_tag)
-                if hasattr(action, "description"):
-                    description = action.description or ""
-                if hasattr(action, "asset_data") and action.asset_data:
-                    catalog_id = str(getattr(action.asset_data, "catalog_id", "") or "")
-                    if hasattr(action.asset_data, "tags"):
-                        for tag in action.asset_data.tags:
+                description = _blmcp_asset_description(action, asset_data)
+                if asset_data:
+                    catalog_id = str(getattr(asset_data, "catalog_id", "") or "")
+                    if hasattr(asset_data, "tags"):
+                        for tag in asset_data.tags:
                             tags.append(tag.name)
                 metadata = {
                     "frame_range": [action.frame_range[0], action.frame_range[1]],
@@ -407,6 +401,20 @@ def _inspect_by_appending(bpy, os, lib_path, library_name, asset_name, asset_typ
         description=description,
         metadata=metadata,
         **_catalog_fields(library_name, catalog_id),
+    )
+
+
+def _not_an_asset(asset_name: str, asset_type: str) -> "Result":
+    """The answer for a datablock of a library file that is not marked as an asset (#706)."""
+    return Result(
+        status="error: '{:s}' is not an asset: it is in the library's file but was not marked as an asset".format(asset_name),
+        asset_name=asset_name,
+        asset_type=asset_type,
+        tags=[],
+        editor_type="",
+        color_tag="NONE",
+        description="",
+        metadata={},
     )
 
 

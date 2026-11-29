@@ -32,6 +32,10 @@ class Params(NamedTuple):
     asset_type: str = ""
 
 
+# How long the fallback may keep the window busy in one call; the index makes the search complete (#706).
+_BLMCP_SEARCH_BUDGET_S = 5.0
+
+
 def main(params: Params) -> Result:
     query, library_name, asset_type = params.query, params.library_name, params.asset_type
     """Search across asset libraries by name, tag, and description.
@@ -42,8 +46,12 @@ def main(params: Params) -> Result:
     import bpy  # pylint: disable=import-error
     import os
 
+    import time
+
     matches = []
     query_lower = query.lower()
+    deadline = time.monotonic() + _BLMCP_SEARCH_BUDGET_S
+    cut_short = False
 
     try:
         for lib in bpy.context.preferences.filepaths.asset_libraries:
@@ -91,69 +99,28 @@ def main(params: Params) -> Result:
                     if not f.endswith(".blend"):
                         continue
                     blend_path = os.path.join(root, f)
-                    # Try to open and scan for assets.
+                    if time.monotonic() > deadline:
+                        cut_short = True
+                        break
+                    # Try to open and scan for assets.  The names are listed inside the load block; the
+                    # tags and descriptions are read after it has closed (#706).
                     try:
-                        with bpy.data.libraries.load(blend_path) as (data_from, _data_to):
-                            # Check materials.
-                            if not asset_type or asset_type == "MATERIAL":
-                                for mat_name in data_from.materials:
-                                    if _matches_query(blend_path, mat_name, "MATERIAL", query_lower):
-                                        matches.append({
-                                            "name": mat_name,
-                                            "type": "MATERIAL",
-                                            "library": lib.name,
-                                            "file": f,
-                                        })
-                            # Check node groups.
-                            if not asset_type or asset_type == "NODETREE":
-                                for ng_name in data_from.node_groups:
-                                    if _matches_query(blend_path, ng_name, "NODETREE", query_lower):
-                                        matches.append({
-                                            "name": ng_name,
-                                            "type": "NODETREE",
-                                            "library": lib.name,
-                                            "file": f,
-                                        })
-                            # Check objects.
-                            if not asset_type or asset_type == "OBJECT":
-                                for obj_name in data_from.objects:
-                                    if _matches_query(blend_path, obj_name, "OBJECT", query_lower):
-                                        matches.append({
-                                            "name": obj_name,
-                                            "type": "OBJECT",
-                                            "library": lib.name,
-                                            "file": f,
-                                        })
-                            # Check worlds.
-                            if not asset_type or asset_type == "WORLD":
-                                for world_name in data_from.worlds:
-                                    if _matches_query(blend_path, world_name, "WORLD", query_lower):
-                                        matches.append({
-                                            "name": world_name,
-                                            "type": "WORLD",
-                                            "library": lib.name,
-                                            "file": f,
-                                        })
-                            # Check collections.
-                            if not asset_type or asset_type == "COLLECTION":
-                                for col_name in data_from.collections:
-                                    if _matches_query(blend_path, col_name, "COLLECTION", query_lower):
-                                        matches.append({
-                                            "name": col_name,
-                                            "type": "COLLECTION",
-                                            "library": lib.name,
-                                            "file": f,
-                                        })
-                            # Check actions.
-                            if not asset_type or asset_type == "ACTION":
-                                for act_name in data_from.actions:
-                                    if _matches_query(blend_path, act_name, "ACTION", query_lower):
-                                        matches.append({
-                                            "name": act_name,
-                                            "type": "ACTION",
-                                            "library": lib.name,
-                                            "file": f,
-                                        })
+                        with _blmcp_load_assets_only(bpy, blend_path) as (data_from, _data_to):
+                            listed = {kind: list(getattr(data_from, attr)) for kind, attr in _BLMCP_ASSET_ATTR.items()}
+                        for kind in ("MATERIAL", "NODETREE", "OBJECT", "WORLD", "COLLECTION", "ACTION"):
+                            if asset_type and asset_type != kind:
+                                continue
+                            for asset_name in listed[kind]:
+                                if time.monotonic() > deadline:
+                                    cut_short = True
+                                    break
+                                if _matches_query(blend_path, asset_name, kind, query_lower):
+                                    matches.append({
+                                        "name": asset_name,
+                                        "type": kind,
+                                        "library": lib.name,
+                                        "file": f,
+                                    })
                     except Exception:
                         continue  # Skip files that can't be opened.
 
@@ -173,8 +140,14 @@ def main(params: Params) -> Result:
             total_found=0,
         )
 
+    status = "ok"
+    if cut_short:
+        # No separate note field exists: the status line (still starting with "ok") carries it.
+        status = ("ok: the search was cut short after {:g} s (this library has no index yet, so each asset is "
+                  "opened to be read); the matches are incomplete. Once the index is built the search is "
+                  "complete and fast; ask again in a few minutes".format(_BLMCP_SEARCH_BUDGET_S))
     return Result(
-        status="ok",
+        status=status,
         query=query,
         matches=matches[:20],
         total_found=len(matches),
@@ -188,50 +161,37 @@ def _matches_query(blend_path: str, asset_name: str, asset_type: str, query_lowe
         return True
 
     # Slower path: inspect asset_data for tags and description.
+    attr = _BLMCP_ASSET_ATTR.get(asset_type)
+    if not attr:
+        return False
     try:
         import bpy  # pylint: disable=import-error
 
         # Appended to be read, removed again at once: the open file is left as it was (#702).
         with _blmcp_remove_appended(bpy):
-            with bpy.data.libraries.load(blend_path) as (data_from, data_to):
-                # Load the specific datablock to inspect asset_data.
-                if asset_type == "MATERIAL":
-                    data_to.materials = [asset_name]
-                    datablock = data_to.materials[0]
-                elif asset_type == "NODETREE":
-                    data_to.node_groups = [asset_name]
-                    datablock = data_to.node_groups[0]
-                elif asset_type == "OBJECT":
-                    data_to.objects = [asset_name]
-                    datablock = data_to.objects[0]
-                elif asset_type == "WORLD":
-                    data_to.worlds = [asset_name]
-                    datablock = data_to.worlds[0]
-                elif asset_type == "COLLECTION":
-                    data_to.collections = [asset_name]
-                    datablock = data_to.collections[0]
-                elif asset_type == "ACTION":
-                    data_to.actions = [asset_name]
-                    datablock = data_to.actions[0]
-                else:
-                    return False
+            datablock, asset_data = _blmcp_load_asset(bpy, blend_path, attr, asset_name)
+            if datablock is None or asset_data is None:
+                return False        # not there, or not an asset: its own description does not count (#706)
 
-            if datablock is None:
-                return False
-
-            # Check description.
-            if hasattr(datablock, "description") and datablock.description:
-                if query_lower in datablock.description.lower():
-                    return True
+            # Check description (the asset's, #706).
+            if query_lower in _blmcp_asset_description(datablock, asset_data).lower():
+                return True
 
             # Check tags.
-            if hasattr(datablock, "asset_data") and datablock.asset_data:
-                if hasattr(datablock.asset_data, "tags"):
-                    for tag in datablock.asset_data.tags:
-                        if query_lower in tag.name.lower():
-                            return True
+            if asset_data is not None and hasattr(asset_data, "tags"):
+                for tag in asset_data.tags:
+                    if query_lower in tag.name.lower():
+                        return True
 
     except Exception:
         pass
 
     return False
+
+
+def _blmcp_load_assets_only(bpy, blend_path: str):
+    """``bpy.data.libraries.load`` that lists only the assets of the file (the other datablocks are not listed)."""
+    try:
+        return bpy.data.libraries.load(blend_path, assets_only=True)
+    except TypeError:
+        return bpy.data.libraries.load(blend_path)

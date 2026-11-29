@@ -357,6 +357,17 @@ class TestTranslateThereAndBack(_Case):
         self.assertEqual(line.font, INTER)
         self.assertTrue([w for w in self.words() if w.get("bfacw_caption")["line"] == line.name])
 
+    def test_a_long_japanese_translation_in_a_word_by_word_style_is_broken_to_fit(self):
+        line = self.make("WORD_HIGHLIGHT")
+        chars = int(line.get("bfacw_caption")["chars"])
+        self.ops.set_caption_text(self.scene, line, (JA + ZH) * 2)
+        parts = line.text.split("\n")
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(GL.units(x) <= chars for x in parts), parts)
+        self.assertEqual("".join(parts), (JA + ZH) * 2)
+        self.ops.set_caption_text(self.scene, line, "One line of English words that stays one line")
+        self.assertNotIn("\n", line.text.strip())
+
     def test_a_font_the_artist_chose_or_put_on_by_hand_is_never_touched(self):
         line = self.make("CLEAN")
         hand = SimpleNamespace(filepath="//hand.ttf", name="Hand")

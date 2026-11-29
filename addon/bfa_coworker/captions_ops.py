@@ -2380,7 +2380,7 @@ def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[st
     key = tag.get("style") or ""
     style = cap.STYLES.get(key, cap.STYLES["CLEAN"])
     if style["highlight"]:      # one line: the word strips are placed along it
-        new = " ".join(text.split())
+        new = "\n".join(cap.srt_lines(" ".join(text.split()), int(tag.get("chars") or 36)))      # a long unspaced line is broken between characters (#717)
     else:
         new = "\n".join(cap.layout_lines(text.split(), int(tag.get("chars") or 36), int(tag.get("lines") or 2),
                                          force=True) or [text])

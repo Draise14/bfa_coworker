@@ -78,6 +78,7 @@ import contextlib
 import math
 import os
 import tempfile
+import time
 from typing import Any, Callable
 
 import bpy  # pylint: disable=import-error
@@ -88,6 +89,7 @@ from .. import short_plan
 from . import cut_plan, icons, silences
 from .scene import poll as _sequencer_poll, sequencer_scene
 from .spec import OperatorSpec, Param, Place, agent_line
+from ..wand_progress import WandProgress
 
 CATEGORY = "Coworker"
 PANEL = "Video"
@@ -946,7 +948,17 @@ def _content_end(strips: Any) -> int:
 
 def _sped(scene: Any, cuts: list[tuple], speed: Any, update_end: bool) -> dict[str, Any]:
     """Speed Up's answer for ``remove_silences``: :func:`speed_up` and the report line."""
-    out = speed_up(scene, cuts, float(speed), update_end, "Remove Silences")
+    steps = _sped_steps(scene, cuts, speed, update_end)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+
+
+def _sped_steps(scene: Any, cuts: list[tuple], speed: Any, update_end: bool, slice_s: float | None = None):
+    """:func:`_sped` as a generator (:func:`speed_up_steps`'s steps); the answer is its ``StopIteration.value``."""
+    out = yield from speed_up_steps(scene, cuts, float(speed), update_end, "Remove Silences", slice_s)
     if out["status"] != "ok":
         return out
     message = "Sped up {:d} silence{:s} {:g}x ({:s} now plays in {:s}, {:s} saved)".format(
@@ -979,7 +991,7 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
                     update_end: bool = True, context: Any = None, report_progress: bool = True,
                     frame_range: tuple[int, int] | None = None, mode: str = "CUT",
                     speed: float = DEFAULT_SPEED, max_share: float | None = None,
-                    min_keep_s: float = 0.0) -> dict[str, Any]:
+                    min_keep_s: float = 0.0, deferred: float | None = None) -> dict[str, Any]:
     """Remove the silences of *names* (or of the selected strips) from the whole edit (#539), or with
     *mode* ``"SPEED"`` play them *speed* times faster instead (#542: 2, 4 or 8; the gaps always close).
 
@@ -994,6 +1006,10 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
 
     *max_share* (#692): with *frame_range*, the most of the range (0 to 1) that may go, and *min_keep_s* the
     least that must stay; asking for more answers ``status`` ``too_much`` and changes nothing.
+
+    *deferred* (#694): with Speed Up, do not change the edit now: answer ``status`` ``deferred`` with ``steps`` (a
+    generator that does the work about *deferred* seconds at a time, so a timer can give the window back and count) and
+    ``finish`` (called with the generator's answer: the answer this function gives without *deferred*).
     """
     editor = scene.sequence_editor
     if editor is None:
@@ -1042,10 +1058,14 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
             "or a shorter minimum silence".format("speed up" if fast else "remove", settings[0], settings[1],
                                                   ", in every sound at once" if len(sounds) > 1 else "") + tail))
     if fast:
-        sped = _sped(scene, cuts, speed, update_end)
-        if tail and sped.get("message"):
-            sped["message"] += tail
-        return dict(base, **sped)
+        def finish(sped: dict[str, Any]) -> dict[str, Any]:
+            if tail and sped.get("message"):
+                sped["message"] += tail
+            return dict(base, **sped)
+        if deferred is not None:
+            return dict(base, status="deferred", steps=_sped_steps(scene, cuts, speed, update_end, float(deferred)),
+                        finish=finish, cuts=len(cuts), message="")
+        return finish(_sped(scene, cuts, speed, update_end))
     out = apply_cuts(scene, cuts, ripple, update_end, "Remove Silences")
     if out["status"] != "ok":
         return dict(base, **out)
@@ -1131,10 +1151,25 @@ def apply_cuts(scene: Any, cuts: list[tuple], ripple: bool = True, update_end: b
 def _split_member(strips: Any, strip: Any, frames: list[tuple]) -> list[tuple]:
     """Split *strip* at the edges of *frames* (nothing is removed): ``[(piece, fast)]`` in time order,
     *fast* for the pieces inside the frames."""
+    steps = _split_member_steps(strips, strip, frames)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+
+
+def _split_member_steps(strips: Any, strip: Any, frames: list[tuple], slice_s: float | None = None):
+    """:func:`_split_member` as a generator: it yields ``(ranges done, ranges)`` after about *slice_s* seconds of work
+    (never, with ``None``), so a timer can give the window back (#694); the pieces are its ``StopIteration.value``."""
     from .prefetch import stop_prefetch
     stop_prefetch(strip)
     piece, out = strip, []
-    for first, end in frames:
+    began = time.monotonic()
+    for number, (first, end) in enumerate(frames, 1):
+        if slice_s is not None and time.monotonic() - began >= slice_s:
+            yield number - 1, len(frames)
+            began = time.monotonic()
         if piece is None:
             break
         left, right = _left(piece), _right(piece)
@@ -1236,43 +1271,71 @@ def _retime_ready(scene: Any, strip: Any) -> str:
 
 
 def _retime_pieces(scene: Any, jobs: list[tuple], factor: float) -> None:
+    """Play each ``(strip, frames)`` of *jobs* *factor* times faster (all at once: :func:`_retime_steps` without a
+    time slice)."""
+    for _progress in _retime_steps(scene, jobs, factor):
+        pass
+
+
+def _retime_steps(scene: Any, jobs: list[tuple], factor: float, slice_s: float | None = None):
     """Play each ``(strip, frames)`` of *jobs* *factor* times faster with the Sequencer's retiming (Blender 5.2:
     ``Strip.retiming_keys`` and ``sequencer.retiming_segment_speed_set``, which keeps a sound's pitch), then
     set its length to *frames* so every track agrees on where the piece ends.  The selection and the active
-    strip are put back."""
+    strip are put back.
+
+    A generator: after about *slice_s* seconds of work it yields ``(pieces done, pieces)`` and the retiming's borrowed
+    context (a Sequencer area, the selection) is given back first, so a timer can let the window repaint between two
+    steps (#694); with ``None`` it works through all the pieces in one step."""
     if not jobs:
         return
     editor = scene.sequence_editor
-    strips = list(editor.strips_all)
-    chosen = {s.as_pointer(): bool(s.select) for s in strips}
-    active = editor.active_strip
-    try:
-        with _retiming_context(scene):
+    done = 0
+    while done < len(jobs):
+        strips = list(editor.strips_all)
+        chosen = {s.as_pointer(): bool(s.select) for s in strips}
+        active = editor.active_strip
+        began = time.monotonic()
+        try:
+            with _retiming_context(scene):
+                for strip in strips:
+                    strip.select = False
+                while done < len(jobs) and (slice_s is None or time.monotonic() - began < slice_s):
+                    strip, frames = jobs[done]
+                    done += 1
+                    left = _left(strip)
+                    if frames >= _right(strip) - left:
+                        continue
+                    strip.select = True
+                    editor.active_strip = strip
+                    strip.retiming_keys.add(timeline_frame=left)
+                    result = bpy.ops.sequencer.retiming_segment_speed_set(speed=100.0 * factor)
+                    strip.select = False
+                    if "FINISHED" not in result:
+                        raise RuntimeError("the retiming of {!r} did not run".format(strip.name))
+                    strip[SPED_TAG] = float(factor)
+                    if _right(strip) != left + frames:
+                        strip.right_handle = left + frames
+        finally:                                # the retiming borrowed the selection: back as it was, whatever happened
             for strip in strips:
-                strip.select = False
-            for strip, frames in jobs:
-                left = _left(strip)
-                if frames >= _right(strip) - left:
-                    continue
-                strip.select = True
-                editor.active_strip = strip
-                strip.retiming_keys.add(timeline_frame=left)
-                result = bpy.ops.sequencer.retiming_segment_speed_set(speed=100.0 * factor)
-                strip.select = False
-                if "FINISHED" not in result:
-                    raise RuntimeError("the retiming of {!r} did not run".format(strip.name))
-                strip[SPED_TAG] = float(factor)
-                if _right(strip) != left + frames:
-                    strip.right_handle = left + frames
-    finally:                                    # the retiming borrowed the selection: back as it was, whatever happened
-        for strip in strips:
-            strip.select = chosen.get(strip.as_pointer(), False)
-        if active is not None:
-            editor.active_strip = active
+                strip.select = chosen.get(strip.as_pointer(), False)
+            if active is not None:
+                editor.active_strip = active
+        yield done, len(jobs)
 
 
 def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: bool = True,
              what: str = "Remove Silences") -> dict[str, Any]:
+    """:func:`speed_up_steps` in one go: the window is held until it is over (the agent's tool, Make Short, tests)."""
+    steps = speed_up_steps(scene, ranges, factor, update_end, what)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+
+
+def speed_up_steps(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: bool = True,
+                   what: str = "Remove Silences", slice_s: float | None = None):
     """Play the timeline frames *ranges* (``[(first, end)]``) *factor* times faster in every strip at the
     level the artist is looking at, and close up behind them (#542).  Same plan as :func:`apply_cuts`
     (picture and sound together, every other track in step, locked / retimed / scene / meta / effect strips
@@ -1281,7 +1344,12 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
     colour, an adjustment strip) instead of removed.  Captions are not cut in pieces: each is trimmed to its
     new length (one left too short to read goes).  No undo step of its own.
 
-    ``status``: ``ok``, ``nothing``, ``refused`` or ``error`` (``changed``: press Ctrl+Z)."""
+    ``status``: ``ok``, ``nothing``, ``refused`` or ``error`` (``changed``: press Ctrl+Z).
+
+    A generator (#694): it yields ``(what it is doing, pieces done, pieces)`` about every *slice_s* seconds of work (with
+    ``None``, only between its parts), so a timer can give the window back between two steps and the line can count;
+    the answer above is its ``StopIteration.value``.  Esc cannot undo half of it, so the caller must not stop driving
+    it: it runs to its end."""
     editor = scene.sequence_editor
     if editor is None or not ranges:
         return {"status": "nothing", "message": "Nothing to speed up", "refused": []}
@@ -1310,7 +1378,17 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
     trimmed = [n for n in the_plan["trim"] if n in by_name and by_name[n].type == "TEXT" and _unedited(by_name[n])]
     chosen = {s.as_pointer(): bool(s.select) for s in every}
     try:
-        members = {name: _split_member(strips, by_name[name], touched) for name, touched in the_plan["cut"].items()}
+        yield "cutting at the silences", 0, len(ranges)
+        members = {}
+        for name, touched in the_plan["cut"].items():
+            cutting = _split_member_steps(strips, by_name[name], touched, slice_s)
+            while True:
+                try:
+                    done_ranges, all_ranges = next(cutting)
+                    yield "cutting at the silences", done_ranges, all_ranges
+                except StopIteration as stop:
+                    members[name] = stop.value
+                    break
         dropped = _drop(scene, strips, [by_name[n] for n in the_plan["drop"]])
         retime, short = [], []
         for pieces in members.values():
@@ -1320,9 +1398,15 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
                 left, right = _left(piece), _right(piece)
                 frames = max(1, _at(smap, right) - _at(smap, left))
                 (retime if piece.type in ("MOVIE", "SOUND") else short).append((piece, min(frames, right - left)))
-        _retime_pieces(scene, retime, factor)
+        yield "speeding up", 0, len(retime)
+        if slice_s is None:                             # all at once
+            _retime_pieces(scene, retime, factor)
+        else:
+            for done_pieces, all_pieces in _retime_steps(scene, retime, factor, slice_s):
+                yield "speeding up", done_pieces, all_pieces
         for piece, frames in short:                     # a still, a colour, an adjustment strip: no time inside
             piece.right_handle = _left(piece) + frames
+        yield "closing up the gaps", 0, 0
         _ripple(strips, smap, the_plan["trim"])
         pieces_by_name = {n: [p for p, _fast in ps] for n, ps in members.items()}
         new_names = _rename(editor, pieces_by_name)
@@ -1549,19 +1633,171 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
                 len(quiet), "" if len(quiet) == 1 else "s"), icon="ERROR")
 
     def execute(self, context):
+        if _SPEED["steps"] is not None:
+            self.report({"WARNING"}, "Speed Up is already running ({:s})".format(_SPEED_PROGRESS.line() or "starting"))
+            return {"CANCELLED"}
+        window = getattr(context, "window", None)
         out = remove_silences(_scene(context), self._settings(), None, self.ripple, self.update_scene_end,
-                              context=context, mode=self.mode, speed=float(self.speed))
+                              context=context, mode=self.mode, speed=float(self.speed),
+                              deferred=SPEED_SLICE_S if window is not None else None)
         for text in out.get("problems", []) + out.get("notes", []):
             self.report({"WARNING"}, text)
-        status = out["status"]
-        if status == "ok":
-            self.report({"INFO"}, out["message"])
-            return {"FINISHED"}
-        if status == "nothing":
-            self.report({"INFO"} if out.get("listened") else {"WARNING"}, out["message"])
+        if out["status"] == "deferred":
+            # hundreds of pieces take a minute: a timer does them a few at a time (the window repaints and the line
+            # counts), and the one undo step is pushed at the end; with no window it all happens here
+            if _start_speed_run(out):
+                return {"CANCELLED"}          # nothing is changed yet: no undo step now
+            out = _finish_speed_run(out["finish"], _drain(out["steps"]))
+        return _report_silences(self.report, out)
+
+
+def _report_silences(report: Callable, out: dict[str, Any]) -> set[str]:
+    """The report line of a Remove Silences answer, and what the operator returns."""
+    status = out["status"]
+    if status == "ok":
+        report({"INFO"}, out["message"])
+        return {"FINISHED"}
+    if status == "nothing":
+        report({"INFO"} if out.get("listened") else {"WARNING"}, out["message"])
+        return {"CANCELLED"}
+    report({"ERROR"}, out["message"])
+    return {"FINISHED"} if out.get("changed") else {"CANCELLED"}
+
+
+# -- Speed Up in steps (#694) ------------------------------------------------------------
+
+SPEED_SLICE_S = 0.1          # how long Speed Up works between two redraws
+# The line the status bar and the Video panel show while it runs ("Speed Up: piece 120 of 469, 3 s.").  No Esc to undo
+# what is done: half a speed-up is an edit out of step, and Esc is refused with a line that says so.
+_SPEED_PROGRESS = WandProgress("Speed Up", "Esc cannot stop it half-way.", video_panel=True)
+_SPEED: dict[str, Any] = {"steps": None, "finish": None, "out": None, "touched": False}
+
+
+def _drain(steps: Any) -> dict[str, Any]:
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            return stop.value
+
+
+def _finish_speed_run(finish: Callable, sped: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a finished (or failed) speed-up: with its one undo step when it changed the edit."""
+    out = finish(sped)
+    if out["status"] == "ok" or out.get("changed"):
+        _push_undo("Speed Up Silences")
+    return out
+
+
+def _start_speed_run(out: dict[str, Any]) -> bool:
+    """Hand the steps of a deferred Speed Up to the modal operator that drives them; ``False`` when it did not start
+    (no window): the caller does the work itself."""
+    _SPEED.update(steps=out["steps"], finish=out["finish"], out=None, touched=False)
+    _SPEED_PROGRESS.begin("starting")
+    try:
+        started = "RUNNING_MODAL" in bpy.ops.bfacw.speed_up_run("INVOKE_DEFAULT")
+    except RuntimeError:
+        started = False
+    if not started:
+        _SPEED.update(steps=None, finish=None)
+        _SPEED_PROGRESS.reset()
+    return started
+
+
+def _speed_line(what: str, done: int, total: int) -> str:
+    if what == "speeding up" and total:
+        return "piece {:d} of {:d}".format(min(done + 1, total), total)
+    if what == "cutting at the silences" and total:
+        return "cutting at silence {:d} of {:d}".format(min(done + 1, total), total)
+    return what
+
+
+# Events a Speed Up that is changing the edit lets through: the clock and the mouse moving (every key and click is held,
+# so nothing can touch the strips while some of them are split and some are not).
+_SPEED_PASS = frozenset({"TIMER", "MOUSEMOVE", "INBETWEEN_MOUSEMOVE", "WINDOW_DEACTIVATE", "NONE"})
+
+
+class BFACW_OT_speed_up_run(Operator):
+    """Speed Up, a few pieces at a time: the window repaints and the status bar counts (keys and clicks wait until it is done)"""
+    bl_idname = "bfacw.speed_up_run"
+    bl_label = "Speed Up"
+    bl_description = agent_line(__doc__)
+    bl_options = {"INTERNAL"}
+
+    _timer = None
+    _told = False
+
+    def invoke(self, context, _event):
+        if _SPEED["steps"] is None or context.window is None:
             return {"CANCELLED"}
-        self.report({"ERROR"}, out["message"])
-        return {"FINISHED"} if out.get("changed") else {"CANCELLED"}
+        wm = context.window_manager
+        self._timer = wm.event_timer_add(0.02, window=context.window)
+        wm.modal_handler_add(self)
+        _SPEED_PROGRESS.step("starting")
+        _SPEED_PROGRESS.refresh()
+        return {"RUNNING_MODAL"}
+
+    def _end(self, context) -> None:
+        if self._timer is not None:
+            context.window_manager.event_timer_remove(self._timer)
+            self._timer = None
+
+    def modal(self, context, event):
+        if _SPEED["steps"] is None:                  # a file was loaded: the job was dropped
+            self._end(context)
+            return {"CANCELLED"}
+        if event.type != "TIMER":
+            if event.type == "ESC" and event.value == "PRESS" and not self._told:
+                self._told = True                    # said once per press of Esc, not once per repeat
+                self.report({"WARNING"}, "Speed Up cannot stop half-way (the edit would be out of step): it ends in a few "
+                                         "seconds, and Ctrl+Z takes it all back")
+            if event.type == "ESC" and event.value != "PRESS":
+                self._told = False
+            return {"PASS_THROUGH"} if event.type in _SPEED_PASS else {"RUNNING_MODAL"}
+        steps = _SPEED["steps"]
+        try:
+            what, done, total = next(steps)
+        except StopIteration as stop:
+            finish = _SPEED["finish"]
+            _SPEED.update(steps=None, finish=None)
+            self._end(context)
+            out = _finish_speed_run(finish, stop.value)
+            _SPEED_PROGRESS.finish("done in {elapsed}" if out["status"] == "ok" else "stopped after {elapsed}: " + (
+                "the edit may be out of step, Ctrl+Z takes it back" if out.get("changed") else "nothing was changed"))
+            result = _report_silences(self.report, out)
+            return {"FINISHED"} if result == {"FINISHED"} else {"CANCELLED"}
+        except Exception as ex:  # pylint: disable=broad-exception-caught
+            touched = _SPEED["touched"]
+            _SPEED.update(steps=None, finish=None)
+            self._end(context)
+            if touched:
+                _push_undo("Speed Up Silences")
+            _SPEED_PROGRESS.finish("stopped after {elapsed}: " + ("the edit may be out of step, Ctrl+Z takes it back"
+                                                                  if touched else "nothing was changed"))
+            self.report({"ERROR"}, "Speed Up stopped ({!s}){:s}".format(ex, ": press Ctrl+Z once to get the edit back"
+                                                                        if touched else ": nothing was changed"))
+            return {"FINISHED"} if touched else {"CANCELLED"}
+        _SPEED["touched"] = True                     # the first step is past the plan: the edit may have changed
+        _SPEED_PROGRESS.step(_speed_line(what, done, total), since_start=True)
+        _SPEED_PROGRESS.refresh()
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        self._end(context)
+
+
+@getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda fn: fn)
+def _speed_on_load(*_args) -> None:
+    """Before another file replaces this one: the steps are closed (the strips are still there to put the selection
+    back) and forgotten, so nothing of this file is done to the next."""
+    steps = _SPEED["steps"]
+    _SPEED.update(steps=None, finish=None)
+    if steps is not None:
+        try:
+            steps.close()
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    _SPEED_PROGRESS.reset()
 
 
 # -- the agent tool (#539) -----------------------------------------------------------
@@ -1762,6 +1998,39 @@ class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
             entry.draw(col, as_icon=False)
 
 
+class BFACW_PT_wand_progress(Panel):  # type: ignore[misc]
+    """The progress line of a wand that runs now and has no panel of its own (Make Chapters, Follow Subject, Speed Up):
+    the same text the status bar shows (#694), wrapped so its numbers are never cut off.  Shown only while one runs, in
+    the Coworker tab of the sidebar (Blender and Bforartists: the toolshelf of Bforartists is too narrow for text)."""
+
+    bl_label = "Working"
+    bl_idname = "BFACW_PT_wand_progress"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = CATEGORY
+    bl_order = 0
+
+    @classmethod
+    def poll(cls, context):
+        from .. import wand_progress
+        return getattr(context.space_data, "view_type", "") in VIEWS and bool(wand_progress.video_panel_lines())
+
+    def draw_header(self, _context):
+        from ..shared import icon as safe_icon
+        self.layout.label(icon=safe_icon("SORTTIME"))
+
+    def draw(self, context):
+        import textwrap
+        from .. import wand_progress
+        region = getattr(context, "region", None)
+        width = max(16, int((region.width - 64) / 7)) if region else 40
+        col = self.layout.column(align=True)
+        col.scale_y = 0.85
+        for text in wand_progress.video_panel_lines():
+            for line in textwrap.wrap(text, width) or [""]:
+                col.label(text=line)
+
+
 def _draw_strip_menu(self: Any, context: Any) -> None:
     space = context.space_data
     if getattr(space, "view_type", "SEQUENCER") not in VIEWS:
@@ -1795,7 +2064,11 @@ _HOOKED: list[tuple[Any, Callable]] = []
 
 
 def register() -> None:
-    classes = [COWORKER_OT_sequencer_remove_silences, COWORKER_PT_sequencer_sidebar]
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    if handlers is not None and _speed_on_load not in handlers:
+        handlers.append(_speed_on_load)
+    classes = [COWORKER_OT_sequencer_remove_silences, BFACW_OT_speed_up_run, COWORKER_PT_sequencer_sidebar,
+               BFACW_PT_wand_progress]
     if _has_toolshelf_tabs():               # Bforartists only: Blender refuses a TOOLS category
         classes.append(COWORKER_PT_sequencer_toolshelf)
     for cls in classes:
@@ -1810,6 +2083,10 @@ def register() -> None:
 
 
 def unregister() -> None:
+    handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
+    while handlers is not None and _speed_on_load in handlers:
+        handlers.remove(_speed_on_load)
+    _speed_on_load()
     for menu, fn in _HOOKED:
         try:
             menu.remove(fn)

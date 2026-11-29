@@ -249,7 +249,7 @@ class TestFollowSubjectSamplesWhatTheSceneShows(unittest.TestCase):
     def test_the_samples_stay_inside_the_scene_range_and_the_strips_visible_range(self):
         got = {}
         _REF = RS._REFRAME
-        _REF.render_samples = lambda strip, wanted, outdir: got.setdefault("wanted", list(wanted)) and [(f, "p%d" % f) for f in wanted]
+        _REF.iter_render_samples = lambda strip, wanted, outdir: iter(got.setdefault("wanted", list(wanted)) and [(f, "p%d" % f) for f in wanted])
         strip = SimpleNamespace(name="m", left_handle=1, right_handle=160000)
         with mock.patch.object(RS.rs, "_grid", lambda path: [[0.0]]):
             job = RS.rs._moments(strip, self._scene(5000, 5399), "out", 8)       # pylint: disable=protected-access
@@ -260,7 +260,7 @@ class TestFollowSubjectSamplesWhatTheSceneShows(unittest.TestCase):
 
     def test_an_ordinary_scene_with_end_250_samples_the_whole_strip(self):
         got = {}
-        RS._REFRAME.render_samples = lambda strip, wanted, outdir: got.setdefault("wanted", list(wanted)) and [(f, "p%d" % f) for f in wanted]
+        RS._REFRAME.iter_render_samples = lambda strip, wanted, outdir: iter(got.setdefault("wanted", list(wanted)) and [(f, "p%d" % f) for f in wanted])
         strip = SimpleNamespace(name="m", left_handle=1, right_handle=160000)
         with mock.patch.object(RS.rs, "_grid", lambda path: [[0.0]]):
             job = RS.rs._moments(strip, self._scene(1, 250, short=False), "out", 8)       # pylint: disable=protected-access

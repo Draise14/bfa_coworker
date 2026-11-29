@@ -224,6 +224,17 @@ class RanSteps:
         return last[2] if fingerprint_now() == last[1] else ""
 
 
+HELD_REFUSE = 3         # held-back repeats of one step in a row, then the next is refused (#682)
+
+
+def held_back(result: Any) -> bool:
+    """*result* (a tool's answer, the bridge's dict or its JSON text) is the "this already ran" answer (#682)."""
+    if isinstance(result, dict):
+        inner = result.get("result")
+        return isinstance(inner, dict) and "already_ran" in inner
+    return isinstance(result, str) and '"already_ran"' in result[:80]
+
+
 def already_ran(tool: str, said: str, counts: str) -> dict[str, object]:
     """The answer for a step that ran just before (#682); nothing was run."""
     return {"status": "ok", "result": {"already_ran": (
@@ -249,6 +260,8 @@ class LoopGuard:
         # key -> {job id -> (what its last status poll said, polls in a row that said it)} (#591)
         self._polls: dict[str, dict[str, tuple[str, int]]] = {}
         self.ran = RanSteps(clock)      # the model's last step that ran and said nothing (#682)
+        # key -> {a call's signature -> how many times in a row it was held back as "already ran"} (#682)
+        self._held: dict[str, dict[str, int]] = {}
 
     def new_turn(self, key: str | None = None) -> None:
         """A new turn: every count starts again (only *key*'s when given)."""
@@ -257,6 +270,10 @@ class LoopGuard:
         else:
             self.ran.forget(key)
         with self._lock:
+            if key is None:
+                self._held.clear()
+            else:
+                self._held.pop(key, None)
             if key is None:
                 self._counts.clear()
                 self._last.clear()
@@ -270,7 +287,20 @@ class LoopGuard:
 
     def note_result(self, tool: str, args: Any, result: Any, key: str = "") -> None:
         """How a call ended (#527): a render that failed makes the next render with the same
-        input but another file name a repeat.  Other tools and answers change nothing."""
+        input but another file name a repeat.  Other tools and answers change nothing.
+
+        A repeat held back as "already ran" (#682) is no new call: it doesn't count toward the 3rd call's card
+        (nothing ran, so the card would ask about nothing); it is counted on its own, and the call after
+        :data:`HELD_REFUSE` of them in a row is refused by :meth:`check`."""
+        if held_back(result):
+            sig = signature(str(tool or ""), args)
+            with self._lock:
+                counts = self._counts.get(key, {})
+                if sig in counts:
+                    counts[sig] = (counts[sig][0], max(0, counts[sig][1] - 1))
+                per = self._held.setdefault(key, {})
+                per[sig] = per.get(sig, 0) + 1
+            return
         if _is_exempt(str(tool or "")):
             self._note_poll(args, result, key)
             return
@@ -307,6 +337,18 @@ class LoopGuard:
         with self._lock:
             return self._polls.get(key, {}).get(job_id, ("", 0))[1]
 
+    def hold(self, tool: str, args: Any, key: str = "") -> tuple[bool, int]:
+        """The bridge holds a repeat back as "already ran" (#682; External Agent / Harness): ``(refuse, nth)``.
+        Counted like :meth:`note_result` counts it for the local loop; after :data:`HELD_REFUSE` in a row
+        the next one is refused instead."""
+        sig = signature(str(tool or ""), args)
+        with self._lock:
+            per = self._held.setdefault(key, {})
+            if per.get(sig, 0) >= HELD_REFUSE:
+                return True, per[sig] + 1
+            per[sig] = per.get(sig, 0) + 1
+            return False, per[sig]
+
     def check(self, tool: str, args: Any, key: str = "") -> tuple[str, int]:
         """Count this call: ``(verdict, nth)``, *verdict* one of RUN / ASK / REFUSE."""
         tool = str(tool or "")
@@ -318,6 +360,9 @@ class LoopGuard:
         sig = signature(tool, {"input": args, "context": context} if context else args)
         ident = _render_identity(tool, args)
         with self._lock:
+            held = self._held.get(key, {}).get(sig, 0)
+            if held >= HELD_REFUSE:
+                return REFUSE, held + 1
             now = self._clock()
             if self.idle_reset > 0 and now - self._last.get(key, now) > self.idle_reset:
                 self._counts.pop(key, None)

@@ -96,9 +96,18 @@ PLAN_SAFE_TOOLS: frozenset[str] = frozenset({
 # Looking tools that reach the internet.  They ask where they asked before (``read_web_page`` always; the
 # Poly Haven two don't in our own loop, but do through an External Agent): never loosened (#694).
 WEB_READ_TOOLS: frozenset[str] = frozenset({"read_web_page", "search_polyhaven_assets", "get_polyhaven_status"})
-# The tools that never ask an approval card (#694): the ones that only look, minus the web reads.
-# ``tests/test_tool_cards_694.py`` walks every tool and pins this against each tool's declaration.
-NO_CARD_TOOLS: frozenset[str] = PLAN_SAFE_TOOLS - WEB_READ_TOOLS
+# Looking tools whose answer is a picture of the whole Blender window (any editor, scripts, file paths,
+# Preferences): through an External Agent it goes to the agent's own cloud model, so the card stays.
+SENDS_PICTURE: frozenset[str] = frozenset({"get_screenshot_of_window_as_image", "get_screenshot_of_area_as_image"})
+# Declared read-only, but not quite: on a library with no index ``get_asset_tags`` appends the asset into the
+# open file and does not remove it, ``search_assets`` / ``list_asset_catalogs`` can start a background Blender
+# to build the index (and ``search_assets``' fallback appends blocks).  The card stays through an External Agent.
+NOT_QUITE_READ_ONLY: frozenset[str] = frozenset({"get_asset_tags", "search_assets", "list_asset_catalogs"})
+# The tools that need no approval card through an External Agent (#694): the ones that only look, minus the web
+# reads, the pictures of the window and the not-quite-read-only ones.  (``get_node_tree_as_code`` makes and removes
+# a scratch node group: it stays card-free.)  Our own loop asks "unless on PLAN_SAFE_TOOLS" and is unchanged by
+# these three sets.  ``tests/test_tool_cards_694.py`` walks every tool and pins this against each declaration.
+NO_CARD_TOOLS: frozenset[str] = PLAN_SAFE_TOOLS - WEB_READ_TOOLS - SENDS_PICTURE - NOT_QUITE_READ_ONLY
 PLAN_NOTE = ("[Plan mode] Don't change the Blender scene or any file. Look at what you need (scene, docs), "
              "then write a short step plan for this request with the update_plan tool (3-8 concrete steps), "
              "and reply with a one-paragraph summary. Don't carry the plan out: that comes later.")

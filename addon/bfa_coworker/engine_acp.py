@@ -14,7 +14,8 @@ local turn (:mod:`chat_state`), so the panel and the GPU chat draw it the same:
 text, thinking, Workshop rows, plan, Stop, Queue.
 
 Permissions (Agent 5): Coworker's own tools run (in Blender, with a
-checkpoint to revert to) unless *ask_coworker_tools* is on.  The agent's own
+checkpoint to revert to) unless *ask_coworker_tools* is on, and even then the tools that only look
+run without a card (:data:`engine.NO_CARD_TOOLS`; not screenshots, web reads or the asset tools, #694).  The agent's own
 tools (its shell, file edits) are refused while *only_coworker_tools* is on;
 otherwise you're asked in the chat (:mod:`approvals`): Allow once, Always (for
 this session) or Deny.
@@ -76,7 +77,7 @@ class AcpEngine:
         self.bus = EventBus()
         self.applier = ChatStateApplier(state)
         self.approvals = Approvals()            # the agent's "may I?" questions (Agent 5)
-        self.ask_coworker_tools = False         # on: ask before Coworker's tools too (approval Ask)
+        self.ask_coworker_tools = False         # on: ask before Coworker's tools too (approval Strict), except the tools that only look
         self.never_ask = False                  # approval Auto (#240): allow without asking
         self.client: AcpClient | None = None
         self.session_id = ""

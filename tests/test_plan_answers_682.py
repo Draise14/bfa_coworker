@@ -66,7 +66,8 @@ def _bpy(approval="AUTO", engine="LOCAL_LLM"):
     prefs = types.SimpleNamespace(approval_mode=approval, operating_mode=engine)
     bpy.context = types.SimpleNamespace(preferences=types.SimpleNamespace(
         addons={_PKG: types.SimpleNamespace(preferences=prefs)}))
-    bpy.data = types.SimpleNamespace(objects=_Coll(), collections=_Coll(), materials=_Coll(), scenes=[])
+    bpy.data = types.SimpleNamespace(objects=_Coll(), collections=_Coll(), materials=_Coll(), node_groups=_Coll(),
+                                     scenes=_Coll(), images=_Coll(), worlds=_Coll())
     bpy.app = types.SimpleNamespace(is_job_running=lambda _kind: False, background=True, tempdir="")
     return bpy
 
@@ -76,7 +77,8 @@ TWO_MATS = "import bpy\nbpy.data.materials.add('Red')\nbpy.data.materials.add('B
 
 
 def _snap(**kinds):
-    return {key: dict(kinds.get(key, {})) for key in ("objects", "collections", "materials", "strips")}
+    return {key: dict(kinds.get(key, {})) for key in
+            ("objects", "collections", "materials", "node_groups", "scenes", "images", "worlds", "strips")}
 
 
 class TestStepEffects(unittest.TestCase):
@@ -105,7 +107,10 @@ class TestStepEffects(unittest.TestCase):
         same = _snap(objects={1: "Cube"})
         effects = fx.diff(same, same)
         self.assertFalse(effects.changed)
-        self.assertIn("Nothing was added, removed or renamed", fx.ran_text(effects))
+        text = fx.ran_text(effects)
+        self.assertIn("No object, collection, material, node group, scene, image, world or strip was added, "
+                      "removed or renamed (edits to existing things are not checked)", text)
+        self.assertNotIn("Nothing was added", text)         # false for kinds it doesn't track
 
     def test_the_ran_line_comes_first_then_one_short_hint(self):
         text = fx.ran_text(fx.diff(_snap(), _snap(objects={1: "Cube"})))
@@ -127,13 +132,42 @@ class TestStepEffects(unittest.TestCase):
     def test_snapshot_reads_names_and_uids(self):
         bpy = _bpy()
         bpy.data.objects.add("Cube")
-        scene = types.SimpleNamespace(name="Scene", sequence_editor=types.SimpleNamespace(
-            strips_all=[types.SimpleNamespace(name="Clip")]))
+        strip = types.SimpleNamespace(name="Clip", as_pointer=lambda: 4242)
+        scene = _Item(7, "Scene")
+        scene.sequence_editor = types.SimpleNamespace(strips_all=[strip])
         bpy.data.scenes.append(scene)
         with mock.patch.dict(sys.modules, {"bpy": bpy}):
             snap = fx.snapshot()
         self.assertEqual(list(snap["objects"].values()), ["Cube"])
         self.assertEqual(list(snap["strips"].values()), ["Clip"])
+
+
+    def test_the_cheap_kinds_are_told(self):
+        before = _snap()
+        after = _snap(node_groups={1: "Scatter"}, scenes={2: "Short"}, images={3: "Bake"}, worlds={4: "Sky"})
+        text = fx.describe(fx.diff(before, after))
+        self.assertIn("Added 1 node group (Scatter), 1 scene (Short), 1 image (Bake), 1 world (Sky).", text)
+        self.assertIn("The file now has 0 objects, 1 node group, 1 scene, 1 image, 1 world.", text)
+
+    def test_a_strip_rename_and_a_scene_rename(self):
+        bpy = _bpy()
+        strip = types.SimpleNamespace(name="Clip", as_pointer=lambda: 4242)
+        scene = _Item(7, "Scene")
+        scene.sequence_editor = types.SimpleNamespace(strips_all=[strip])
+        bpy.data.scenes.append(scene)
+        with mock.patch.dict(sys.modules, {"bpy": bpy}):
+            before = fx.snapshot()
+            strip.name = "Intro"
+            renamed_strip = fx.snapshot()
+            strip.name = "Clip"
+            scene.name = "Short"
+            renamed_scene = fx.snapshot()
+        one = fx.diff(before, renamed_strip)
+        self.assertEqual((one.added["strips"], one.removed["strips"], one.renamed["strips"]),
+                         ([], [], [("Clip", "Intro")]))
+        two = fx.diff(before, renamed_scene)
+        self.assertEqual((two.added["strips"], two.removed["strips"], two.renamed["scenes"]),
+                         ([], [], [("Scene", "Short")]))     # its strips are not all removed and added
 
 
 class TestRanSteps(unittest.TestCase):
@@ -188,12 +222,14 @@ class TestRanSteps(unittest.TestCase):
 class _Bridge(unittest.TestCase):
     """The real bridge request path, a stand-in ``bpy`` with a scene of named things."""
 
+    ENGINE = "LOCAL_LLM"
+
     def setUp(self, approval="AUTO"):
         t500.rs.APPROVALS.end_session()
         self.addCleanup(t500.rs.APPROVALS.end_session)
         si.set_token_required(False)
         self.addCleanup(si.set_token_required, True)
-        self.bpy = _bpy(approval)
+        self.bpy = _bpy(approval, self.ENGINE)
         for patcher in (mock.patch.dict(sys.modules, {"bpy": self.bpy}),
                         mock.patch.object(sandbox, "WeakSandboxForLLM", contextlib.nullcontext),
                         mock.patch.object(bridge, "_safe_depsgraph_sync"),
@@ -237,7 +273,7 @@ class TestItRanAndSaysSo(_Bridge):
 
     def test_a_step_that_changed_nothing_says_so_and_may_repeat(self):
         first = self.send("x = 1\n").response["result"]["ran"]
-        self.assertIn("Nothing was added, removed or renamed", first)
+        self.assertIn("No object, collection", first)
         second = self.send("x = 1\n").response
         self.assertIn("It ran without error", second["result"]["ran"])          # ran again: nothing to say it did
 
@@ -339,6 +375,98 @@ class TestAlreadyRan(_Bridge):
         self.assertIsNone(t500.rs.APPROVALS.current())
         self.assertIn("already_ran", again.response["result"])
         self.assertEqual(len(self.objects()), 5)
+
+
+class TestAutofixKeepsTheAnswer(_Bridge):
+    """Coworker's own autofix line is not the model's output (the reviewer's probe: ten objects)."""
+
+    CODE = ("import bpy\n# the lamps of bpy.data.lamps\nfor i in range(5):\n"
+            "    bpy.data.objects.add('Cube%d' % i)\n")
+
+    def test_a_step_that_was_autofixed_still_says_it_ran_and_is_remembered(self):
+        first = self.send(self.CODE).response
+        self.assertIn("Added 5 objects", first["result"]["ran"])
+        self.assertTrue(first["autofixed"], first)           # the model still learns what was fixed
+        self.assertNotIn("stdout", first)
+        again = self.send(self.CODE).response
+        self.assertIn("already_ran", again["result"])
+        self.assertEqual(len(self.objects()), 5)
+
+
+class TestHeldBackRepeatLeavesATrace(_Bridge):
+
+    def test_the_activity_log_gets_it_and_nothing_marks_the_scene_as_changed(self):
+        activity = t500._load("activity")
+        api = t500._load("coworker_api")
+        self.send(FIVE_CUBES)
+        with mock.patch.object(activity, "record") as record, mock.patch.object(api, "own_change") as own:
+            again = self.send(FIVE_CUBES)
+        self.assertIn("already_ran", again.response["result"])
+        self.assertEqual(record.call_count, 1)
+        self.assertIn("already_ran", json.dumps(record.call_args[0][2]))
+        own.assert_not_called()                              # nothing ran: no depsgraph updates are Coworker's
+
+
+class TestHeldBackCounts(unittest.TestCase):
+    """Own loop: no card for a call that will be held back; a spinning model is still stopped."""
+
+    HELD = {"status": "ok", "result": {"already_ran": "This already ran: ..."}}
+
+    def test_held_repeats_do_not_reach_the_third_call_card(self):
+        guard = lg.LoopGuard()
+        args = {"code": FIVE_CUBES}
+        self.assertEqual(guard.check("execute_blender_code", args)[0], lg.RUN)       # the 1st: it runs
+        for _ in range(2):
+            self.assertEqual(guard.check("execute_blender_code", args)[0], lg.RUN)   # held back, no card
+            guard.note_result("execute_blender_code", args, json.dumps(self.HELD))
+        self.assertEqual(guard.check("execute_blender_code", args)[0], lg.RUN)       # still no card
+
+    def test_a_model_that_goes_on_is_refused_after_three(self):
+        guard = lg.LoopGuard()
+        args = {"code": FIVE_CUBES}
+        guard.check("execute_blender_code", args)
+        for _ in range(lg.HELD_REFUSE):
+            self.assertEqual(guard.check("execute_blender_code", args)[0], lg.RUN)
+            guard.note_result("execute_blender_code", args, self.HELD)
+        self.assertEqual(guard.check("execute_blender_code", args)[0], lg.REFUSE)
+        guard.new_turn()
+        self.assertEqual(guard.check("execute_blender_code", args)[0], lg.RUN)
+
+    def test_held_back_is_told_from_other_answers(self):
+        self.assertTrue(lg.held_back(self.HELD))
+        self.assertTrue(lg.held_back(json.dumps(self.HELD)))
+        self.assertFalse(lg.held_back({"status": "ok", "result": {"ran": "x"}}))
+        self.assertFalse(lg.held_back("Error executing tool"))
+
+
+class _ExternalFlow:
+    def test_held_back_counted_and_stopped(self):
+        self.send(FIVE_CUBES)
+        for _ in range(lg.HELD_REFUSE):
+            self.assertIn("already_ran", self.send(FIVE_CUBES).response["result"])
+        refused = self.send(FIVE_CUBES).response
+        self.assertEqual(refused["status"], "error")
+        self.assertIn("Refused", refused["message"])
+        self.assertEqual(len(self.objects()), 5)
+
+    def test_different_code_and_a_new_turn_still_run(self):
+        self.send(FIVE_CUBES)
+        self.assertIn("ran", self.send(FIVE_CUBES.replace("range(5)", "range(1)")).response["result"])
+        lg.BRIDGE.new_turn()
+        self.send(FIVE_CUBES)
+        self.assertEqual(len(self.objects()), 5 + 1 + 5)
+
+    def test_the_plan_tool_too(self):
+        self.send(FIVE_CUBES, tool="execute_blender_plan")
+        self.assertIn("already_ran", self.send(FIVE_CUBES, tool="execute_blender_plan").response["result"])
+
+
+class TestExternalAgent(_ExternalFlow, _Bridge):
+    ENGINE = "EXTERNAL_AGENT"
+
+
+class TestExternalHarness(_ExternalFlow, _Bridge):
+    ENGINE = "EXTERNAL_HARNESS"
 
 
 if __name__ == "__main__":

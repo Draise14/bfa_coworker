@@ -1089,6 +1089,7 @@ def _execute_code(
     # Advisory preflight guidance, attached to whatever the code returns.
     preflight_notes: list[str] = []
     _before: Any = None
+    _autofixed: list[str] = []
     with CaptureOutput() as captured, WeakSandboxForLLM():
         try:
             # NOTE: We intentionally do NOT sync the depsgraph before
@@ -1111,7 +1112,10 @@ def _execute_code(
                 from .autofix import _autofix_code
                 code, _fixes = _autofix_code(code)
                 if _fixes:
-                    print("[Coworker] autofix applied: {:s}".format(", ".join(_fixes)))
+                    # #682: Coworker's own line is not the model's output (it would make a silent step look as
+                    # if it printed): the console gets it, the model learns it in its own key of the answer.
+                    _autofixed[:] = _fixes
+                    print("[Coworker] autofix applied: {:s}".format(", ".join(_fixes)), file=sys.__stdout__ or sys.stderr)
 
             # Preflight: validate code before execution. Toolcode-generated
             # payloads (marked by the MCP tools) are repository-controlled and
@@ -1211,6 +1215,8 @@ def _execute_code(
                 response["stdout"] = captured.stdout
             if captured.stderr:
                 response["stderr"] = captured.stderr
+            if _autofixed:
+                response["autofixed"] = list(_autofixed)
             return _ExecResult(response)
         except Exception:  # pylint: disable=broad-exception-caught
             # Truncate traceback to last 3 frames + exception message.
@@ -1384,6 +1390,8 @@ def _execute_code(
                 response["stdout"] = captured.stdout
             if captured.stderr:
                 response["stderr"] = captured.stderr
+            if _autofixed:
+                response["autofixed"] = list(_autofixed)
             return _ExecResult(response)
 
     # Check for a deferred response (background job in progress).
@@ -1442,6 +1450,8 @@ def _execute_code(
         response["stdout"] = captured.stdout
     if captured.stderr:
         response["stderr"] = captured.stderr
+    if _autofixed:
+        response["autofixed"] = list(_autofixed)
 
     # Update bridge activity timestamp for liveness tracking.
     try:
@@ -1452,6 +1462,16 @@ def _execute_code(
         pass
 
     return _ExecResult(response, ran=ran if response.get("status") == "ok" else None)
+
+
+def _record_activity(request: dict[str, Any], done: _ExecResult, started: float, thread: str) -> None:
+    """The activity log's entry for a call that was answered without running (#682)."""
+    try:
+        from . import activity
+        activity.record(str(request.get("tool") or ""), request.get("args") or "", done.response,
+                        time.monotonic() - started, deferred=False, thread=thread)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
 
 
 def _repeat_of_ran(tool: str, key: str, code: str) -> dict[str, object] | None:
@@ -1671,7 +1691,17 @@ def _execute_code_from_request(
     if _model_step:
         _again = _repeat_of_ran(_tool, _ran_key, str(code))
         if _again is not None:
-            return _ExecResult(_again), strict_json
+            from . import loop_guard as _lg
+            if _engine in ("EXTERNAL_AGENT", "EXTERNAL_HARNESS"):
+                # Counted here (this returns before the bridge's own count): a spinning agent is stopped. The
+                # local loop counts it in its own guard (``LoopGuard.note_result``).
+                _refuse, _nth = _lg.BRIDGE.hold(_tool, {"code": str(code)}, _ran_key)
+                if _refuse:
+                    print("[Coworker] loop guard: refused {:s} (held back {:d} times)".format(_tool, _nth))
+                    _again = _lg.refused(_tool, _nth)
+            _held = _ExecResult(_again)
+            _record_activity(request, _held, _started, _thread)       # the log shows it, nothing ran
+            return _held, strict_json
     elif _tool and not _internal:
         from . import loop_guard as _lg
         _lg.BRIDGE.ran.forget(_ran_key)

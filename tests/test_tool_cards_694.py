@@ -51,7 +51,7 @@ TABLE = {
     "execute_blender_plan": ("scene", True, True),
     "get_active_node_tree": ("nothing", False, False),
     "get_asset_libraries": ("nothing", False, False),
-    "get_asset_tags": ("nothing (loads an asset for a moment)", False, False),
+    "get_asset_tags": ("may append the asset into the open file (no index) and leave it", False, True),
     "get_attached_image": ("nothing", False, False),
     "get_blendfile_summary_datablocks": ("nothing", False, False),
     "get_blendfile_summary_datablocks_for_cli": ("opens a .blend by path in another Blender", True, True),
@@ -65,15 +65,15 @@ TABLE = {
     "get_blendfile_summary_usage_guess_for_cli": ("opens a .blend by path in another Blender", True, True),
     "get_job_status": ("nothing", False, False),
     "get_node_group_interface": ("nothing", False, False),
-    "get_node_tree_as_code": ("nothing (a scratch group, removed)", False, False),
+    "get_node_tree_as_code": ("nothing (a scratch node group, made and removed: stays card-free)", False, False),
     "get_object_detail_summary": ("nothing", False, False),
     "get_objects_summary": ("nothing", False, False),
     "get_operation_history": ("nothing", False, False),
     "get_polyhaven_status": ("nothing (reads the web)", False, True),
     "get_python_api_docs": ("nothing", False, False),
     "get_scene_digest": ("nothing", False, False),
-    "get_screenshot_of_area_as_image": ("nothing", False, False),
-    "get_screenshot_of_window_as_image": ("nothing", False, False),
+    "get_screenshot_of_area_as_image": ("nothing in the scene (the picture goes to the agent's model)", False, True),
+    "get_screenshot_of_window_as_image": ("nothing in the scene (the picture goes to the agent's model)", False, True),
     "get_screenshot_of_window_as_json": ("nothing", False, False),
     "get_transcript_text": ("nothing", False, False),
     "get_vse_strip_detail": ("nothing", False, False),
@@ -85,7 +85,7 @@ TABLE = {
     "jump_to_view3d_object_by_name": ("viewport (may unhide)", True, True),
     "jump_to_view3d_object_data_by_name": ("viewport (may unhide)", True, True),
     "level_voice": ("scene", True, True),
-    "list_asset_catalogs": ("nothing", False, False),
+    "list_asset_catalogs": ("may start a background Blender to build the index", False, True),
     "list_blender_templates": ("nothing", False, False),
     "load_asset_in_context": ("scene", True, True),
     "load_skill": ("nothing", False, False),
@@ -103,7 +103,7 @@ TABLE = {
     "render_viewport_to_path": ("an image file in temp, render settings for a moment", True, True),
     "render_vse_preview": ("an image file in temp, render settings for a moment", True, True),
     "search_api_docs": ("nothing", False, False),
-    "search_assets": ("nothing (builds its index)", False, False),
+    "search_assets": ("may start a background Blender for the index; fallback appends blocks", False, True),
     "search_manual_docs": ("nothing", False, False),
     "search_polyhaven_assets": ("nothing (reads the web)", False, True),
     "set_collection_color_tag": ("scene", True, True),
@@ -126,6 +126,11 @@ DECLARED_READ_ONLY_STILL_ASKS = {
     "get_blendfile_summary_of_linked_libraries_for_cli": "opens a .blend file by path",
     "get_blendfile_summary_path_info_for_cli": "opens a .blend file by path",
     "get_blendfile_summary_usage_guess_for_cli": "opens a .blend file by path",
+    "get_screenshot_of_window_as_image": "a picture of the whole window would go to the agent's own model (External Agent)",
+    "get_screenshot_of_area_as_image": "a picture of an editor would go to the agent's own model (External Agent)",
+    "get_asset_tags": "no index: appends the asset into the open file and may leave it (External Agent)",
+    "search_assets": "may start a background Blender for the index; its fallback appends blocks (External Agent)",
+    "list_asset_catalogs": "may start a background Blender to build the index (External Agent)",
     "read_web_page": "reads the web (asks per host)",
     "search_polyhaven_assets": "reads the web (an External Agent asks; our own loop never did)",
     "get_polyhaven_status": "reads the web (an External Agent asks; our own loop never did)",
@@ -193,7 +198,8 @@ class TestEveryToolIsInTheTable(unittest.TestCase):
                 if tool in DECLARED_READ_ONLY_STILL_ASKS:
                     self.assertTrue(TABLE[tool][1] or TABLE[tool][2], "listed as asking, but it never does")
                 else:
-                    self.assertEqual(TABLE[tool][1:], (False, False), "read-only by its declaration: it must not ask")
+                    self.assertEqual(TABLE[tool][1:], (False, False), "declared read-only and not on DECLARED_READ_ONLY_STILL_ASKS: "
+                                 "check the code really changes nothing, or fix the hint")
 
     def test_a_tool_that_writes_asks(self):
         for tool, annotations in self.registered.items():
@@ -208,6 +214,15 @@ class TestEveryToolIsInTheTable(unittest.TestCase):
             self.assertIs(getattr(self.registered[tool], "readOnlyHint", None), True, tool)
         for tool in NOT_DECLARED_BUT_NEVER_ASKS:
             self.assertIsNot(getattr(self.registered[tool], "readOnlyHint", None), True, tool)
+
+    def test_the_kept_cards_are_named_sets(self):
+        self.assertEqual(eng.SENDS_PICTURE, {"get_screenshot_of_window_as_image", "get_screenshot_of_area_as_image"})
+        self.assertEqual(eng.NOT_QUITE_READ_ONLY, {"get_asset_tags", "search_assets", "list_asset_catalogs"})
+        for tool in eng.SENDS_PICTURE | eng.NOT_QUITE_READ_ONLY | eng.WEB_READ_TOOLS:
+            self.assertNotIn(tool, eng.NO_CARD_TOOLS, tool)
+            self.assertTrue(TABLE[tool][2], tool)                  # an External Agent asks
+        for tool in eng.SENDS_PICTURE | eng.NOT_QUITE_READ_ONLY:
+            self.assertFalse(TABLE[tool][1], tool)                 # our own loop is as before
 
     def test_the_tools_that_never_ask_exist(self):
         self.assertEqual(sorted(eng.NO_CARD_TOOLS - set(self.registered)), [])

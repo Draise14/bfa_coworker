@@ -3474,11 +3474,14 @@ def _wait_for_port(
     timeout: float = 15.0,
     interval: float = 1.0,
     proc: "subprocess.Popen | None" = None,
+    connect_timeout: float = 0.5,
 ) -> bool:
     """Wait for *port* to start accepting TCP connections.
 
-    Polls ``socket.create_connection`` every *interval* seconds, up to
-    *timeout* total.  Returns ``True`` as soon as the port accepts,
+    Polls ``socket.create_connection`` (each try gives up after *connect_timeout*;
+    a refused connect on Windows would otherwise take 0.5 s, #721; a try that ends by
+    timeout raises it to 0.5 s for the later tries) every
+    *interval* seconds, up to *timeout* total.  Returns ``True`` as soon as the port accepts,
     ``False`` if the timeout expires.
 
     If *proc* is given, the wait aborts early (returns ``False``) the moment
@@ -3487,15 +3490,18 @@ def _wait_for_port(
     """
     import time
     deadline = time.monotonic() + timeout
-    attempt = 0
+    next_note = time.monotonic() + 2.0
     while time.monotonic() < deadline:
-        attempt += 1
         try:
-            with socket.create_connection((host, port), timeout=0.5):
+            with socket.create_connection((host, port), timeout=connect_timeout):
                 elapsed = timeout - (deadline - time.monotonic())
                 print("[Coworker] _wait_for_port: {:s}:{:d} ready after {:.1f}s".format(
                     host, port, elapsed))
                 return True
+        except TimeoutError:
+            # A try that ended by timeout (not by a refusal) says connects are slow on this
+            # machine (security software): give later tries the old 0.5 s (#721).
+            connect_timeout = max(connect_timeout, 0.5)
         except (OSError, socket.error):
             pass
         if proc is not None:
@@ -3504,7 +3510,8 @@ def _wait_for_port(
                 print("[Coworker] _wait_for_port: {:s}:{:d} -- process exited early (rc={:d}), aborting wait".format(
                     host, port, rc))
                 return False
-        if attempt % 2 == 0:
+        if time.monotonic() >= next_note:
+            next_note += 2.0
             print("[Coworker] _wait_for_port: still waiting for {:s}:{:d} ({:.0f}s remaining)".format(
                 host, port, deadline - time.monotonic()))
         time.sleep(interval)
@@ -3517,6 +3524,8 @@ def _mcp_wait_said(proc: Any, waited: float) -> str:
     """How the MCP server's port wait ended, for the error (#558): it exited, or we gave up."""
     rc = proc.poll() if proc is not None else None
     if rc is not None:
+        if waited < 1.0:
+            return "the server exited at once with code {:d}".format(rc)
         return "the server exited after {:.0f} s with code {:d}".format(waited, rc)
     return "waited {:.0f} s".format(waited)
 
@@ -3545,6 +3554,55 @@ def check_ports_available(
             print("[Coworker] check_ports_available: {:s} port {:d} is in use -- {:s}".format(
                 label, p, str(ex)))
     return result
+
+
+# Start's short waits (#721) are polls with the old fixed pause as their upper bound: they return
+# the moment the thing they wait for has happened, and give up at the old total.
+_START_POLL = 0.05
+
+
+def _poll_until(done: Callable[[], bool], timeout: float, interval: float = _START_POLL,
+                sleep: "Callable[[float], None] | None" = None,
+                clock: "Callable[[], float] | None" = None) -> bool:
+    """Call *done* every *interval* s until it is true (returns ``True`` at once) or *timeout*
+    s have passed (returns ``False``).  *sleep* and *clock* are for tests."""
+    import time
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    deadline = clock() + timeout
+    while True:
+        if done():
+            return True
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        sleep(min(interval, remaining))
+
+
+def _port_is_free(port: int) -> bool:
+    """True when *port* can be bound on 127.0.0.1 (the test :func:`_find_available_port` makes)."""
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if sys.platform == "win32":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind(("127.0.0.1", port))
+        return True
+    except (OSError, socket.error):
+        return False
+    finally:
+        if s is not None:
+            s.close()
+
+
+def _wait_port_released(port: int, timeout: float = 0.5, **kw: Any) -> bool:
+    """Give the OS up to *timeout* s to release *port* after its server was ended."""
+    return _poll_until(lambda: _port_is_free(port), timeout, **kw)
+
+
+def _wait_drainers(threads: "list[threading.Thread]", timeout: float, **kw: Any) -> bool:
+    """Give the pipe readers up to *timeout* s to reach the end of the output of an ended server."""
+    return _poll_until(lambda: not any(t.is_alive() for t in threads), timeout, **kw)
 
 
 def _find_available_port(preferred: int, max_offset: int = 100) -> int:
@@ -3794,15 +3852,14 @@ def start_mcp_server(
     if _mcp_server_process is not None:
         _end_process(_mcp_server_process, timeout=3)
         _mcp_server_process = None
-        # Brief delay for OS to release the port.
-        import time
-        time.sleep(0.5)
+        # Brief delay for OS to release the port: up to 0.5 s, less when it is free (#721).
+        _wait_port_released(port)
 
     # Kill any stale process occupying the port (from addon reinstall or crash).
     _process_guard.reap_orphans()
     _kill_process_on_port(port)
     import time
-    time.sleep(0.5)  # Let OS release the port.
+    _wait_port_released(port)   # Let OS release the port: up to 0.5 s (#721)
 
     # Auto-shuffle: if the port is still in use after killing, find the next
     # available port so the subprocess doesn't fail to bind.
@@ -3943,12 +4000,13 @@ def start_mcp_server(
     # FastMCP + Starlette imports can take 5-10s (more on a loaded machine), so we poll up to 45s.
     print("[Coworker] start_mcp_server: process alive, waiting for port {:d}...".format(port))
     wait_started = time.monotonic()
-    port_ready = _wait_for_port("127.0.0.1", port, timeout=_MCP_PORT_WAIT, interval=1.0, proc=proc)
+    port_ready = _wait_for_port("127.0.0.1", port, timeout=_MCP_PORT_WAIT, interval=_START_POLL,
+                                proc=proc, connect_timeout=0.1)
 
     if not port_ready:
         waited = time.monotonic() - wait_started
-        # Port never came up -- collect drainer output for diagnostics.
-        time.sleep(1.0)
+        # Port never came up -- collect drainer output for diagnostics (up to 1 s for the readers).
+        _wait_drainers(_drainer_threads, 1.0)
         stderr_output = "\n".join(_stderr_lines[-100:])
         stdout_output = "\n".join(_stdout_lines[-100:])
         error_detail = (stderr_output or stdout_output or "no output")
@@ -4757,7 +4815,10 @@ def validate_mcp_client_config(
     # the bridge is stopped, so this is reported separately.
     if check_bridge:
         try:
-            with socket.create_connection((blender_host, blender_port), timeout=3.0):
+            # The bridge listens on IPv4 only: "localhost" would first try ::1 (2 s on Windows, #506).
+            from . import mcp_to_blender_server as _bridge_mod
+            with socket.create_connection(
+                    (_bridge_mod.connect_host(blender_host), blender_port), timeout=3.0):
                 result["bridge_ok"] = True
         except (OSError, socket.error):
             result["bridge_ok"] = False

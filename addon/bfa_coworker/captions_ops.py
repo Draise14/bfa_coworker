@@ -1114,11 +1114,19 @@ def fallback_clause(count: int, no_words: bool = False) -> str:
 
 def _style_font(text: str, chosen: Any, default: Any) -> Any:
     """The font a new caption strip with *text* gets (#717): the artist's own font (*chosen*) always; else the style's
-    (*default*, Blender's bundled Inter) when it surely covers every character of the text, else None, so that Blender's
+    (*default*, Blender's bundled Inter) when it draws the text (:func:`glyphs.keeps_font`), else None, so that Blender's
     fallback fonts draw it (a strip with a font set draws empty boxes for the glyphs that font lacks)."""
     if chosen is not None:
         return chosen
-    return default if glyphs.font_covers(text) else None
+    return default if glyphs.keeps_font(text) else None
+
+
+def _is_style_font(font: Any, inter: Any) -> bool:
+    """*font* (a strip's) is the style's own: none, this session's Inter, Blender's built-in default, or any file called
+    ``Inter.woff2`` (another install or version folder, another machine: a font is not "chosen by hand" for that)."""
+    if font is None or font == inter or str(font.filepath).startswith("<builtin"):
+        return True
+    return os.path.basename(str(font.filepath).replace(chr(92), "/")).lower() == cap.FONT_FILE.lower()
 
 
 def refresh_font(strip: Any) -> bool:
@@ -1131,9 +1139,9 @@ def refresh_font(strip: Any) -> bool:
         return False
     inter = _font()
     current = strip.font
-    if inter is None or not (current is None or current == inter or str(current.filepath).startswith("<builtin")):
+    if inter is None or not _is_style_font(current, inter):
         return False
-    if glyphs.font_covers(strip.text):
+    if glyphs.keeps_font(strip.text):
         if current is None:
             strip.font = inter
         return False
@@ -1464,8 +1472,11 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
                 s = _text_strip(ed, "cap_{:04d}".format(number), channel, c["frame_start"], c["frame_end"], text,
                                 st, own)
                 name = s.name
+                # No font, no words (#717): a word-motion caption is made in the highlight form, as _rebuild_words does when
+                # its text turns to the fallback font; the watch would otherwise drop it to plain with a note.
+                mine = dict(look, wanim="HIGHLIGHT") if own is None and font is not None and lp["words"] == "motion" else look
                 s[cap.TAG] = dict(_line_tag(key, st["key"], lane["chars"], lane["lines"], scene, c["frame_start"],
-                                            c.get("words"), look),
+                                            c.get("words"), mine),
                                   sig=_signature(s))      # what it is now: a later run tells hand edits (#538)
                 made += 1
                 lane_made += 1

@@ -340,6 +340,9 @@ class _ExecResult(NamedTuple):
     check_fn: Callable[[], dict[str, object] | None] | None = None
     # A deferred call: told the response once it goes out (the activity entry, #423).
     on_answer: Callable[[dict[str, object]], None] | None = None
+    # #682: a step of the model that ran without error and answered nothing but "it ran": (the scene's names
+    # fingerprint after it, what it added / removed / renamed), for the repeat check.  None for any other.
+    ran: tuple[int, str] | None = None
 
 
 def _encode_response(response: dict[str, object]) -> bytes:
@@ -552,7 +555,6 @@ _ADVISORY_PREFLIGHT = frozenset((
     "no_existence_check",
     "unguarded_list_index",
     "ops_in_loop",
-    "no_output",
     "op_requires_selection",
     "op_requires_active_object",
     "wrong_material_access",
@@ -678,15 +680,8 @@ def _preflight_check(code: str) -> list[tuple[str, str]]:
             "Batch operations with bpy.data or bpy.context instead.",
         ))
 
-    # 9. No output -- code runs but returns nothing visible.
-    has_result = "result" in code and ("=" in code or "{" in code)
-    has_print = "print(" in code
-    if not has_result and not has_print and len(code.strip()) > 50:
-        issues.append((
-            "no_output",
-            "Your code has no print() or result assignment. "
-            "Add print() to see output, or assign to a 'result' dict.",
-        ))
+    # 9. (No output: not a fault.  A step that ran and returned nothing now answers that it ran and what it
+    #    changed, #682, instead of a note that read as "it did not work".)
 
 
     # 10. Wrong lamp/light API (lamps -> lights since Blender 4.0).
@@ -1074,6 +1069,7 @@ def _execute_code(
     :param data: Coworker's own maintenance code only (:mod:`internal_route`, #414): its
         JSON arguments (object names...), readable as ``data`` so no name is pasted into code.
     """
+    from . import step_effects
     from .capture_output import CaptureOutput
     from .risky_steps import is_toolcode as _is_toolcode
     from .weak_sandbox import WeakSandboxForLLM
@@ -1092,6 +1088,8 @@ def _execute_code(
         namespace["data"] = data
     # Advisory preflight guidance, attached to whatever the code returns.
     preflight_notes: list[str] = []
+    _before: Any = None
+    _autofixed: list[str] = []
     with CaptureOutput() as captured, WeakSandboxForLLM():
         try:
             # NOTE: We intentionally do NOT sync the depsgraph before
@@ -1114,7 +1112,10 @@ def _execute_code(
                 from .autofix import _autofix_code
                 code, _fixes = _autofix_code(code)
                 if _fixes:
-                    print("[Coworker] autofix applied: {:s}".format(", ".join(_fixes)))
+                    # #682: Coworker's own line is not the model's output (it would make a silent step look as
+                    # if it printed): the console gets it, the model learns it in its own key of the answer.
+                    _autofixed[:] = _fixes
+                    print("[Coworker] autofix applied: {:s}".format(", ".join(_fixes)), file=sys.__stdout__ or sys.stderr)
 
             # Preflight: validate code before execution. Toolcode-generated
             # payloads (marked by the MCP tools) are repository-controlled and
@@ -1153,6 +1154,8 @@ def _execute_code(
             # this should not happen!" -- and exposes an empty context.  Pure
             # Python (no bpy) still uses a worker thread so an accidental
             # infinite loop is caught by the timeout.
+            if not is_toolcode and data is None:
+                _before = step_effects.snapshot()      # #682: names only, one pass
             if is_toolcode or _code_uses_bpy(code):
                 # Trusted toolcode and any bpy-touching code run inline so
                 # bpy.context (window / screen / active object) is populated
@@ -1212,6 +1215,8 @@ def _execute_code(
                 response["stdout"] = captured.stdout
             if captured.stderr:
                 response["stderr"] = captured.stderr
+            if _autofixed:
+                response["autofixed"] = list(_autofixed)
             return _ExecResult(response)
         except Exception:  # pylint: disable=broad-exception-caught
             # Truncate traceback to last 3 frames + exception message.
@@ -1385,6 +1390,8 @@ def _execute_code(
                 response["stdout"] = captured.stdout
             if captured.stderr:
                 response["stderr"] = captured.stderr
+            if _autofixed:
+                response["autofixed"] = list(_autofixed)
             return _ExecResult(response)
 
     # Check for a deferred response (background job in progress).
@@ -1401,6 +1408,15 @@ def _execute_code(
         return _ExecResult(response, check_fn)
 
     result = namespace["result"]
+    ran: tuple[int, str] | None = None
+    if (result == {} and not captured.stdout and not captured.stderr and data is None
+            and not _is_toolcode(code) and strict_json is False):
+        # #682: it ran and said nothing: say that it ran, and what it changed (one pass over the names).
+        _after = step_effects.snapshot() if _before is not None else None
+        _fx = step_effects.diff(_before, _after) if _before is not None and _after is not None else None
+        result = {"ran": step_effects.ran_text(_fx)}
+        if _fx is not None and _fx.changed:
+            ran = (step_effects.fingerprint(_after), step_effects.describe(_fx, totals=False))
     if not isinstance(result, dict):
         response = {
             "status": "error",
@@ -1434,6 +1450,8 @@ def _execute_code(
         response["stdout"] = captured.stdout
     if captured.stderr:
         response["stderr"] = captured.stderr
+    if _autofixed:
+        response["autofixed"] = list(_autofixed)
 
     # Update bridge activity timestamp for liveness tracking.
     try:
@@ -1443,7 +1461,40 @@ def _execute_code(
     except Exception:
         pass
 
-    return _ExecResult(response)
+    return _ExecResult(response, ran=ran if response.get("status") == "ok" else None)
+
+
+def _record_activity(request: dict[str, Any], done: _ExecResult, started: float, thread: str) -> None:
+    """The activity log's entry for a call that was answered without running (#682)."""
+    try:
+        from . import activity
+        activity.record(str(request.get("tool") or ""), request.get("args") or "", done.response,
+                        time.monotonic() - started, deferred=False, thread=thread)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+
+
+def _repeat_of_ran(tool: str, key: str, code: str) -> dict[str, object] | None:
+    """#682: the answer for a plan or script that is the model's last step again, which ran without error and said
+    nothing but what it changed, while the scene's names are as it left them; None: run it."""
+    from . import loop_guard, step_effects
+    snap: list[Any] = [None]
+
+    def now() -> int:
+        snap[0] = step_effects.snapshot()
+        return step_effects.fingerprint(snap[0])
+    said = loop_guard.BRIDGE.ran.repeat_of(key, code, now)
+    if not said or snap[0] is None:
+        return None
+    print("[Coworker] bridge: {:s} sent again, it already ran (#682)".format(tool))
+    return loop_guard.already_ran(tool, said, step_effects.counts_text({k: len(v) for k, v in snap[0].items()}))
+
+
+def _note_ran(key: str, code: str, done: _ExecResult) -> None:
+    """#682: remember (or forget) the model's step that just went through, for :func:`_repeat_of_ran`."""
+    from . import loop_guard
+    ran = done.ran if done.check_fn is None else None
+    loop_guard.BRIDGE.ran.note(key, code, ran[0] if ran else 0, ran[1] if ran else "")
 
 
 def _busy_refusal(tool: str, code: str, internal: bool) -> "_ExecResult | None":
@@ -1537,11 +1588,13 @@ def _execute_code_from_request(
     # Engine 5 (#166) / #240: by the approval mode, a step asks first; the answer comes back deferred.
     _kind, _why, _engine = "", "", ""
     _tool = str(request.get("tool") or "")
+    _model_step = bool(_tool) and not _internal and _tool in risky_steps.MODEL_CODE_TOOLS     # #682
     # Threads 1 (#357): the calling thread ("" = the default one); its plan, questions,
     # digest, approvals and repeat count are its own.
     from . import threads
     _thread = threads.tag(str(request.get("thread") or ""))
     from . import risky_steps as _risky
+    _ran_key = str(request.get("session") or "") + "/" + _thread       # #682
     # #637: a web read whose address can't be told (or holds a key) is never asked and never run.
     _web_refused = "" if _internal else _risky.web_refusal(_tool, request.get("args"))
     if _web_refused:
@@ -1579,7 +1632,10 @@ def _execute_code_from_request(
     def _execute(c: str, s: bool) -> _ExecResult:
         # #576 / #591: every path to running code ends here (after an approval card or a claim wait
         # too), so the render / bake / drag / modal check sits here, once.
-        return _busy_gate(_thread, _tool, c, _internal, lambda: _run_code_step(c, s))
+        _done = _busy_gate(_thread, _tool, c, _internal, lambda: _run_code_step(c, s))
+        if _model_step:         # #682: what it said and left, for the very next step
+            _note_ran(_ran_key, c, _done)
+        return _done
 
     def _run_code_step(c: str, s: bool) -> _ExecResult:
         # The agent's code is on disk (redacted) before it runs, so a crash leaves it to read.
@@ -1630,6 +1686,25 @@ def _execute_code_from_request(
     _early = _busy_refusal(_tool, str(code), _internal)
     if _early is not None:
         return _early, strict_json
+    # #682: the model's plan or script that ran and answered nothing, sent again as the very next step on an
+    # unchanged scene: answered "this already ran", not run again.  Any other call in between forgets it.
+    if _model_step:
+        _again = _repeat_of_ran(_tool, _ran_key, str(code))
+        if _again is not None:
+            from . import loop_guard as _lg
+            if _engine in ("EXTERNAL_AGENT", "EXTERNAL_HARNESS"):
+                # Counted here (this returns before the bridge's own count): a spinning agent is stopped. The
+                # local loop counts it in its own guard (``LoopGuard.note_result``).
+                _refuse, _nth = _lg.BRIDGE.hold(_tool, {"code": str(code)}, _ran_key)
+                if _refuse:
+                    print("[Coworker] loop guard: refused {:s} (held back {:d} times)".format(_tool, _nth))
+                    _again = _lg.refused(_tool, _nth)
+            _held = _ExecResult(_again)
+            _record_activity(request, _held, _started, _thread)       # the log shows it, nothing ran
+            return _held, strict_json
+    elif _tool and not _internal:
+        from . import loop_guard as _lg
+        _lg.BRIDGE.ran.forget(_ran_key)
     # Runtime 1 (#310): the same call again and again asks, then is refused.  The local
     # loop counts its own calls (its bookkeeping code repeats here on purpose).
     if _tool and not _internal and _engine in ("EXTERNAL_AGENT", "EXTERNAL_HARNESS"):

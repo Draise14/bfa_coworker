@@ -435,8 +435,8 @@ _INTERNAL_RISKY = ("ed.undo()", "ed.redo()", "undo_push(", ".remove(", ".new(", 
 # removed again, a mode / selection / workspace / editor change.  Treated as scene changes.
 SCENE_TOUCHING_READS = frozenset({
     "get_node_tree_as_code",        # a temporary node group (``.coworker_scratch_*``)
-    "get_asset_tags",               # appends the asset to read its tags, removes it again
-    "search_assets",                # same, while it builds the asset index
+    "get_asset_tags",               # no index: appends the asset to read its tags (and may leave it, #694)
+    "search_assets",                # may start a background Blender for the index; its fallback appends blocks
     "jump_to_asset_browser", "jump_to_tab_by_name", "jump_to_tab_by_space_type",
     "jump_to_view3d_object_by_name", "jump_to_view3d_object_data_by_name",
 })

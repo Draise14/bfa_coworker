@@ -266,8 +266,8 @@ bpy.context.active_object.data.use_auto_smooth = True
         self.assertIn("wrong_torus_kw", names)
         self.assertIn("wrong_auto_smooth", names)
 
-    def test_no_output_warning(self):
-        """Long code without print or result gets a warning."""
+    def test_no_output_is_no_warning(self):
+        """#682: long code without print or result is not a fault: the step answers that it ran instead."""
         code = """
 import bpy
 for i in range(100):
@@ -284,7 +284,7 @@ for i in range(100):
 """
         issues = _preflight_check(code)
         names = [name for name, _ in issues]
-        self.assertIn("no_output", names)
+        self.assertNotIn("no_output", names)
 
     def test_short_code_no_output_warning_skipped(self):
         """Short code without print is NOT flagged (too aggressive)."""

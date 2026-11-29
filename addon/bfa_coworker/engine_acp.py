@@ -48,7 +48,7 @@ from . import store_paths
 from .acp_client import MCP_SERVER_NAME, AcpClient, AcpError, coworker_tool, stdio_mcp_server, update_to_events
 from .approvals import ApprovalRequest, Approvals
 from .chat_state import ChatStateApplier
-from .engine import PLAN_NOTE, PLAN_SAFE_TOOLS, EngineCaps, EventBus, Prompt, new_turn_id
+from .engine import NO_CARD_TOOLS, PLAN_NOTE, PLAN_SAFE_TOOLS, EngineCaps, EventBus, Prompt, new_turn_id
 
 # Words agents use when you aren't logged in (ACP's "auth required" shares its
 # code, -32000, with our "agent exited", so the code alone can't tell).
@@ -841,6 +841,9 @@ class AcpEngine:
                               "the scene)".format(tool))
             return
         if (ours and not self.ask_coworker_tools) or self.approvals.allowed_always(tool, thread)                 or self.never_ask:
+            answer("once")
+            return
+        if ours and tool in NO_CARD_TOOLS:      # #694: a tool that only looks never asks (the web reads still do)
             answer("once")
             return
         if self.auto_approve or thread in self.auto_threads:     # Auto mode (#177, #417)

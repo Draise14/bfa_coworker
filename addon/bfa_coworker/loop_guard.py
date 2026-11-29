@@ -25,6 +25,11 @@ minutes, tokens and sometimes the scene.  One rule for every engine:
   another file name (``output_path``): the render is the same, and so is its
   cost (#527).  :meth:`LoopGuard.note_result` hears how each render ended; one
   that worked doesn't count toward a render to another file;
+- a plan or script of the model that ran without error, added / removed / renamed something and answered
+  nothing else, sent again as the very next step with the scene's names unchanged since, is not run again:
+  it is answered "this already ran" (:class:`RanSteps`, #682).  A step with different code, one with
+  anything between (another tool, a new message), one that changed nothing nameable, and one on a changed
+  scene run as usual;
 - in Auto mode nobody can answer: the 3rd call is declined at once;
 - an External Harness client has its chat outside Blender, so nobody is at
   the card either: the 3rd call is refused at once with a plain text instead
@@ -48,6 +53,7 @@ __all__ = (
     "REFUSE",
     "RUN",
     "LoopGuard",
+    "RanSteps",
     "bridge_watch",
     "bridge_wrap",
     "decide",
@@ -178,6 +184,54 @@ def _poll_answer(result: Any) -> dict[str, Any] | None:
     return None
 
 
+class RanSteps:
+    """The model's last plan or script that ran and answered nothing (#682), per key (session / thread).
+
+    Only the step right before counts: :meth:`note` replaces it with the next one (or forgets it when that
+    one ran differently), :meth:`forget` drops it when any other call comes in between.  Thread-safe."""
+
+    EXPIRES = 300.0         # seconds: an old step is no "very next step" (an External Harness has no turns)
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._last: dict[str, tuple[str, int, str, float]] = {}
+
+    def clear(self) -> None:
+        with self._lock:
+            self._last.clear()
+
+    def forget(self, key: str) -> None:
+        with self._lock:
+            self._last.pop(key, None)
+
+    def note(self, key: str, code: str, fingerprint: int, said: str) -> None:
+        """A step ran without error and answered nothing: it changed what *said* (its answer) and left the scene
+        as *fingerprint*.  ``fingerprint`` 0 or an empty *said*: it can't be told again, so none is kept."""
+        if not fingerprint or not said:
+            self.forget(key)
+            return
+        with self._lock:
+            self._last[key] = (code.strip(), fingerprint, said, self._clock())
+
+    def repeat_of(self, key: str, code: str, fingerprint_now: Callable[[], int]) -> str:
+        """What the same step said when it ran just before ("" when *code* is another step, the step is too old,
+        or the scene's names are not what it left).  *fingerprint_now* is only called for the same code."""
+        with self._lock:
+            last = self._last.get(key)
+        if last is None or last[0] != code.strip() or self._clock() - last[3] > self.EXPIRES:
+            return ""
+        return last[2] if fingerprint_now() == last[1] else ""
+
+
+def already_ran(tool: str, said: str, counts: str) -> dict[str, object]:
+    """The answer for a step that ran just before (#682); nothing was run."""
+    return {"status": "ok", "result": {"already_ran": (
+        "This already ran: it is the same {:s} as your last step, which finished without error. {:s} Nothing was run "
+        "again; the file now has {:s}. Send different code for another change.".format(
+            "plan" if tool == "execute_blender_plan" else "code", said, counts))}}
+
+
 class LoopGuard:
     """Counts identical calls per key (a session) until the turn ends."""
 
@@ -194,9 +248,14 @@ class LoopGuard:
         self._failures: dict[str, dict[str, int]] = {}
         # key -> {job id -> (what its last status poll said, polls in a row that said it)} (#591)
         self._polls: dict[str, dict[str, tuple[str, int]]] = {}
+        self.ran = RanSteps(clock)      # the model's last step that ran and said nothing (#682)
 
     def new_turn(self, key: str | None = None) -> None:
         """A new turn: every count starts again (only *key*'s when given)."""
+        if key is None:
+            self.ran.clear()
+        else:
+            self.ran.forget(key)
         with self._lock:
             if key is None:
                 self._counts.clear()

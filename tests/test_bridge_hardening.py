@@ -100,7 +100,7 @@ class TestAdvisoryPreflight(unittest.TestCase):
         cls.source = source
 
     def test_guard_checks_are_advisory(self):
-        for name in ("no_existence_check", "unguarded_list_index", "ops_in_loop", "no_output",
+        for name in ("no_existence_check", "unguarded_list_index", "ops_in_loop",
                      "op_requires_selection", "op_requires_active_object"):
             self.assertIn(name, self.advisory)
 

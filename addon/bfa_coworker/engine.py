@@ -89,7 +89,16 @@ PLAN_SAFE_TOOLS: frozenset[str] = frozenset({
     "get_attached_image",
     "list_blender_templates",
     "get_vse_timeline_overview", "get_vse_strips_summary", "get_vse_strip_detail",     # Tools 1 (#304)
+    # #694: read-only by their own declaration (``readOnlyHint``) and they change nothing: a job's status poll,
+    # the edit's sentences, a clip's transcript text.  They asked for an approval card in Ask mode.
+    "get_job_status", "read_edit_sentences", "get_transcript_text",
 })
+# Looking tools that reach the internet.  They ask where they asked before (``read_web_page`` always; the
+# Poly Haven two don't in our own loop, but do through an External Agent): never loosened (#694).
+WEB_READ_TOOLS: frozenset[str] = frozenset({"read_web_page", "search_polyhaven_assets", "get_polyhaven_status"})
+# The tools that never ask an approval card (#694): the ones that only look, minus the web reads.
+# ``tests/test_tool_cards_694.py`` walks every tool and pins this against each tool's declaration.
+NO_CARD_TOOLS: frozenset[str] = PLAN_SAFE_TOOLS - WEB_READ_TOOLS
 PLAN_NOTE = ("[Plan mode] Don't change the Blender scene or any file. Look at what you need (scene, docs), "
              "then write a short step plan for this request with the update_plan tool (3-8 concrete steps), "
              "and reply with a one-paragraph summary. Don't carry the plan out: that comes later.")

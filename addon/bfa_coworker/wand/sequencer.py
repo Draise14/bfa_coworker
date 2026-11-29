@@ -1451,28 +1451,30 @@ def move_frames(scene: Any, first: int, end: int, to: int, what: str = "Edit by 
 
 # -- the notice before Speed Up holds the window (#694) -----------------------------------
 # Speed Up retimes one piece per silence per movie or sound strip with Blender's own retiming tools, in one block that holds
-# the window.  The cost of a piece grows with the strips in the edit and with the pieces already made, so the estimate is
-# pieces * max(MIN, A + B*strips + C*pieces + E*strips*pieces/1000), fitted on six live runs (Bforartists 5.2.3, a 10-minute
-# movie + sound; pieces / strips in the edit / seconds: 884/2/24.4, 520/2/4.9, 520/2002/18.4, 884/1502/49.0, 884/802/41.7,
-# 884/302/34.7); within about 12% of each.  A fit on the first four was 10 and 16% low on the last two.
-SPEED_COEF = (-0.0214448, 6.5953e-6, 5.9311e-5, 1.22798e-5)
-SPEED_MIN_PIECE_S = 0.006
+# the window.  Estimate: seconds = pieces * (PER_STRIP * strips in the edit + PER_PIECE * pieces), at least 1.  The cost of
+# a piece grows with the strips in the edit and with the pieces already made.  Fitted (rounded up, so it is on the long side)
+# on six runs of Bforartists 5.2.3 on one generated 10-minute clip: pieces / strips / measured s -> estimate s:
+# 884/2/24.4 -> 25, 520/2/4.9 -> 9, 520/2002/18.4 -> 29, 884/1502/49.0 -> 52, 884/802/41.7 -> 39, 884/302/34.7 -> 30
+# (within 6 to 12% on the four big ones, about twice too long on the two smaller).  Nothing here is measured on the real
+# episode, where 469 pieces took 54 s: the formula gives that for about 4,800 strips in the edit, a number nobody has counted.
+SPEED_PER_STRIP_S = 2.0e-5
+SPEED_PER_PIECE_S = 3.2e-5
 _SPEED_PROGRESS = WandProgress("Speed Up", "", video_panel=True)
-_SPEED_PENDING = {"on": False}
+_SPEED_PENDING: dict[str, Any] = {"on": False, "token": None}
 
 
 @getattr(getattr(getattr(bpy, "app", None), "handlers", None), "persistent", lambda fn: fn)
 def _speed_on_load(*_args: Any) -> None:
     """A file is loading: a Speed Up that was about to start must not start in the next file, and its line ends."""
-    _SPEED_PENDING["on"] = False
+    _SPEED_PENDING.update(on=False, token=None)
     _SPEED_PROGRESS.reset()
 
 
 def speed_up_estimate(pieces: int, strips: int) -> float:
-    """About how many seconds the Speed Up block holds the window for *pieces* retimed pieces in an edit of *strips*."""
+    """About how many seconds the Speed Up block holds the window for *pieces* retimed pieces in an edit of *strips* (at
+    least 1)."""
     pieces, strips = max(0, pieces), max(0, strips)
-    a, b, c, e = SPEED_COEF
-    return pieces * max(SPEED_MIN_PIECE_S, a + b * strips + c * pieces + e * strips * pieces / 1000.0)
+    return max(1.0, pieces * (SPEED_PER_STRIP_S * strips + SPEED_PER_PIECE_S * pieces))
 
 
 def speed_up_notice(cuts: int, members: int, strips: int) -> tuple[int, str]:
@@ -1522,6 +1524,9 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     min_keep: _prop("min_keep", FloatProperty, min=0.0, max=10.0, precision=2)  # type: ignore[valid-type]
     ripple: _prop("ripple", BoolProperty)  # type: ignore[valid-type]
     update_scene_end: _prop("update_scene_end", BoolProperty)  # type: ignore[valid-type]
+    from_dialog: BoolProperty(  # type: ignore[valid-type]
+        name="From Dialog", default=False, options={"SKIP_SAVE", "HIDDEN"},
+        description="Started from the dialog by the user (a script, the redo panel and the agent run in one go)")
     notified: BoolProperty(  # type: ignore[valid-type]
         name="Notified", default=False, options={"SKIP_SAVE", "HIDDEN"},
         description="Speed Up said it will hold the window and is now running (set by Speed Up itself)")
@@ -1555,6 +1560,7 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     def invoke(self, context, _event):
         if self._prepare(context) is None:
             return {"CANCELLED"}
+        self.from_dialog = True              # the user is at the dialog: Speed Up may announce itself before it holds the window
         wm = context.window_manager
         return wm.invoke_props_dialog(self, width=360, title=SPEC.label, confirm_text=SPEC.label)
 
@@ -1616,22 +1622,34 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
                     padding=self.padding, min_keep=self.min_keep, ripple=self.ripple,
                     update_scene_end=self.update_scene_end, notified=True)
         where = dict(window=context.window, area=getattr(context, "area", None), region=getattr(context, "region", None))
-        _SPEED_PENDING["on"] = True
+        token, scene_name = object(), scene.name
+        _SPEED_PENDING.update(on=True, token=token)
 
         def go() -> None:
-            _SPEED_PENDING["on"] = False
+            if _SPEED_PENDING["token"] is not token:         # a file was loaded meanwhile: the line was ended there
+                return None
+            _SPEED_PENDING.update(on=False, token=None)
             try:
+                if where["window"] not in list(bpy.context.window_manager.windows):
+                    raise RuntimeError("the window is gone")
                 with bpy.context.temp_override(**{k: v for k, v in where.items() if v is not None}):
-                    bpy.ops.coworker.sequencer_remove_silences("EXEC_DEFAULT", **keep)
+                    if getattr(_scene(bpy.context), "name", None) != scene_name:
+                        raise RuntimeError("the Sequencer now shows another scene")
+                    result = bpy.ops.coworker.sequencer_remove_silences("EXEC_DEFAULT", **keep)
+                    if "FINISHED" in result:
+                        # an operator run from a timer pushes no undo step of its own (live check, Bforartists 5.2.3: the
+                        # history held only "Original"): one step, as the dialog's run has, so one Ctrl+Z takes it back
+                        _push_undo("Remove Silences")
             except Exception as ex:  # pylint: disable=broad-exception-caught
-                print("[Coworker] Speed Up could not start: {!s}".format(ex))
-                _SPEED_PROGRESS.finish("stopped after {elapsed}: it could not start")
+                print("[Coworker] Speed Up did not start: {!s}".format(ex))
+                _SPEED_PROGRESS.finish("stopped after {elapsed}: it did not start (" + str(ex).replace("{", "(").replace("}", ")") + "), nothing was changed")
             return None
         bpy.app.timers.register(go, first_interval=0.15)      # one redraw passes before the block starts
         return True
 
     def execute(self, context):
-        if (self.mode == "SPEED" and not self.notified and getattr(context, "window", None) is not None
+        from_dialog, self.from_dialog = bool(self.from_dialog), False       # said once; a redo or a repeat runs in one go
+        if (self.mode == "SPEED" and from_dialog and not self.notified and getattr(context, "window", None) is not None
                 and self._announce(context)):
             return {"CANCELLED"}                 # nothing is changed yet; the work starts on the next tick
         try:

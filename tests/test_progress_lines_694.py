@@ -169,18 +169,20 @@ class TestSpeedUpNotice(unittest.TestCase):
                          "retiming 884 pieces. The window will not respond for about 25 s")         # measured: 24 s
         self.assertEqual(self.seq.speed_up_notice(442, 2, 1502)[1],
                          "retiming 884 pieces. The window will not respond for about 50 s")         # measured: 49 s
+        self.assertEqual(self.seq.speed_up_estimate(0, 100), 1.0)                                    # never below 1 s
+        self.assertAlmostEqual(self.seq.speed_up_estimate(469, 4800), 52.0, delta=1.0)               # the real episode: 54 s
         self.assertEqual(self.seq.speed_up_notice(1, 1, 3)[1], "retiming 1 piece. The window will not respond for a few seconds")
         self.assertLess(self.seq.speed_up_estimate(400, 10), self.seq.speed_up_estimate(800, 10))
         self.assertLess(self.seq.speed_up_estimate(400, 10), self.seq.speed_up_estimate(400, 4000))
 
-    def _op(self, notified):
+    def _op(self, notified, from_dialog=True):
         seq = self.seq
         reports, timers = [], []
         seq.bpy.app = types.SimpleNamespace(timers=types.SimpleNamespace(
             register=lambda fn, first_interval=0.0, **kw: timers.append((fn, first_interval)), is_registered=lambda f: False))
         seq._SPEED_PROGRESS.reset()
         seq._SPEED_PENDING["on"] = False
-        op = types.SimpleNamespace(mode="SPEED", notified=notified, ripple=True, update_scene_end=True, speed="4",
+        op = types.SimpleNamespace(mode="SPEED", notified=notified, from_dialog=from_dialog, ripple=True, update_scene_end=True, speed="4",
                                    threshold_db=-40.0, min_silence=0.4, padding=0.15, min_keep=0.1,
                                    report=lambda level, text: reports.append(text), _settings=lambda: (-40.0, 0.4, 0.15, 0.1))
         op._announce = types.MethodType(seq.COWORKER_OT_sequencer_remove_silences._announce, op)
@@ -193,7 +195,7 @@ class TestSpeedUpNotice(unittest.TestCase):
         calls = []
         with unittest.mock.patch.object(seq, "_common", lambda *a: ([(1, 2)] * 235, [])), \
                 unittest.mock.patch.object(seq, "_members_and_strips", lambda scene: (2, 12)), \
-                unittest.mock.patch.object(seq, "_scene", lambda c: None), \
+                unittest.mock.patch.object(seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")), \
                 unittest.mock.patch.object(seq, "remove_silences", lambda *a, **k: calls.append(1)):
             seq._PREVIEW["groups"] = [{}]
             out = seq.COWORKER_OT_sequencer_remove_silences.execute(op, ctx)
@@ -218,7 +220,7 @@ class TestSpeedUpNotice(unittest.TestCase):
         seq._SPEED_PROGRESS.sink = types.SimpleNamespace(show=lambda t, owner=None: shown.append(t), clear=lambda owner=None: None,
                                                          show_for=lambda t, s=0, owner=None: shown.append("DONE " + t))
         self.addCleanup(setattr, seq._SPEED_PROGRESS, "sink", WP.StatusBar())
-        with unittest.mock.patch.object(seq, "_scene", lambda c: None), \
+        with unittest.mock.patch.object(seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")), \
                 unittest.mock.patch.object(seq, "remove_silences", lambda *a, **k: {"status": "ok", "message": "Sped up"}):
             out = seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
         self.assertEqual(out, {"FINISHED"})
@@ -229,16 +231,90 @@ class TestSpeedUpNotice(unittest.TestCase):
         seq = self.seq
         op, _reports, _timers = self._op(True)
         seq._SPEED_PROGRESS.begin("x")
-        with unittest.mock.patch.object(seq, "_scene", lambda c: None), \
+        with unittest.mock.patch.object(seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")), \
                 unittest.mock.patch.object(seq, "remove_silences", unittest.mock.Mock(side_effect=RuntimeError("boom"))):
             with self.assertRaises(RuntimeError):
                 seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
         self.assertFalse(seq._SPEED_PROGRESS.running)
 
+    def test_a_script_or_a_redo_runs_in_one_go_and_returns_finished(self):
+        """Not from the dialog (a script, the agent, the redo panel): no notice, no timer, FINISHED when done, as on main."""
+        seq = self.seq
+        op, reports, timers = self._op(False, from_dialog=False)
+        calls = []
+        with unittest.mock.patch.object(seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")),                 unittest.mock.patch.object(seq, "remove_silences", lambda *a, **k: calls.append(k.get("mode")) or {"status": "ok", "message": "Sped up"}):
+            out = seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
+        self.assertEqual(out, {"FINISHED"})
+        self.assertEqual(calls, ["SPEED"])                  # it ran, at once
+        self.assertEqual(timers, [])
+        self.assertEqual(reports, ["Sped up"])
+        self.assertFalse(seq._SPEED_PROGRESS.running)
+
+    def test_the_dialog_flag_is_used_up_so_a_repeat_runs_in_one_go(self):
+        seq = self.seq
+        op, _reports, timers = self._op(False, from_dialog=True)
+        with unittest.mock.patch.object(seq, "_common", lambda *a: ([(1, 2)] * 10, [])),                 unittest.mock.patch.object(seq, "_members_and_strips", lambda scene: (2, 4)),                 unittest.mock.patch.object(seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")):
+            seq._PREVIEW["groups"] = [{}]
+            seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
+        self.assertFalse(op.from_dialog)
+        self.assertEqual(len(timers), 1)
+        seq._SPEED_PROGRESS.reset()
+        seq._SPEED_PENDING.update(on=False, token=None)
+
+    def _announce_and_fire(self, shows, windows):
+        """Announce from the dialog, then run the timer's function with the scene the Sequencer shows *shows* and the
+        window list *windows*; returns the calls of the operator the timer starts and the status line."""
+        seq = self.seq
+        op, _reports, timers = self._op(False)
+        window = object()
+        ctx = types.SimpleNamespace(window=window, area=None, region=None)
+        started = []
+        seq.bpy.context = types.SimpleNamespace(
+            window_manager=types.SimpleNamespace(windows=[window] if windows else []),
+            temp_override=lambda **k: unittest.mock.MagicMock())
+        seq.bpy.ops = types.SimpleNamespace(coworker=types.SimpleNamespace(
+            sequencer_remove_silences=lambda *a, **k: started.append(k) or {"FINISHED"}))
+        self.pushed = []
+        scenes = {"now": types.SimpleNamespace(name="Edit")}
+        with unittest.mock.patch.object(seq, "_common", lambda *a: ([(1, 2)] * 10, [])),                 unittest.mock.patch.object(seq, "_members_and_strips", lambda scene: (2, 4)),                 unittest.mock.patch.object(seq, "_push_undo", self.pushed.append),                 unittest.mock.patch.object(seq, "_scene", lambda c: scenes["now"]):
+            seq._PREVIEW["groups"] = [{}]
+            seq.COWORKER_OT_sequencer_remove_silences.execute(op, ctx)
+            scenes["now"] = types.SimpleNamespace(name=shows)
+            self.assertEqual(len(timers), 1)
+            timers[0][0]()
+            timers[0][0]()                                  # a timer that fires twice starts the edit once
+        return started
+
+    def test_the_dialog_path_announces_then_runs_once_on_the_same_scene(self):
+        started = self._announce_and_fire("Edit", True)
+        self.assertEqual(len(started), 1)
+        self.assertTrue(started[0]["notified"])
+        self.assertEqual(self.pushed, ["Remove Silences"])           # one undo step, pushed by the timer's run
+
+    def test_another_scene_or_no_window_when_the_timer_fires_runs_nothing_and_says_so(self):
+        for shows, windows in (("Other", True), ("Edit", False)):
+            started = self._announce_and_fire(shows, windows)
+            self.assertEqual(started, [])
+            self.assertFalse(self.seq._SPEED_PROGRESS.running)
+            self.assertFalse(self.seq._SPEED_PENDING["on"])
+
+    def test_a_file_load_before_the_timer_fires_runs_nothing(self):
+        seq = self.seq
+        op, _r, timers = self._op(False)
+        started = []
+        seq.bpy.ops = types.SimpleNamespace(coworker=types.SimpleNamespace(sequencer_remove_silences=lambda *a, **k: started.append(k)))
+        with unittest.mock.patch.object(seq, "_common", lambda *a: ([(1, 2)] * 10, [])),                 unittest.mock.patch.object(seq, "_members_and_strips", lambda scene: (2, 4)),                 unittest.mock.patch.object(seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")):
+            seq._PREVIEW["groups"] = [{}]
+            seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object()))
+        seq._speed_on_load()
+        timers[0][0]()
+        self.assertEqual(started, [])
+        self.assertFalse(seq._SPEED_PROGRESS.running)
+
     def test_a_cut_is_not_announced(self):
         op, _reports, timers = self._op(False)
         op.mode = "CUT"
-        with unittest.mock.patch.object(self.seq, "_scene", lambda c: None), \
+        with unittest.mock.patch.object(self.seq, "_scene", lambda c: types.SimpleNamespace(name="Edit")), \
                 unittest.mock.patch.object(self.seq, "remove_silences", lambda *a, **k: {"status": "ok", "message": "Removed"}):
             self.assertEqual(self.seq.COWORKER_OT_sequencer_remove_silences.execute(op, types.SimpleNamespace(window=object())),
                              {"FINISHED"})

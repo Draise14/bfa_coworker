@@ -66,7 +66,7 @@ A claim and its proof. Hook and complete count most.
 You are helping to pick short clips (at most {max_seconds} seconds, at least {min_seconds} seconds) from a longer video.
 Below is part of its transcript. Each line starts with a sentence number such as S214, then the time and a few hints in brackets, then the sentence.
 
-Name up to three stretches that would work as a clip on their own, someone who has not seen the rest understands it, and it ends when the thought ends.
+Name up to {max_candidates} stretches that would work as a clip on their own, someone who has not seen the rest understands it, and it ends when the thought ends.
 A stretch is a run of whole sentences. Answer with the number of its first sentence, the number of its last sentence, and a label of at most eight words.
 Use only the numbers shown. Never give times. Prefer a stretch that starts with a question, a claim or a story, and ends on its answer, result or punchline.
 Skip small talk, greetings, housekeeping and stretches that need what came before. If nothing in this part is good, answer with an empty list.

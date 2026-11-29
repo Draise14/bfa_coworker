@@ -190,7 +190,7 @@ class TestTrimInTheShort(unittest.TestCase):
             scene.frame_end = 3000
             with mock.patch.object(hs, "_fps", lambda s: 24.0), \
                     mock.patch.object(hs, "_trim", lambda s, a, b: order.append(("trim", a, b)) or "Trim: done"), \
-                    mock.patch.object(hs, "_hook", lambda s, p, a, b: order.append(("hook", a, b)) or "Hook Title: done"), \
+                    mock.patch.object(hs, "_hook", lambda s, p, a, b, *_c: order.append(("hook", a, b)) or "Hook Title: done"), \
                     mock.patch.object(hs, "output_preset", lambda s, n: "Output: done"):
                 got = hs.build(scene, {"start": 1000, "end": 1500, "title": "T", "hook": "h"}, {"hook": True})
             self.assertEqual([o[0] for o in order], ["trim", "hook"])

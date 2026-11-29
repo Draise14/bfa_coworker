@@ -39,6 +39,9 @@ __all__ = (
     "file_stem",
     "fit_name",
     "handle_frames",
+    "estimate_width",
+    "font_covers",
+    "fit_hook",
     "hook_frames",
     "hook_text",
     "layout_for",
@@ -56,6 +59,7 @@ __all__ = (
 import json
 import os
 import re
+import unicodedata
 from typing import Any, Sequence
 
 TAG_FROM = "coworker_short_of"          # on a short: the scene it was made from
@@ -66,6 +70,18 @@ TAIL_SECONDS = 0.5                      # and after the last (a pause is never f
 HOOK_SECONDS = 3.0
 HANDLE_SECONDS = 2.0                    # the strips of a short reach this far past the pick on each side (#694): the artist can drag the ends a little
 HOOK_CHARS = 80
+# The hook title's fit (#694): at most three lines, inside the frame with a margin, a block of at most a fifth of the height.
+HOOK_MAX_LINES = 3
+HOOK_MARGIN = 0.07                      # of the frame's width, on each side
+HOOK_MAX_HEIGHT = 0.20                  # of the frame's height
+HOOK_MAX_SIZE = 0.05                    # the largest size, of the frame's height (the old fixed size)
+HOOK_MIN_SIZE = 0.027                   # the smallest sensible size (54 % of the largest): a title that needs less is shortened
+HOOK_LINE_PITCH = 1.2                   # line pitch as a multiple of the size (Inter's, as the captions use)
+HOOK_ELLIPSIS = "..."
+# Width of a character in em when the font can't be measured: the average of Inter's regular face for English text is
+# about 0.53 and of its bold face about 0.58; the estimate is a little wider so that the title errs on the small side.
+_EM_REGULAR, _EM_BOLD = 0.56, 0.62
+_WIDE_REGULAR, _WIDE_BOLD = 1.0, 1.15            # CJK, emoji and symbols: about an em; Blender's synthetic bold makes them wider (seen live)
 # Remove Silences for a short: tighter than for a long edit (threshold dB, shortest silence s, padding s, shortest keep s).
 SILENCES = (-40.0, 0.3, 0.1, 0.2)
 # A short never loses more than this share of its pick to Remove Silences, and keeps at least this many seconds (#692).
@@ -203,6 +219,151 @@ def hook_text(pick: dict[str, Any]) -> str:
     if len(text) > HOOK_CHARS:
         text = text[:HOOK_CHARS].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
     return text
+
+
+def _wide(ch: str) -> bool:
+    """A character that is about one em wide: East Asian wide and full-width forms, symbols and emoji."""
+    cp = ord(ch)
+    return (unicodedata.east_asian_width(ch) in ("W", "F") or cp >= 0x1F000 or 0x2190 <= cp <= 0x2BFF
+            or unicodedata.category(ch) == "So")
+
+
+def estimate_width(text: str, px: float, bold: bool = True) -> float:
+    """The width of *text* at *px* when the font can't be measured: a per-character estimate, :data:`_EM_BOLD` (or
+    :data:`_EM_REGULAR`) em a Latin character, 1.0 (bold: 1.15, measured live) em a wide one (CJK, emoji, symbols).  Inter's real average is 0.53 /
+    0.58 em, so the estimate runs about 5 to 7 % wide; a line of capitals or of ``m`` and ``w`` is wider than the
+    average by up to 25 %, a line of ``i``, ``l`` and ``t`` narrower by up to 40 %: the error of a line is about
+    +/-20 %, and the margin of the fit (7 % each side) plus the estimate's own surplus take most of it.  CJK glyphs are
+    one em in nearly every font (error a few %); an emoji is 1.0 to 1.3 em.  With the font measured (``blf``) the
+    error is about a pixel."""
+    em = _EM_BOLD if bold else _EM_REGULAR
+    wide = _WIDE_BOLD if bold else _WIDE_REGULAR
+    return sum(0.0 if unicodedata.combining(c) else (wide if _wide(c) else em) for c in str(text)) * float(px)
+
+
+_COVERED = ((0x20, 0x7E), (0xA0, 0x17F), (0x370, 0x3FF), (0x400, 0x4FF), (0x2000, 0x206F))
+
+
+def font_covers(text: str) -> bool:
+    """Whether Blender's bundled Inter surely has a glyph for every character of *text*: Latin (with Latin-1 and
+    Extended-A), Greek, Cyrillic, general punctuation (quotes, dashes, the ellipsis), digits and spaces.  A conservative
+    test: anything else (CJK, Arabic, Hebrew, Thai, emoji, symbols) is "not sure", and the title is then left without
+    an explicit font so that Blender's own fallback fonts draw it (a strip with a font set gets none)."""
+    return all(any(a <= ord(c) <= b for a, b in _COVERED) for c in str(text))
+
+
+def _break_word(word: str, width: float, px: float, measure: Any, cur: str) -> tuple[list[str], str]:
+    """A word wider than a line, broken by characters: ``(full lines, the unfinished last one)``; *cur* is the line before
+    it, which is closed first."""
+    lines = [cur] if cur else []
+    piece = ""
+    for ch in word:
+        if piece and measure(piece + ch, px) > width:
+            lines.append(piece)
+            piece = ch
+        else:
+            piece += ch
+    return lines, piece
+
+
+def _wrap(words: Sequence[str], width: float, px: float, measure: Any) -> list[str] | None:
+    """Greedy lines of *words* no wider than *width* at *px*; a single word wider than a line (a long word, or CJK
+    text that has no spaces) is broken by characters.  None only when not even one character fits."""
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        if measure(w, px) > width:
+            if measure(w[:1], px) > width:
+                return None
+            more, cur = _break_word(w, width, px, measure, cur)
+            lines += more
+            continue
+        trial = (cur + " " + w) if cur else w
+        if cur and measure(trial, px) > width:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _balanced(words: Sequence[str], width: float, px: float, measure: Any, count: int) -> list[str]:
+    """The wrap of *words* in *count* lines (or fewer) with the narrowest longest line: the smallest width at which
+    the greedy wrap still gives no more lines (so no one-word last line when the lines can be level)."""
+    best = _wrap(words, width, px, measure) or []
+    lo, hi = 0.0, float(width)
+    for _ in range(14):
+        mid = (lo + hi) / 2.0
+        got = _wrap(words, mid, px, measure)
+        if got is not None and len(got) <= count:
+            best, hi = got, mid
+        else:
+            lo = mid
+    return best
+
+
+def _fit_at_some_size(text: str, res_x: float, res_y: float, measure: Any) -> dict[str, Any] | None:
+    """The largest size (steps of 4 % of the largest) at which *text* wraps into at most three lines that fit the width
+    and the height, the lines balanced; None when even the smallest size is not enough."""
+    width = float(res_x) * (1.0 - 2.0 * HOOK_MARGIN)
+    top, bottom = float(res_y) * HOOK_MAX_SIZE, float(res_y) * HOOK_MIN_SIZE
+    words = text.split()
+    step = max(1.0, top * 0.04)
+    px = top
+    while True:
+        size = max(8, int(round(px)))
+        lines = _wrap(words, width, size, measure)
+        if lines and len(lines) <= HOOK_MAX_LINES and len(lines) * size * HOOK_LINE_PITCH <= float(res_y) * HOOK_MAX_HEIGHT:
+            return {"lines": _balanced(words, width, size, measure, len(lines)), "size": size}
+        if px <= bottom:
+            return None
+        px = max(bottom, px - step)
+
+
+def fit_hook(text: str, res_x: float, res_y: float, measure: Any = None, bold: bool = True) -> dict[str, Any]:
+    """How the hook title is laid out in a frame of *res_x* x *res_y* pixels (#694), no ``bpy``.
+
+    The title gets the largest font size (at most :data:`HOOK_MAX_SIZE` of the frame's height, down to
+    :data:`HOOK_MIN_SIZE`) at which it wraps into at most :data:`HOOK_MAX_LINES` lines, each inside the frame's width
+    less :data:`HOOK_MARGIN` on both sides, and the block (lines x size x :data:`HOOK_LINE_PITCH`) is at most
+    :data:`HOOK_MAX_HEIGHT` of the height.  A title that does not fit at the smallest size is shortened at a word
+    boundary (the longest start that fits) and ends with ``...``; a single word that is too wide is cut in the word.
+
+    *measure*: ``measure(text, px) -> width`` of the title's font (``blf``), or None: then :func:`estimate_width`
+    is used (``bold`` says which per-character width).  Returns ``{"text" (lines joined by a newline), "lines", "size",
+    "shortened", "estimated", "width" (of the widest line, px), "height" (of the block, px)}``."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    estimated = measure is None
+    if measure is None:
+        def measure(t: str, px: float, _bold: bool = bold) -> float:       # type: ignore[misc]
+            return estimate_width(t, px, _bold)
+    out: dict[str, Any] = {"text": "", "lines": [], "size": max(8, int(round(float(res_y) * HOOK_MAX_SIZE))),
+                           "shortened": False, "estimated": estimated, "width": 0.0, "height": 0.0}
+    if not clean:
+        return out
+    shortened = False
+    got = _fit_at_some_size(clean, res_x, res_y, measure)
+    if got is None:
+        shortened = True
+        words = clean.split()
+        for n in range(len(words) - 1, 0, -1):
+            candidate = " ".join(words[:n]).rstrip(" ,;:-.") + HOOK_ELLIPSIS
+            got = _fit_at_some_size(candidate, res_x, res_y, measure)
+            if got is not None:
+                break
+        if got is None:                      # one word that is too wide: cut it in the word
+            word = words[0]
+            while len(word) > 1 and got is None:
+                word = word[:-1]
+                got = _fit_at_some_size(word + HOOK_ELLIPSIS, res_x, res_y, measure)
+            if got is None:
+                got = {"lines": [HOOK_ELLIPSIS], "size": max(8, int(round(float(res_y) * HOOK_MIN_SIZE)))}
+    lines, size = got["lines"], got["size"]
+    out.update(text=chr(10).join(lines), lines=lines, size=size, shortened=shortened,
+               width=max(measure(ln, size) for ln in lines), height=len(lines) * size * HOOK_LINE_PITCH)
+    return out
 
 
 def file_stem(name: str) -> str:

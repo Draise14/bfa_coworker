@@ -3798,142 +3798,30 @@ def _collect_all_mentionables() -> list[dict]:
     return items
 
 
-def _filter_mentionables(
-    items: list[dict],
-    filter_text: str = "",
-    category: str = "",
-) -> list[dict]:
-    """Filter mentionable items by text and category."""
-    filtered = items
-    if category and category in _MENTION_CATEGORIES:
-        filtered = [i for i in filtered if i.get("category") == category]
-    if filter_text:
-        filter_lower = filter_text.lower()
-        filtered = [i for i in filtered if filter_lower in i["name"].lower()]
-    return filtered
+def _filter_mentionables(items: list[dict], filter_text: str = "") -> list[dict]:
+    """The mentionable items whose name holds every word of *filter_text* (any case, any order:
+    "Key Li" finds "Key Light", "light key" too)."""
+    words = filter_text.lower().split()
+    if not words:
+        return items
+    return [i for i in items if all(w in i["name"].lower() for w in words)]
 
 
 class BFACW_OT_mention_search(Operator):  # type: ignore[misc]
-    """Search for scene items by name and insert @mention into chat."""
+    """Put an @ at the caret of the chat's input and open its list of scene items"""
     bl_idname = "bfacw.mention_search"
     bl_label = "@ Mention"
-    bl_description = "Search objects, materials, collections, and more to insert @mention"
-
-    filter_text: StringProperty(  # type: ignore[valid-type]
-        name="Filter",
-        default="",
-    )
-    category: StringProperty(  # type: ignore[valid-type]
-        name="Category",
-        default="",
-    )
+    bl_description = ("Mention an object, material or collection: puts an @ in the chat's input "
+                      "and opens the same list typing @ does")
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        wm = context.window_manager
-        props = wm.bfacw_chat_props  # type: ignore[attr-defined]
-
-        # Auto-detect filter from input: if user typed @word, use word as filter.
-        current_input = props.chat_input or ""
-        if not self.filter_text and "@" in current_input:
-            # Find the last @ and extract text after it.
-            last_at = current_input.rfind("@")
-            after_at = current_input[last_at + 1:]
-            # If there's text after @ without a space, use it as filter.
-            if after_at and not after_at.startswith(" "):
-                self.filter_text = after_at.split()[-1] if after_at.split() else ""
-
-        # Collect and filter items.
-        all_items = _collect_all_mentionables()
-        filtered = _filter_mentionables(all_items, self.filter_text, self.category)
-
-        if not filtered:
-            self.report({"INFO"}, "No matches found.")
+        # One picker (#740): the chat on screen -- the one of the area this was called from, else
+        # the one with the keyboard, else the first one drawn -- gets the keyboard and an "@";
+        # its inline list opens as for a typed "@".
+        from . import chat_editor as _ce
+        if not _ce.mention_here(context):
+            self.report({"INFO"}, "Open a Coworker chat to mention something in it")
             return {"CANCELLED"}
-
-        def _draw_menu(menu, _context):
-            layout = menu.layout
-
-            # Category filter buttons.
-            row = layout.row(align=True)
-            row.label(text="", icon='VIEWZOOM')
-            op = row.operator("bfacw.mention_search", text="All", icon='NONE')
-            op.category = ""
-            op.filter_text = self.filter_text
-            for cat_key, cat_info in _MENTION_CATEGORIES.items():
-                op = row.operator(
-                    "bfacw.mention_search",
-                    text="",
-                    icon=cat_info["icon"],
-                )
-                op.category = cat_key
-                op.filter_text = self.filter_text
-
-            layout.separator()
-
-            # Filtered results.
-            display_items = filtered[:50]  # Limit to 50.
-            if self.filter_text:
-                layout.label(
-                    text="{:d} matches for '{:s}'".format(len(display_items), self.filter_text),
-                    icon='SORTBYEXT',
-                )
-            else:
-                layout.label(
-                    text="{:d} items".format(len(display_items)),
-                    icon='INFO',
-                )
-
-            for item in display_items:
-                cat = item.get("category", "object")
-                cat_info = _MENTION_CATEGORIES.get(cat, _MENTION_CATEGORIES["object"])
-                op = layout.operator(
-                    "bfacw.mention_insert",
-                    text="[{:s}] {:s}".format(item["type"], item["name"]),
-                    icon=cat_info["icon"],
-                )
-                op.object_name = item["name"]
-                op.category = cat
-
-        wm.popup_menu(_draw_menu, title="@ Mention", icon='OUTLINER_OB_MESH')
-        return {"FINISHED"}
-
-
-class BFACW_OT_mention_insert(Operator):  # type: ignore[misc]
-    """Insert an @mentioned item name into the chat input."""
-    bl_idname = "bfacw.mention_insert"
-    bl_label = "Insert @mention"
-    bl_description = "Insert the selected item name as an @mention in the chat input"
-
-    object_name: StringProperty(  # type: ignore[valid-type]
-        name="Item Name",
-        default="",
-    )
-    category: StringProperty(  # type: ignore[valid-type]
-        name="Category",
-        default="object",
-    )
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        wm = context.window_manager
-        props = wm.bfacw_chat_props  # type: ignore[attr-defined]
-        current = props.chat_input or ""
-
-        # Remove any partial @mention that was being typed.
-        # Find the last @ and remove everything after it.
-        if "@" in current:
-            last_at = current.rfind("@")
-            before_at = current[:last_at]
-            after_at = current[last_at + 1:]
-            # If there's text after @ without a space, it's a partial mention.
-            if after_at and not after_at.startswith(" "):
-                current = before_at
-
-        # Insert the mention.
-        mention = "@{:s}".format(self.object_name)
-        if current and not current.endswith(" "):
-            mention = " " + mention
-        props.chat_input = current + mention + " "
-        _redraw_areas(context)
         return {"FINISHED"}
 
 
@@ -4645,9 +4533,6 @@ def _start_again(with_local_model: bool) -> None:
 # ---------------------------------------------------------------------------
 # Timer for UI updates
 
-# Track whether we already opened the mention popup for the current @
-_mention_popup_open = False
-
 # Last status mirrored from the turn worker into the UI property.  The worker
 # records ``_agent_state.ui_status`` (plain Python); the main-thread timer
 # applies it to ``props.chat_status``.  The marker avoids re-applying an
@@ -4666,13 +4551,11 @@ _IDLE_REDRAW_INTERVAL = 2.0
 
 def chat_timer_update() -> float | None:
     """
-    Timer callback that periodically redraws chat areas, animates
-    the "Thinking..." indicator, and auto-opens the mention popup
-    when the user types @ in the input field.
+    Timer callback that periodically redraws chat areas and animates
+    the "Thinking..." indicator.
 
     Registered when the add-on starts, runs while Blender is alive.
     """
-    global _mention_popup_open
     global _last_applied_ui_status
     global _last_ui_signature
     global _last_idle_redraw
@@ -4740,35 +4623,6 @@ def chat_timer_update() -> float | None:
             if _props is not None:
                 _props.chat_status = _ui_status
         _last_applied_ui_status = _ui_status
-
-    # Auto-open @mention popup when user types @ in input.
-    try:
-        for wm in bpy.data.window_managers:
-            props = getattr(wm, "bfacw_chat_props", None)
-            if props is None:
-                continue
-            text = props.chat_input or ""
-            # Typed in the GPU chat (editor / compact sidebar)?  It has its
-            # own inline @ list -- a native popup would steal its keys.
-            from . import chat_editor as _ce
-            if _ce.draft_from_gpu(text):
-                continue
-            if "@" in text and not _ac._agent_state.is_thinking:
-                last_at = text.rfind("@")
-                after = text[last_at + 1:]
-                # Only trigger if @ is at end or followed by text (not space).
-                if not after or (not after.startswith(" ") and len(after) <= 30):
-                    if not _mention_popup_open:
-                        _mention_popup_open = True
-                        # Defer popup to avoid timer re-entrancy.
-                        bpy.app.timers.register(
-                            lambda: _open_mention_for_at(text),
-                            first_interval=0.0,
-                        )
-            else:
-                _mention_popup_open = False
-    except Exception:
-        pass
 
     # Re-link a pinned image the scene dropped (agent undo, orphan cleanup).
     if _sticky_attachment:
@@ -4850,22 +4704,6 @@ def _tag_chat_regions_redraw() -> None:
                 for region in area.regions:
                     if region.type == 'UI':
                         region.tag_redraw()
-
-
-def _open_mention_for_at(text: str) -> float | None:
-    """Open the mention popup filtered by the text after @."""
-    global _mention_popup_open
-    try:
-        last_at = text.rfind("@")
-        after = text[last_at + 1:] if last_at >= 0 else ""
-        # Don't open if user already inserted a mention (space after @).
-        if after.startswith(" "):
-            _mention_popup_open = False
-            return None
-        bpy.ops.bfacw.mention_search(filter_text=after)
-    except Exception:
-        pass
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -6858,7 +6696,6 @@ _classes = (
     BFACW_OT_queue_item,
     BFACW_OT_queue_show,
     BFACW_OT_mention_search,
-    BFACW_OT_mention_insert,
     BFACW_OT_edit_rules,
     BFACW_OT_reload_rules,
     BFACW_OT_agent_start,

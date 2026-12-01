@@ -522,7 +522,7 @@ let the agent app you already pay for do the work, or drive Blender from your ow
     "The Coworker editor: a full-size chat in your theme",
     "Any area → Editor Type → Coworker",
     "A short conversation with a reply and the folded Workshop",
-    "1. Header, 2. Toolshelf, 3. Chat, 4. Input"
+    "1. Header, 2. Chat, 3. Input with its icon row"
 )}
 
 ---
@@ -765,7 +765,7 @@ object or material).
     "The Coworker editor: a full-size chat in your theme",
     "Any area → Editor Type → Coworker",
     "A short conversation: your message, the folded Workshop, a reply with a list",
-    "1. Header (mode, status, Start / Stop), 2. Toolshelf, 3. Chat, 4. Input with Send"
+    "1. Header (mode, status, Start / Stop), 2. Chat, 3. Input with Send and its icon row"
 )}
 
 ---
@@ -1072,10 +1072,10 @@ Both work like a chat app: the newest message sits at the bottom, the input is p
 
 """ + _image(
     "coworker_editor",
-    "The Coworker editor: the full chat, with its toolshelf and sidebar",
+    "The Coworker editor: the full chat, with its sidebar",
     "Any area → Editor Type → Coworker",
     "A conversation with a finished turn, the Workshop folded, a reply with a table or code block",
-    "1. Header (Chat / View menus, Coworker · Ask · Plan, mode and status), 2. Toolshelf, 3. Chat, 4. Input, 5. Sidebar panels"
+    "1. Header (Chat / View menus, Coworker · Ask · Plan, mode and status), 2. Chat, 3. Input with its icon row, 4. Sidebar panels"
 ) + """
 
 ---
@@ -1084,8 +1084,8 @@ Both work like a chat app: the newest message sits at the bottom, the input is p
 
 | Part | What's in it |
 |------|-------------|
-| **Header** | The **Chat** menu (New Thread, Stop, @ Mention, Edit in Text Field (IME), Attach Image / Render / Screen, Show / Clear Queue, Copy / Export Session Log), the **View** menu (toolshelf and sidebar, Zoom In / Out / Reset, Jump to Newest, Small / Medium / Large Thumbnails), **Coworker · Ask · Plan**, the mode and status, Start / Stop and settings |
-| **Toolshelf** (T) | **Chat**: New Thread, @ Mention, Stop · **Attach**: Attach Image..., Attach Render, Attach Screen · **Session**: Goal & Plan, Project Rules, Copy / Export Session Log |
+| **Header** | The **Chat** menu (New Thread, Stop, @ Mention, Edit in Text Field (IME), Attach Image / Render / Screen, Goal & Plan, Project Rules, Show / Clear Queue, Copy / Export Session Log), the **View** menu (sidebar, Zoom In / Out / Reset, Jump to Newest, Small / Medium / Large Thumbnails), **Coworker · Ask · Plan**, the mode and status, Start / Stop and settings |
+| **Input row** | Under the input, the same icon buttons as the sidebar chat: @ Mention, Stop (while a turn runs) or Revert (after one), then pick an image, Attach Render, Attach Screen. There is no toolshelf: everything else is in the **Chat** menu |
 | **Centre** | The chat itself. **Ctrl+wheel** zooms it |
 | **Sidebar** (N) | The same panels as the 3D View's Coworker tab: Queue, Plan, History, Session, Status & Diagnostics and the Coworker controls |
 
@@ -1122,7 +1122,7 @@ The tab holds, top to bottom: **Queue**, **Plan**, the **Coworker Chat** (the co
 **The sidebar chat's buttons:**
 
 - **Top bar** — the mode (Local, Remote, Agent or Harness; click for Model / Effort), the status, Start / Stop, settings, and *Open the Coworker editor*.
-- **Bottom toolbar** — New Thread, @ Mention, Stop (while a turn runs) or Revert (after one), then the image buttons: pick an image, Attach Render, Attach Screen.
+- **Bottom toolbar** — @ Mention (puts an **@** in the input and opens the same list typing it does), Stop (while a turn runs) or Revert (after one), then the image buttons: pick an image, Attach Render, Attach Screen. The Coworker editor has the same row under its input.
 
 ---
 
@@ -1820,7 +1820,7 @@ with the tool, its input, ok / error / waiting, how long it took and a short pre
 
 ### 🖼️ Images for your app
 
-Drop an image on the Coworker editor (or use the image picker in its **Attach** toolshelf).
+Drop an image on the Coworker editor (or use the image button under its input, or the **Chat** menu's Attach entries).
 Your app reads it with the `get_attached_image` tool — handy for "make it look like this".
 
 ### 🔒 Session token
@@ -3859,7 +3859,7 @@ The add-on registers **{len(operators)} operator classes** that provide the user
 - **Chat Clear** — Clears conversation history
 - **Chat Stop** — Stops current generation
 - **Copy Message** — Copies message to clipboard
-- **@mention Search/Insert** — Object search popup
+- **@ Mention** — Puts an @ in the chat's input and opens its list of scene items
 - **Edit/Reload Rules** — Project rules management
 - **Agent Start/Stop** — Full agent lifecycle
 

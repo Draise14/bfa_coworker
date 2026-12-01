@@ -253,6 +253,9 @@ class InputBox:
     match_count: int = 0
     _mention_start: int | None = None      # offset of the "@" being completed
     _slash: bool = False                   # completing a "/command" rather than an "@"
+    # The "@" that is finished (a pick was accepted, or Esc closed its list): (offset, end of
+    # the mention).  It stays closed while the caret is past the end (#740).
+    _mention_done: tuple[int, int] | None = None
     blink_phase: bool = True               # the host toggles this for the caret blink
     big_buttons: bool = False              # double-height buttons (the editor's full chat)
     attach_buttons: bool = True            # image picker / render / screen on the button row (#213)
@@ -299,8 +302,19 @@ class InputBox:
         at = text.rfind("@", 0, pos)
         if at < 0 or (at > 0 and not text[at - 1].isspace()):
             return None
+        done = self._mention_done
+        if done is not None:
+            if done[0] == at and text[at:at + 1] == "@" and pos > done[1]:
+                return None             # a finished mention: the words after it are no query
+            self._mention_done = None   # the caret went back into it, or the text changed
         query = text[at + 1:pos]
-        if any(ch.isspace() for ch in query) or len(query) > 40:
+        if query.startswith('"'):       # @"Key Light": quoted, up to a closing quote (#740)
+            query = query[1:]
+            if '"' in query:
+                return None
+        # Spaces are part of the name being looked for (#740): the host's provider says
+        # whether anything still matches; the list is just empty (closed) when nothing does.
+        if len(query) > 40:
             return None
         self._mention_start = at
         return query
@@ -324,12 +338,28 @@ class InputBox:
         self.suggestion_index = 0
         self._refresh_suggestions()
 
+    def insert_mention(self) -> None:
+        """What the @ Mention button does (#740): an "@" at the caret, with a space before it
+        unless the caret is at the start or after whitespace, and the list opens as it does
+        for a typed "@".  A selection is replaced, as typing would."""
+        m = self.model
+        sel = m.selection
+        at = sel[0] if sel else m.cursor
+        before = m.text[at - 1] if at > 0 else ""
+        m.insert(("" if not before or before.isspace() else " ") + "@")
+        self.suggestion_index = 0
+        self._mention_done = None
+        self._refresh_suggestions()
+
     def accept_suggestion(self, index: int | None = None) -> None:
         if not self.suggestions or self._mention_start is None:
             return
         pick = self.suggestions[self.suggestion_index if index is None else index]
-        self.model.anchor = self._mention_start
+        start = self._mention_start
+        self.model.anchor = start       # the whole typed query, an opening quote too
         self.model.insert(pick.insert + " ")
+        if not self._slash:
+            self._mention_done = (start, start + len(pick.insert))
         self.suggestions, self._mention_start = [], None
 
     # -- host calls -----------------------------------------------------------------
@@ -489,6 +519,8 @@ class InputBox:
                 self.accept_suggestion()
                 return True
             if key.type == "ESC":
+                if self._mention_start is not None and not self._slash:
+                    self._mention_done = (self._mention_start, m.cursor)
                 self.suggestions, self._mention_start = [], None
                 return True
         if key.type in ("RET", "NUMPAD_ENTER"):

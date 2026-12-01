@@ -486,7 +486,9 @@ class ChatSurface:
         pad = style.pad * (0.7 if self.compact else 1.0)
         canvas.push_clip(rect)      # never paint outside the chat's room (other panels)
         canvas.fill(rect, style.back)
-        if self.compact and (self.on_resize is not None or (self.tools and notice is None)):
+        # The icon row along the bottom: the sidebar chat's (with its resize grip) and the
+        # Coworker editor's, which has no grip (#740).
+        if (self.compact and self.on_resize is not None) or (self.tools and notice is None):
             rect = self._draw_grip(canvas, rect, self.tools if notice is None else (), actions)
         top_edge = rect.top
         if top is not None:

@@ -176,7 +176,7 @@ def _blur() -> None:
     box = _FOCUS["box"]
     if box is not None:
         box.focused = False
-        box.suggestions = []
+        box.close_list()
     _redraw()
     _FOCUS["box"] = _FOCUS["region"] = None
 

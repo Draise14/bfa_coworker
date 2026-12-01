@@ -43,7 +43,9 @@ ICON_NAMES = ("remove_silences", "captions", "vertical", "transcribe", "tidy_nod
 # Reframe's layout icons (#606): a tall frame with the parts a layout makes, drawn in Bforartists'
 # palette by ``_misc/build_reframe_icons.py`` (PNGs only, same file scheme and loading as above).
 LAYOUT_ICON_NAMES = ("reframe_full", "reframe_full_blur", "reframe_full_tracked", "reframe_split_half",
-                     "reframe_split_top", "reframe_split_bottom", "reframe_track_all")
+                     "reframe_split_top", "reframe_split_bottom", "reframe_track_all",
+                     "reframe_zoom_top_left", "reframe_zoom_top_right", "reframe_zoom_center",
+                     "reframe_zoom_bottom_left", "reframe_zoom_bottom_right")
 THEMES = ("dark", "light")
 SIZES = (32, 64)
 

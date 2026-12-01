@@ -16,9 +16,8 @@ Bforartists' ``bl_ui.space_toolsystem_common.draw_entries(layout, context, entri
 the region's width (icon only when narrow, with names at four columns).  An entry only needs ``poll`` and
 ``draw(layout, as_icon=...)``; :class:`ReframeButton` is that.
 
-Where an action works on a plain strip and on a part of a split alike, one entry stands for both: ``on_split`` names the
-operator that does the work when the active strip is a part of a split (Centre Crop and Blur Fill go back to one picture
-with that framing, Reset Framing puts the part back to its default).
+An entry always names the same operator, on a plain strip and on a part of a split alike: ``bfacw.reframe`` handles a
+part of a split itself (#746).
 """
 
 from __future__ import annotations
@@ -37,7 +36,6 @@ __all__ = (
     "entries",
     "rows",
     "shows_in",
-    "target",
 )
 
 from dataclasses import dataclass
@@ -63,8 +61,7 @@ OPERATORS = ("bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subj
 @dataclass(frozen=True)
 class Entry:
     """One Reframe action.  *icon* names Coworker's own PNG (``wand/icons.py``, ``""`` for none), *fallback* the Blender
-    icon used without it.  *layout* is the layout id the button shows pressed for.  *on_split* is ``(operator, props)``
-    to run instead when the active strip is a part of a split.  *menu*: a submenu instead of an operator.  *where*:
+    icon used without it.  *layout* is the layout id the button shows pressed for.  *menu*: a submenu instead of an operator.  *where*:
     the places that draw it (``"reframe"`` the Strip > Reframe menu, ``"layout"`` the Reframe Layout menu, ``"panel"``
     the toolshelf panel and the Blender sidebar box).  *running*: only while Follow Subject runs."""
 
@@ -76,7 +73,6 @@ class Entry:
     icon: str = ""
     fallback: str = "NONE"
     layout: str = ""
-    on_split: tuple = ()
     menu: str = ""
     where: tuple = ("reframe", "panel")
     running: bool = False
@@ -104,10 +100,8 @@ def _build() -> tuple[Entry, ...]:
         _move("LEFT", "Pan Left", "TRIA_LEFT"), _move("RIGHT", "Pan Right", "TRIA_RIGHT"),
         _move("UP", "Pan Up", "TRIA_UP"), _move("DOWN", "Pan Down", "TRIA_DOWN"),
         _move("ZOOM_IN", "Zoom In", "ZOOM_IN"), _move("ZOOM_OUT", "Zoom Out", "ZOOM_OUT"),
-        Entry(full.id, full.short, "frame", "bfacw.reframe", (("action", "CROP"),), full.icon, full.fallback, full.id,
-              on_split=("bfacw.reframe_layout", (("layout", full.id),))),
-        Entry(blur.id, blur.short, "frame", "bfacw.reframe", (("action", "BLUR_FILL"),), blur.icon, blur.fallback, blur.id,
-              on_split=("bfacw.reframe_layout", (("layout", blur.id),))),
+        Entry(full.id, full.short, "frame", "bfacw.reframe", (("action", "CROP"),), full.icon, full.fallback, full.id),
+        Entry(blur.id, blur.short, "frame", "bfacw.reframe", (("action", "BLUR_FILL"),), blur.icon, blur.fallback, blur.id),
         Entry("zoom_to", "Zoom To", "frame", icon="", fallback="ZOOM_IN", menu=ZOOM_TO_MENU, where=("reframe",)),
         Entry(tracked.id, tracked.short, "follow", "bfacw.reframe_follow_subject", (), tracked.icon, tracked.fallback,
               tracked.id),
@@ -116,8 +110,7 @@ def _build() -> tuple[Entry, ...]:
         *_layouts(),
         Entry("swap", "Swap", "layout", "bfacw.reframe_swap", (), "", "ARROW_LEFTRIGHT", where=("layout", "panel")),
         # the one that throws framing away goes last (wand rules, #610)
-        Entry("reset", "Reset Framing", "reset", "bfacw.reframe", (("action", "RESET_FRAMING"),), "", "LOOP_BACK",
-              on_split=("bfacw.reframe_reset", ())),
+        Entry("reset", "Reset Framing", "reset", "bfacw.reframe", (("action", "RESET_FRAMING"),), "", "LOOP_BACK"),
     )
 
 
@@ -136,13 +129,6 @@ def shows_in(view_type: Any) -> bool:
 def _blender_icon(name: str) -> str:
     from ..shared import icon as safe_icon
     return safe_icon(name)
-
-
-def target(entry: Entry, split: bool = False) -> tuple[str, tuple]:
-    """``(operator, props)`` the entry runs: its own, or ``on_split`` when the active strip is part of a split."""
-    if split and entry.on_split:
-        return entry.on_split
-    return entry.operator, entry.props
 
 
 def rows(where: str, running: str = "", scope: tuple = ()) -> list[Any]:
@@ -166,7 +152,7 @@ def _text(entry: Entry, running: str = "") -> str:
     return entry.label
 
 
-def draw_entry(layout: Any, entry: Entry, *, text: str | None = None, current: str = "", split: bool = False,
+def draw_entry(layout: Any, entry: Entry, *, text: str | None = None, current: str = "",
                running: str = "", previews: bool = True) -> Any:
     """Draw *entry* as one button (or submenu) in *layout*: its icon (Coworker's PNG, else the Blender fallback; with
     *previews* False the Blender icon only, see ``reframe_layouts._draw_buttons``), pressed when it is *current*,
@@ -183,9 +169,8 @@ def draw_entry(layout: Any, entry: Entry, *, text: str | None = None, current: s
     kwargs: dict[str, Any] = dict(icon_args, text=text)
     if entry.layout:
         kwargs["depress"] = current == entry.layout
-    operator, props = target(entry, split)
-    op = host.operator(operator, **kwargs)
-    for name, value_ in props:
+    op = host.operator(entry.operator, **kwargs)
+    for name, value_ in entry.props:
         setattr(op, name, value_)
     return op
 
@@ -193,40 +178,37 @@ def draw_entry(layout: Any, entry: Entry, *, text: str | None = None, current: s
 class ReframeButton:
     """One entry for Bforartists' ``draw_entries`` (icon only when the region is narrow, with its name at four columns)."""
 
-    __slots__ = ("entry", "current", "split", "running", "previews", "poll")
+    __slots__ = ("entry", "current", "running", "previews", "poll")
 
-    def __init__(self, entry: Entry, current: str = "", split: bool = False, running: str = "",
-                 previews: bool = True):
-        self.entry, self.current, self.split, self.running, self.previews = entry, current, split, running, previews
+    def __init__(self, entry: Entry, current: str = "", running: str = "", previews: bool = True):
+        self.entry, self.current, self.running, self.previews = entry, current, running, previews
         self.poll = True
 
     def draw(self, layout: Any, *, as_icon: bool) -> None:
         if self.poll:
             draw_entry(layout, self.entry, text="" if as_icon else _text(self.entry, self.running),
-                       current=self.current, split=self.split, running=self.running, previews=self.previews)
+                       current=self.current, running=self.running, previews=self.previews)
 
 
-def entries(current: str = "", separator: Any = SEPARATOR, split: bool = False, running: str = "",
-            previews: bool = True) -> list[Any]:
+def entries(current: str = "", separator: Any = SEPARATOR, running: str = "", previews: bool = True) -> list[Any]:
     """The toolshelf's entries (everything of the panel, in order), buttons for ``draw_entries``; *separator* between the
     groups (Bforartists' own ``Separator``)."""
     out: list[Any] = []
     for row in rows("panel", running):
-        out.append(separator if row is SEPARATOR else ReframeButton(row, current, split, running, previews))
+        out.append(separator if row is SEPARATOR else ReframeButton(row, current, running, previews))
     return out
 
 
-def draw_menu(layout: Any, where: str, current: str = "", split: bool = False, running: str = "") -> None:
+def draw_menu(layout: Any, where: str, current: str = "", running: str = "") -> None:
     """A menu's entries (``where``: ``"reframe"`` or ``"layout"``), named and iconed as in the toolshelf."""
     for row in rows(where, running):
         if row is SEPARATOR:
             layout.separator()
         else:
-            draw_entry(layout, row, current=current, split=split, running=running)
+            draw_entry(layout, row, current=current, running=running)
 
 
-def draw_toolshelf(layout: Any, context: Any, current: str, tools: Any = None, split: bool = False,
-                   running: str = "") -> None:
+def draw_toolshelf(layout: Any, context: Any, current: str, tools: Any = None, running: str = "") -> None:
     """The toolshelf panel's drawing: Bforartists' own grid (icon buttons by the region's width, names at four
     columns, as the Video panel), else a plain column.  *tools* is ``bl_ui.space_toolsystem_common`` (found
     when ``None``).  An exception from the helper (Bforartists changed it) falls back to the column too."""
@@ -239,11 +221,11 @@ def draw_toolshelf(layout: Any, context: Any, current: str, tools: Any = None, s
     separator = getattr(tools, "Separator", None)
     if draw is not None and separator is not None:
         try:
-            draw(layout, context, entries(current, separator, split, running))
+            draw(layout, context, entries(current, separator, running))
             return
         except Exception:  # pylint: disable=broad-exception-caught
             pass                      # a half-drawn grid may be in the layout; the column follows it
     col = layout.column(align=True)
-    for entry in entries(current, SEPARATOR, split, running):
+    for entry in entries(current, SEPARATOR, running):
         if entry is not SEPARATOR:
             entry.draw(col, as_icon=False)

@@ -548,26 +548,26 @@ def _draw_inside(layout: Any, context: Any) -> None:
 
 # -- placement -------------------------------------------------------------------------------
 
-def _state(context: Any) -> tuple[str, bool, str]:
-    """What the buttons need to know: the active strip's layout (for *pressed*), whether it is a part of a split (Centre
-    Crop, Blur Fill and Reset Framing then work on the layout), and Follow Subject's progress text (``""`` when idle)."""
+def _state(context: Any) -> tuple[str, str]:
+    """What the buttons need to know: the active strip's layout (for *pressed*) and Follow Subject's progress text
+    (``""`` when idle)."""
     try:
         running = reframe_subjects.progress() or ""
     except Exception:  # pylint: disable=broad-exception-caught
         running = ""
-    return _active_layout(context), _active_part(context)[1] is not None, running
+    return _active_layout(context), running
 
 
 def draw_menu(layout: Any, context: Any, where: str) -> None:
     """Strip > Reframe (``"reframe"``) or Strip > Reframe Layout (``"layout"``), drawn from the one list of entries."""
-    current, split, running = _state(context)
-    re_entries.draw_menu(layout, where, current, split, running)
+    current, running = _state(context)
+    re_entries.draw_menu(layout, where, current, running)
 
 
 def _draw_buttons(layout: Any, context: Any) -> None:
     """The sidebar's box (Blender, Bforartists with its toolshelf tabs off): the same entries as the toolshelf, in titled
     groups."""
-    current, split, running = _state(context)
+    current, running = _state(context)
     # Bforartists with its toolshelf tabs on draws the Video wand icons (previews) in the toolshelf: previews
     # drawn in the sidebar at the same time leave those blank (measured, #606).  So the sidebar box uses the
     # Blender fallback icons there, and its own PNGs where the toolshelf has none (Blender, tabs off).
@@ -581,19 +581,19 @@ def _draw_buttons(layout: Any, context: Any) -> None:
         grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
         grid.scale_y = 1.5 if len(group) > 1 else 1.2
         for entry in group:
-            re_entries.draw_entry(grid, entry, current=current, split=split, running=running, previews=previews)
+            re_entries.draw_entry(grid, entry, current=current, running=running, previews=previews)
     _draw_inside(layout, context)
 
 
 class BFACW_PT_reframe_sidebar(Panel):
-    """The Reframe box in the Sequencer's and the Preview's sidebar: all buttons in Blender and in Bforartists with its
+    """The Reframe box in the Sequencer's and the Preview's sidebar (Tool tab): all buttons in Blender and in Bforartists with its
     toolshelf tabs off; with the tabs on only the Frame Inside sliders (the buttons are in the toolshelf)"""
     bl_label = PANEL_LABEL
     bl_idname = "BFACW_PT_reframe_sidebar"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "UI"
-    bl_category = places.SIDEBAR_CATEGORY
-    bl_order = places.SIDEBAR_ORDER["reframe"]
+    bl_category = places.TOOL_CATEGORY               # Reframing is a tool: the sidebar's Tool tab (#742)
+    bl_order = places.TOOL_ORDER["reframe"]
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -629,24 +629,36 @@ class BFACW_PT_reframe_toolshelf(Panel):
         return places.tabs_on(space) and re_entries.shows_in(getattr(space, "view_type", ""))
 
     def draw(self, context: Any) -> None:
-        current, split, running = _state(context)
-        re_entries.draw_toolshelf(self.layout, context, current, None, split, running)
+        current, running = _state(context)
+        re_entries.draw_toolshelf(self.layout, context, current, None, running)
 
 
-def _zoom_to_buttons(context: Any = None) -> list[Any]:
+# Zoom To: a parent panel and one sub-panel per zoom ("2x", "1.5x"), each with its five regions as standard toolshelf
+# entries: the pattern of Bforartists' UV toolshelf panels (``bl_parent_id``, ``HIDE_BG``, ``draw_entries``).  The parent
+# draws the dialog entry; the second sub-panel starts closed.
+
+def _zoom_poll_sidebar(context: Any) -> bool:
+    return places.sidebar_poll(context.space_data, re_entries.PREVIEW_VIEWS)
+
+
+def _zoom_poll_shelf(context: Any) -> bool:
+    return places.shelf_poll(context.space_data, re_entries.PREVIEW_VIEWS)
+
+
+def _zoom_children(zoom_id: str) -> list:
     from . import reframe_zoom
-    return reframe_zoom.buttons()
+    return reframe_zoom.region_buttons(zoom_id)
 
 
 class BFACW_PT_zoom_to_sidebar(Panel):
-    """Zoom To in the Sequencer's and the Preview's sidebar (Blender; Bforartists with its toolshelf tabs off): the presets of
-    Strip > Reframe > Zoom To as buttons"""
+    """Zoom To in the Sequencer's and the Preview's sidebar, Tool tab (Blender; Bforartists with its toolshelf tabs off): the
+    dialog entry, then a sub-panel per zoom with its regions as buttons"""
     bl_label = "Zoom To"
     bl_idname = "BFACW_PT_zoom_to_sidebar"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "UI"
-    bl_category = places.SIDEBAR_CATEGORY
-    bl_order = places.SIDEBAR_ORDER["zoom_to"]
+    bl_category = places.TOOL_CATEGORY
+    bl_order = places.TOOL_ORDER["zoom_to"]
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
@@ -654,14 +666,49 @@ class BFACW_PT_zoom_to_sidebar(Panel):
         return places.sidebar_poll(context.space_data, re_entries.PREVIEW_VIEWS)
 
     def draw(self, context: Any) -> None:
-        grid = self.layout.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
-        for button in _zoom_to_buttons(context):
-            if button is not None:
-                button.draw(grid, as_icon=False)
+        from . import reframe_zoom
+        reframe_zoom.draw_column(self.layout, [reframe_zoom.dialog_button()])
+
+
+class BFACW_PT_zoom_to_2x_sidebar(Panel):
+    bl_label = "2x"
+    bl_idname = "BFACW_PT_zoom_to_2x_sidebar"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = places.TOOL_CATEGORY
+    bl_parent_id = "BFACW_PT_zoom_to_sidebar"
+    zoom = "2.0"
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _zoom_poll_sidebar(context)
+
+    def draw(self, context: Any) -> None:
+        from . import reframe_zoom
+        reframe_zoom.draw_column(self.layout, _zoom_children(self.zoom))
+
+
+class BFACW_PT_zoom_to_15x_sidebar(Panel):
+    bl_label = "1.5x"
+    bl_idname = "BFACW_PT_zoom_to_15x_sidebar"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = places.TOOL_CATEGORY
+    bl_parent_id = "BFACW_PT_zoom_to_sidebar"
+    bl_options = {"DEFAULT_CLOSED"}
+    zoom = "1.5"
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _zoom_poll_sidebar(context)
+
+    def draw(self, context: Any) -> None:
+        from . import reframe_zoom
+        reframe_zoom.draw_column(self.layout, _zoom_children(self.zoom))
 
 
 class BFACW_PT_zoom_to_toolshelf(Panel):
-    """Zoom To in Bforartists' toolshelf, tab Strip: the presets of Strip > Reframe > Zoom To as buttons"""
+    """Zoom To in Bforartists' toolshelf, tab Strip: a parent panel (the dialog entry) with a sub-panel per zoom"""
     bl_label = "Zoom To"
     bl_idname = "BFACW_PT_zoom_to_toolshelf"
     bl_space_type = "SEQUENCE_EDITOR"
@@ -676,7 +723,45 @@ class BFACW_PT_zoom_to_toolshelf(Panel):
 
     def draw(self, context: Any) -> None:
         from . import reframe_zoom
-        reframe_zoom.draw_toolshelf(self.layout, context)
+        reframe_zoom.draw_toolshelf_entries(self.layout, context, [reframe_zoom.dialog_button()])
+
+
+class BFACW_PT_zoom_to_2x_toolshelf(Panel):
+    bl_label = "2x"
+    bl_idname = "BFACW_PT_zoom_to_2x_toolshelf"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "TOOLS"
+    bl_category = places.SHELF_CATEGORY
+    bl_parent_id = "BFACW_PT_zoom_to_toolshelf"
+    bl_options = {"HIDE_BG"}
+    zoom = "2.0"
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _zoom_poll_shelf(context)
+
+    def draw(self, context: Any) -> None:
+        from . import reframe_zoom
+        reframe_zoom.draw_toolshelf_entries(self.layout, context, _zoom_children(self.zoom))
+
+
+class BFACW_PT_zoom_to_15x_toolshelf(Panel):
+    bl_label = "1.5x"
+    bl_idname = "BFACW_PT_zoom_to_15x_toolshelf"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "TOOLS"
+    bl_category = places.SHELF_CATEGORY
+    bl_parent_id = "BFACW_PT_zoom_to_toolshelf"
+    bl_options = {"HIDE_BG", "DEFAULT_CLOSED"}
+    zoom = "1.5"
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _zoom_poll_shelf(context)
+
+    def draw(self, context: Any) -> None:
+        from . import reframe_zoom
+        reframe_zoom.draw_toolshelf_entries(self.layout, context, _zoom_children(self.zoom))
 
 
 class BFACW_MT_reframe_layout(Menu):
@@ -800,7 +885,10 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
 
 _CLASSES = (BFACW_OT_reframe_layout, BFACW_OT_reframe_swap, BFACW_OT_reframe_reset, BFACW_OT_reframe_inside_key,
             BFACW_MT_reframe_layout,
-            BFACW_PT_reframe_sidebar, BFACW_PT_zoom_to_sidebar)
+            BFACW_PT_reframe_sidebar, BFACW_PT_zoom_to_sidebar, BFACW_PT_zoom_to_2x_sidebar,
+            BFACW_PT_zoom_to_15x_sidebar)
+_TOOLSHELF = (BFACW_PT_reframe_toolshelf, BFACW_PT_zoom_to_toolshelf, BFACW_PT_zoom_to_2x_toolshelf,
+              BFACW_PT_zoom_to_15x_toolshelf)       # Bforartists only: Blender refuses a TOOLS category
 _DONE: list[type] = []
 
 
@@ -808,7 +896,7 @@ def register() -> None:
     _register_sliders()
     classes = list(_CLASSES)
     if _wand._has_toolshelf_tabs():                       # pylint: disable=protected-access
-        classes += [BFACW_PT_reframe_toolshelf, BFACW_PT_zoom_to_toolshelf]   # Bforartists only: Blender refuses a TOOLS category
+        classes += _TOOLSHELF
     for cls in classes:
         bpy.utils.register_class(cls)
         _DONE.append(cls)

@@ -773,9 +773,11 @@ def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1) -> str
     if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606)
         raise ReframeError("'{:s}' is part of a split: use the Reframe layouts (Strip > Reframe Layout) to change it.".format(strip.name))
     mod = find_modifier(strip)
+    if mod is None and plain_marker(strip) is None and action == "RESET_FRAMING":
+        return "none"                           # never framed: nothing to reset (#742)
     if mod is None and plain_marker(strip) is None:
         reframe_strip(scene, strip, "BLUR_FILL" if action == "BLUR_FILL" else "CROP")
-        if action in {"CROP", "BLUR_FILL", "RESET_FRAMING"}:
+        if action in {"CROP", "BLUR_FILL"}:
             return "added"
         mod = find_modifier(strip)
     if mod is None:                             # the plain crop (#632)
@@ -890,10 +892,22 @@ def _follow_targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[
         elif mod is None:
             skipped.append("{:s} (not reframed yet)".format(s.name))
         elif get_inputs(mod).get("Blur Fill"):
-            skipped.append("{:s} (Blur Fill shows the whole shot)".format(s.name))
+            skipped.append("{:s} (Blur Fill shows the whole shot: press Centre Crop first)".format(s.name))
         else:
             ok.append(s)
     return ok, skipped
+
+
+def frame_unframed(scene: Any, strips: Iterable[Any]) -> list[str]:
+    """Give each strip that was never framed (no Reframe modifier, no plain crop, not a part of a split) a Centre Crop, so
+    Follow Subject has something to follow (#742); the names of the strips that got one."""
+    done = []
+    for s in strips:
+        if (find_modifier(s) is None and plain_marker(s) is None and s.get(rp.PUNCH) is None
+                and not _layouts.is_split_part(s)):
+            reframe_strip(scene, s, "CROP")
+            done.append(s.name)
+    return done
 
 
 def start_follow(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str = "single",
@@ -1108,6 +1122,17 @@ class BFACW_OT_reframe(Operator):
     def poll(cls, context: Any) -> bool:
         return _seq_poll(context, cls)
 
+    @classmethod
+    def description(cls, _context: Any, properties: Any) -> str:
+        """The tooltip of the action this button runs (#742): Pan Left, Zoom In, Centre Crop... each their own."""
+        row = next((r for r in _ACTIONS if r[0] == getattr(properties, "action", "")), None)
+        if row is None:
+            return cls.__doc__ or ""
+        text = row[2]
+        if row[0] in ("CROP", "BLUR_FILL"):
+            text += ". On a part of a split the strip becomes one picture again with this framing"
+        return agent_line(text)
+
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
         strips = [s for s in scene.sequence_editor.strips_all if s.select and s.type in STRIP_TYPES]
@@ -1123,10 +1148,12 @@ class BFACW_OT_reframe(Operator):
                 return {'CANCELLED'}
             self.report({'WARNING'}, "{:d} part(s) of a split left alone: use the Reframe layouts.".format(len(parts)))
         try:
-            for s in strips:
-                apply_reframe(scene, s, self.action, self.step)
+            results = [apply_reframe(scene, s, self.action, self.step) for s in strips]
         except ReframeError as ex:
             self.report({'ERROR'}, str(ex))
+            return {'CANCELLED'}
+        if self.action == "RESET_FRAMING" and all(r == "none" for r in results):
+            self.report({'WARNING'}, "Nothing to reset: the selected strips were never framed.")
             return {'CANCELLED'}
         return {'FINISHED'}
 
@@ -1140,7 +1167,7 @@ class BFACW_OT_reframe_follow_subject(Operator):
         "person, what moves on the screen or the pointer",
         "Faces need a vision model: a Remote one, or Coworker started with a Local one that can see. What moves "
         "needs none.")
-    bl_options = {'REGISTER'}
+    bl_options = {'REGISTER', 'UNDO'}
 
     follow_kind: EnumProperty(  # type: ignore[valid-type]
         name="Find", items=[("auto", "Faces and Screen", "Faces and people when a vision model is connected, and what moves"),
@@ -1170,11 +1197,14 @@ class BFACW_OT_reframe_follow_subject(Operator):
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
         strips = [s for s in scene.sequence_editor.strips_all if s.select and s.type in STRIP_TYPES]
+        framed = frame_unframed(scene, strips)
+        first = ("Centre Crop added to {:s} first. ".format(", ".join(framed[:3]) + (", ..." if len(framed) > 3 else ""))
+                 if framed else "")
         try:
-            self.report({'INFO'}, start_follow(scene, strips, self.follow_kind, self.subject_layout))
+            self.report({'INFO'}, first + start_follow(scene, strips, self.follow_kind, self.subject_layout))
         except (ReframeError, reframe_follow.Unavailable) as ex:
-            self.report({'WARNING'}, str(ex))
-            return {'CANCELLED'}
+            self.report({'WARNING'}, first + str(ex))
+            return {'FINISHED'} if framed else {'CANCELLED'}       # the Centre Crop stays: one undo step with it
         return {'FINISHED'}
 
 

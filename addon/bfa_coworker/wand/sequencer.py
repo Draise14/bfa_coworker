@@ -88,6 +88,7 @@ from bpy.types import Operator, Panel  # pylint: disable=import-error
 from .. import short_plan
 from ..strip_file import movie_filepath
 from . import cut_plan, icons, silences
+from . import marker_entries
 from . import panel_places as places
 from .scene import poll as _sequencer_poll, sequencer_scene
 from .spec import OperatorSpec, Param, Place, agent_line
@@ -1779,7 +1780,6 @@ class CoworkerEntry:
 OTHERS = (
     ("bfacw.level_voice", "BFACW_OT_level_voice", "Level Voice", "level_voice", "PLAY_SOUND"),
     ("bfacw.auto_captions", "BFACW_OT_auto_captions", "Auto Captions", "captions", "FONT_DATA"),
-    ("bfacw.make_chapters", "BFACW_OT_make_chapters", "Make Chapters", "chapters", "MARKER_HLT"),
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
     ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit Transcript", "transcribe", "TEXT"),
 )
@@ -1913,18 +1913,30 @@ def _draw_submenu(layout: Any, menu_id: str, icon: str, fallback: str) -> None:
         layout.menu(menu_id, icon=safe_icon(fallback))
 
 
-def _highlights_running() -> bool:
+def _marker_state(context: Any) -> tuple[bool, bool, bool]:
+    """``(a search runs, there are picks, the markers switch is on)``, from the Highlights module when it is loaded."""
     module = sys.modules.get((__package__ or "").rpartition(".")[0] + ".highlight_picks_ops")
-    return bool(module is not None and getattr(module, "_JOB", {}).get("running"))
+    state = getattr(module, "marker_state", None)
+    try:
+        return state(context) if state is not None else (False, False, False)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return False, False, False
 
 
-def _draw_highlights_entries(layout: Any) -> None:
-    """Find Highlights (it opens a dialog, so the dots) and, while a search runs, Stop (#742)."""
-    from ..shared import icon as safe_icon
-    if _registered("BFACW_OT_highlights_find"):
-        layout.operator("bfacw.highlights_find", text="Find Highlights...", icon=safe_icon("VIEWZOOM"))
-        if _highlights_running():
-            layout.operator("bfacw.highlights_stop", text="Stop Find Highlights", icon=safe_icon("CANCEL"))
+def _draw_marker_menu(self: Any, context: Any) -> None:
+    """The Coworker section of the header's Marker menu (#742): what works on the whole timeline (Make Chapters, Find
+    Highlights..., Stop while a search runs, Check Picks, Markers), drawn from ``wand/marker_entries.py`` as the Marker
+    tab of the toolshelf and the sidebar are."""
+    if getattr(context.space_data, "view_type", "") not in VIEWS:
+        return
+    running, picks, markers_on = _marker_state(context)
+    shown = marker_entries.rows(running, picks, _registered)
+    if not shown:
+        return
+    layout = self.layout
+    layout.separator()
+    layout.operator_context = "INVOKE_DEFAULT"
+    marker_entries.draw_section(layout, shown, markers_on)
 
 
 def _draw_strip_menu(self: Any, context: Any) -> None:
@@ -1952,7 +1964,6 @@ def _draw_strip_menu(self: Any, context: Any) -> None:
         if _registered(cls_name):
             icons.operator(layout, idname, name=icon, fallback=fallback,
                            text=text + ("" if idname in NO_DIALOG else "..."))
-    _draw_highlights_entries(layout)
     for menu_id, icon, fallback in SUBMENUS:
         if _registered(menu_id):
             _draw_submenu(layout, menu_id, icon, fallback)
@@ -1978,6 +1989,10 @@ def register() -> None:
     for cls in classes:
         bpy.utils.register_class(cls)
         _REGISTERED.append(cls)
+    marker_menu = getattr(bpy.types, "SEQUENCER_MT_marker", None)          # the header's Marker menu: Coworker's section (#742)
+    if marker_menu is not None:
+        marker_menu.append(_draw_marker_menu)
+        _HOOKED.append((marker_menu, _draw_marker_menu))
     for place in SPEC.places:
         if place.kind == "menu":
             menu = getattr(bpy.types, place.target, None)

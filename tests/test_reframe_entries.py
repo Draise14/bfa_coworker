@@ -209,16 +209,17 @@ class TestDrawing(_Base):
         self.assertEqual(got["Stop Follow Subject (2 of 9)"][0], "bfacw.reframe_follow_stop")
         self.assertEqual(got["Zoom To"][0], E.ZOOM_TO_MENU)
 
-    def test_on_a_split_part_one_entry_does_what_two_did(self):
-        got = {r[1]["text"]: r for r in self._menu("reframe", split=True) if r[0] != "--"}
-        self.assertEqual((got["Centre Crop"][0], got["Centre Crop"][2].layout), ("bfacw.reframe_layout", "full"))
-        self.assertEqual((got["Blur Fill"][0], got["Blur Fill"][2].layout), ("bfacw.reframe_layout", "full_blur"))
-        self.assertEqual(got["Reset Framing"][0], "bfacw.reframe_reset")
-        # Follow Subject keeps the menu's operator (it asks what to find); Pan and Zoom are #741's
-        self.assertEqual(got["Follow Subject"][0], "bfacw.reframe_follow_subject")
-        self.assertEqual(got["Pan Left"][0], "bfacw.reframe")
-        plain = {r[1]["text"]: r for r in self._menu("reframe", split=False) if r[0] != "--"}
-        self.assertEqual(plain["Centre Crop"][0], "bfacw.reframe")
+    def test_centre_crop_blur_fill_and_reset_framing_always_name_bfacw_reframe(self):
+        # #746: the operator handles a part of a split itself, so the entry is the same on every strip
+        # and in every place (the menu and the panel)
+        want = {"Centre Crop": "CROP", "Blur Fill": "BLUR_FILL", "Reset Framing": "RESET_FRAMING"}
+        for log in (self._menu("reframe"), self._shelf()):
+            got = {r[1]["text"]: r for r in log if r[0] != "--"}
+            for text, action in want.items():
+                self.assertEqual((got[text][0], got[text][2].action), ("bfacw.reframe", action), text)
+        for entry in E.ENTRIES:
+            self.assertFalse(hasattr(entry, "on_split"), entry.id)
+        self.assertFalse(hasattr(E, "target"))
 
     def test_only_the_current_layout_is_pressed(self):
         for item in rl.LAYOUTS:
@@ -297,7 +298,7 @@ class TestViews(unittest.TestCase):
 
     def test_the_toolshelf_draws_through_the_list(self):
         text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
-        self.assertIn("re_entries.draw_toolshelf(self.layout, context, current, None, split, running)", text)
+        self.assertIn("re_entries.draw_toolshelf(self.layout, context, current, None, running)", text)
         self.assertNotIn("wide=", text)
         self.assertNotIn(chr(92) + "n", text)      # a lost line continuation (#628 review)
 

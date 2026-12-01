@@ -21,6 +21,7 @@ Run with::
 
 __all__ = ()
 
+import os
 import re
 import sys
 import types
@@ -510,6 +511,7 @@ class _Rec:
     def __init__(self):
         self.log = []
         self.operator_context = ""
+        self.scale_y = 1.0
 
     def separator(self):
         self.log.append(("--",))
@@ -517,56 +519,115 @@ class _Rec:
     def column(self, align=False):
         return self
 
-    def operator(self, idname, text="", icon="NONE"):
+    def row(self, align=False):
+        return self
+
+    def label(self, text="", icon="NONE"):
+        pass
+
+    def operator(self, idname, text="", icon="NONE", icon_value=0):
         op = types.SimpleNamespace()
-        self.log.append((idname, text, icon, op))
+        self.log.append((idname, text, icon_value or icon, op))
         return op
 
 
 class TestPresetsAreOneList(unittest.TestCase):
-    """#742: the submenu, the toolshelf panel and the sidebar panel show the same presets."""
+    """#742: the submenu and the Zoom To panels show the same presets, each region with its own icon."""
 
     def _rows(self, log):
         return [(r[1], r[2], getattr(r[3], "region", None), getattr(r[3], "zoom", None), getattr(r[3], "dialog", None))
                 for r in log if r[0] != "--"]
 
-    def test_the_menu_and_the_panel_draw_the_same_presets(self):
+    def setUp(self):
+        from unittest import mock
+        self.real_icons = R._import("wand.icons")
+        patcher = mock.patch.dict(sys.modules, {R._PKG + ".wand.icons": types.SimpleNamespace(icon_id=lambda name: 0)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_regions_are_in_the_frames_order_and_each_has_its_own_icon(self):
+        self.assertEqual(rz.PANEL_ORDER, ("TOP_LEFT", "TOP_RIGHT", "CENTER", "BOTTOM_LEFT", "BOTTOM_RIGHT"))
+        self.assertEqual(set(rz.REGION_ICONS), {r[0] for r in rz.REGIONS})
+        self.assertEqual(len(set(rz.REGION_ICONS.values())), 5)                      # none repeated
+        icons = self.real_icons
+        for name in rz.REGION_ICONS.values():
+            self.assertIn(name, icons.LAYOUT_ICON_NAMES)
+            for theme in icons.THEMES:
+                for size in icons.SIZES:
+                    self.assertTrue(os.path.isfile(icons.png_path(name, theme, size)), name)
+
+    def test_the_menu_draws_the_presets_in_that_order_with_those_icons(self):
         menu = _Rec()
         rz.BFACW_MT_reframe_zoom_to.draw(types.SimpleNamespace(layout=menu), None)
-        panel = _Rec()
-        rz.draw_toolshelf(panel, None, types.SimpleNamespace())
-        self.assertEqual(self._rows(menu.log), self._rows(panel.log))
-        self.assertEqual(len(self._rows(menu.log)), 11)
-        self.assertEqual(menu.log[5][0], "--")                    # a separator after each zoom block
-        self.assertEqual([r[0] for r in panel.log].count("--"), 0)     # (the plain column has none)
-
-    def test_the_panel_goes_through_draw_entries_with_its_separator(self):
-        seen = []
-        sep = object()
-        rz.draw_toolshelf(_Rec(), None, types.SimpleNamespace(Separator=sep,
-                                                              draw_entries=lambda lay, ctx, ents: seen.append(ents)))
-        self.assertEqual(seen[0].count(sep), 2)
-        rows = [e for e in seen[0] if e is not sep]
+        rows = self._rows(menu.log)
         self.assertEqual(len(rows), 11)
-        narrow = _Rec()
-        for entry in rows:
+        self.assertEqual([r[2] for r in rows[:5]], list(rz.PANEL_ORDER))
+        self.assertEqual(menu.log[5][0], "--")                    # a separator after each zoom block
+        self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
+
+    def test_a_sub_panel_has_the_five_regions_of_its_zoom_as_toolshelf_entries(self):
+        for z_id, z_label, *_a in rz.ZOOMS:
+            entries = rz.region_buttons(z_id)
+            self.assertEqual([e.region for e in entries], list(rz.PANEL_ORDER))
+            self.assertEqual({e.zoom for e in entries}, {z_id})
+            self.assertEqual([e.label for e in entries], ["Top Left", "Top Right", "Centre", "Bottom Left", "Bottom Right"])
+            self.assertEqual(rz.zoom_label(z_id), z_label)
+            self.assertTrue(all(e.poll and callable(e.draw) for e in entries))          # for Bforartists' draw_entries
+        self.assertEqual([rz.zoom_label(z[0]) for z in rz.ZOOMS], ["2x", "1.5x"])
+
+    def test_the_entries_draw_their_own_icon_and_names_only_when_wide(self):
+        wide, narrow = _Rec(), _Rec()
+        for entry in rz.region_buttons("2.0"):
+            entry.draw(wide, as_icon=False)
             entry.draw(narrow, as_icon=True)
+        self.assertEqual([r[1] for r in wide.log], ["Top Left", "Top Right", "Centre", "Bottom Left", "Bottom Right"])
         self.assertTrue(all(r[1] == "" for r in narrow.log))
+        self.assertEqual([r[2] for r in wide.log], ["ANCHOR_TOP", "ANCHOR_TOP", "ANCHOR_CENTER", "ANCHOR_BOTTOM", "ANCHOR_BOTTOM"])
+        self.assertEqual([r[3].region for r in wide.log], list(rz.PANEL_ORDER))
+        self.assertTrue(all(r[3].zoom == "2.0" and r[3].punch_in is False for r in wide.log))
+
+    def test_the_toolshelf_draws_through_draw_entries_and_falls_back_to_a_column(self):
+        seen = []
+        rz.draw_toolshelf_entries(_Rec(), None, rz.region_buttons("1.5"),
+                                  types.SimpleNamespace(draw_entries=lambda lay, ctx, ents: seen.append(ents)))
+        self.assertEqual(len(seen[0]), 5)
+        column = _Rec()
+        rz.draw_toolshelf_entries(column, None, rz.region_buttons("1.5"), types.SimpleNamespace())
+        self.assertEqual(len(self._rows(column.log)), 5)
+        self.assertTrue(all(r[1] for r in column.log))                    # full-width buttons with names
+
+        def boom(*_a):
+            raise RuntimeError("changed")
+        column = _Rec()
+        rz.draw_toolshelf_entries(column, None, rz.region_buttons("1.5"), types.SimpleNamespace(draw_entries=boom))
+        self.assertEqual(len(self._rows(column.log)), 5)
 
     def test_every_preset_sets_its_region_and_zoom_and_the_dialog_one_opens_the_dialog(self):
         panel = _Rec()
-        rz.draw_toolshelf(panel, None, types.SimpleNamespace())
+        for z_id, *_a in rz.ZOOMS:
+            rz.draw_column(panel, rz.region_buttons(z_id))
+        rz.draw_column(panel, [rz.dialog_button()])
         rows = self._rows(panel.log)
         self.assertEqual({(r[2], r[3]) for r in rows[:-1]},
                          {(r_id, z_id) for z_id, *_a in rz.ZOOMS for r_id, *_b in rz.REGIONS})
         self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
 
-    def test_the_panels_follow_the_reframe_panels_places(self):
-        src = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
-        for name, tail in (("BFACW_PT_zoom_to_sidebar", "places.sidebar_poll(context.space_data, re_entries.PREVIEW_VIEWS)"),
-                           ("BFACW_PT_zoom_to_toolshelf", "places.shelf_poll(context.space_data, re_entries.PREVIEW_VIEWS)")):
-            body = src[src.index("class " + name):]
-            self.assertIn(tail, body[:body.index("def draw(")], name)
+    def test_each_button_has_its_own_tooltip(self):
+        tips = set()
+        for z_id, z_label, *_a in rz.ZOOMS:
+            for r_id, r_label, *_b in rz.REGIONS:
+                tip = rz.BFACW_OT_reframe_zoom_to.description(None, types.SimpleNamespace(region=r_id, zoom=z_id, dialog=False))
+                tips.add(tip)
+                self.assertIn(z_label, tip)
+        self.assertEqual(len(tips), 10)
+        self.assertTrue(any(t.startswith("Zoom to the top left corner of the picture, 2x") for t in tips))
+        self.assertTrue(any(t.startswith("Zoom to the centre of the picture, 1.5x") for t in tips))
+        self.assertIn("options", rz.BFACW_OT_reframe_zoom_to.description(None, types.SimpleNamespace(region="", zoom="", dialog=True)))
+
+    def test_the_icon_script_draws_the_five_icons(self):
+        text = (_ROOT / "_misc" / "build_reframe_icons.py").read_text(encoding="utf-8")
+        for name in rz.REGION_ICONS.values():
+            self.assertIn('"{:s}"'.format(name), text)
 
 
 class TestWhereItIs(unittest.TestCase):
@@ -576,7 +637,7 @@ class TestWhereItIs(unittest.TestCase):
         icons = (_ROOT / "tests" / "data" / "blender_icons.txt").read_text(encoding="utf-8").split()
         rows = [row for row in rz.preset_rows() if row is not None]
         self.assertEqual(len(rows), 11)
-        for label, _region, _zoom, icon_name in rows:
+        for label, _region, _zoom, icon_name, _png in rows:
             self.assertIn(icon_name, icons, label)
         self.assertEqual([r[0] for r in rows if r[0].endswith("...")], ["Zoom To..."])
         src = (_ADDON / "reframe_zoom.py").read_text(encoding="utf-8")

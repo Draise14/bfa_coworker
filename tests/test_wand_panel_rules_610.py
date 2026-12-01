@@ -38,11 +38,14 @@ _BUTTON_SCOPES = (
     ("reframe.py", ("BFACW_MT_reframe",)),
     ("reframe_layouts.py", ("_draw_buttons", "BFACW_MT_reframe_layout")),
     ("wand/reframe_entries.py", ("draw_entry", "ReframeButton")),                      # #742 the one list of entries
-    ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu", "_draw_progress_box")),      # #694 the progress box
+    ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu", "_draw_progress_box", "_draw_marker_menu",
+                           "_draw_submenu")),
+    ("wand/marker_entries.py", ("draw_entry", "MarkerButton")),                                           # #742      # #694 the progress box
     ("wand/icons.py", ("operator", "menu")),
-    ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "_draw_dialog")),       # #614
+    ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "_draw_dialog", "BFACW_PT_marker_sidebar",
+                                "BFACW_PT_marker_toolshelf")),                     # #614, #742
     ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),                          # #542 Make Chapters
-    ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to", "ZoomButton")),                  # #542 Zoom To
+    ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to", "ZoomButton", "draw_column")),                  # #542 Zoom To
     ("level_voice_ops.py", ("_draw_dialog",)),                                        # #697 Level Voice
 )
 # Panels whose labels that are plain text (not a formatted message) are section headers.
@@ -196,7 +199,7 @@ class Order(unittest.TestCase):
             self.assertEqual(rows[-1].label, "Reset Framing", place)
         draw = next(f for c in _scoped(_tree("reframe.py"), ("BFACW_MT_reframe",)) for f in c.body
                     if getattr(f, "name", "") == "draw")
-        self.assertIn("'reframe'", ast.unparse(draw))
+        self.assertTrue(draw.body)          # (the menu's own drawing is checked against the list in test_reframe_entries)
 
     def test_the_transcript_panels_wands_end_with_the_ones_that_remove(self) -> None:
         panel = _scoped(_tree("transcript_edit_ops.py"), ("BFACW_PT_transcript",))[0]

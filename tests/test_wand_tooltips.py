@@ -44,7 +44,10 @@ _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
               ),
              ("wand/reframe_entries.py", ("OPERATORS",)),
              # the Highlights panel (#614)
-             ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick")),
+             ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "BFACW_PT_marker_sidebar", "BFACW_PT_marker_toolshelf")),
+             # the Marker entries (#742): one table of the operators, drawn by the Marker menu, the sidebar and the toolshelf
+             ("wand/marker_entries.py", ("OPERATORS",)),
+             ("wand/sequencer.py", ("_draw_marker_menu", "_draw_submenu")),
              # Make Chapters' dialog and Zoom To's menu (#542)
              ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),
              ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to",)),

@@ -117,7 +117,7 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   up to 4, 2 when not given); without it `zoom` is Frame Inside's. `zoom_to` cannot be combined with `pan_x`, `pan_y` or `key`: refused. `punch_in=true` keys it over the strip instead (eases
   in, holds, eases out; for tutorials). Reset Framing undoes either. The same from a script:
   `bpy.ops.bfacw.reframe_zoom_to(region='TOP_LEFT', zoom='2.0', punch_in=False)` on the selected strips.
-- Chapters for a video's description: the user's Make Chapters wand (Strip > Coworker, the Video panel, the Transcript
+- Chapters for a video's description: the user's Make Chapters wand (Marker > Make Chapters..., the Marker tab, the Transcript
   panel) asks the model for sentence numbers and titles and makes timeline markers `CH1: Title` ... and a text
   "Chapters" with `0:00 Title` lines. It needs Local or Remote (an External Agent or Harness runs its own model); from
   a script: `bpy.ops.bfacw.make_chapters(count_auto=True, min_seconds=10)`; it runs in the background and writes when it

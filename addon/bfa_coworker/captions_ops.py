@@ -295,6 +295,23 @@ def transcription_available() -> bool:
     return mod is not None and hasattr(mod, "load_for_media")
 
 
+def _other_media(data: Any, media: str) -> str:
+    """The file name a transcript says it is of, when that is not *media* (compared by the media key); ``""`` when it is
+    of *media*, says nothing (a hand-made file) or the two can't be compared."""
+    block = data.get("media") if isinstance(data, dict) else None
+    key = block.get("key") if isinstance(block, dict) else None
+    mod = _transcripts()
+    if not key or mod is None or not hasattr(mod, "media_key"):
+        return ""
+    try:
+        mine = mod.media_key(bpy.path.abspath(media))[0]
+    except (OSError, ValueError, TypeError):
+        return ""
+    if mine == key:
+        return ""
+    return os.path.basename(str(block.get("path") or "")) or "another file"
+
+
 def load_words(media: str, language: str | None, transcript_path: str = "",
                windows: Any = None) -> tuple[list, str | None]:
     """The timed words for *media*: from *transcript_path* (``bfa_coworker.transcript/1``
@@ -308,6 +325,10 @@ def load_words(media: str, language: str | None, transcript_path: str = "",
             raise CaptionsError("Couldn't read the transcript {:s}: {!s}".format(path, ex)) from None
         except ValueError:
             raise CaptionsError("The transcript {:s} isn't JSON.".format(os.path.basename(path))) from None
+        other = _other_media(data, media)
+        if other:
+            raise CaptionsError("The transcript {:s} is of {:s}, not of {:s}: pick the transcript of this clip, or leave "
+                                "Transcript empty.".format(os.path.basename(path), other, os.path.basename(media)))
         return cap.transcript_words(data), (data.get("language") if isinstance(data, dict) else None)
     mod = _transcripts()
     if mod is None or not hasattr(mod, "load_for_media"):
@@ -592,6 +613,8 @@ def _caption_job(job: dict[str, Any], results: list) -> str:
         if real and "hasn't been transcribed yet" in str(ex):
             raise CaptionsError(" ".join(real)) from None
         raise CaptionsError(" ".join([str(ex)] + [e for e in real if e not in str(ex)])) from None
+    if isinstance(p.get("remember"), dict):         # the run's options are the next dialog's (on the scene captioned, #749)
+        cm.MEMORY.remember(scene, p["remember"])
     if job.get("undo", True):
         try:
             bpy.ops.ed.undo_push(message="Auto Captions")
@@ -2868,22 +2891,31 @@ def _font_names() -> list[str]:
     return [f.name for f in bpy.data.fonts]
 
 
-def _timeline_settings(scene: Any, sources: list) -> dict[str, Any]:
-    """What the Coworker captions already on the timeline over *sources* were made with (their first line's tag); ``{}``
-    when they have none."""
+def _timeline_settings(scene: Any, sources: list) -> tuple[dict[str, Any], bool]:
+    """``(settings, differ)``: what the Coworker captions already on the timeline over the picked strips *sources* were
+    made with.  Only the caption lines over the spans of those strips count.  ``({}, False)``: there are none (or their
+    tags say nothing).  ``({}, True)``: they were not made alike (another style, position or animation, a speaker's own
+    look, another run on another part), so none of them speaks for the rest."""
     ed = getattr(scene, "sequence_editor", None)
     if ed is None:
-        return {}
-    keys = set()
+        return {}, False
+    spans: dict[str, list[tuple[float, float]]] = {}
     for s in _media_strips(sources):
         path = media_path(s)
         if path:
-            keys.add(source_key(path))
-    lines = [s for s in _owned(ed, keys) if (tag_of(s) or {}).get("role") == "line"] if keys else []
+            spans.setdefault(source_key(path), []).append((_left(s), _right(s)))
+    lines = [s for s in _owned(ed, set(spans)) if (tag_of(s) or {}).get("role") == "line"
+             and any(_left(s) < b and _right(s) > a for a, b in spans[(tag_of(s) or {}).get("source")])]
     if not lines:
-        return {}
-    first = min(lines, key=lambda s: (_left(s), s.name))
-    return cm.from_tag(tag_of(first), (int(scene.render.resolution_x), int(scene.render.resolution_y)), _font_names())
+        return {}, False
+    res = (int(scene.render.resolution_x), int(scene.render.resolution_y))
+    found = [cm.from_tag(tag_of(s), res, _font_names()) for s in sorted(lines, key=lambda s: (_left(s), s.name))]
+    found = [f for f in found if f]
+    if not found:
+        return {}, False
+    if any(f != found[0] for f in found[1:]):
+        return {}, True
+    return found[0], False
 
 
 def _given(op: Any, name: str) -> bool:
@@ -2897,8 +2929,8 @@ def _given(op: Any, name: str) -> bool:
 def _recall_into(op: Any, scene: Any, sources: list) -> None:
     """Open with the settings of the captions on the timeline, else the last run's (the same for Auto Captions and Make
     Captions); the options the caller passed are kept."""
-    _ORIGIN["text"] = cm.recall_into(op, scene, _timeline_settings(scene, sources), lambda name: _given(op, name),
-                                     _font_names())
+    settings, differ = _timeline_settings(scene, sources)
+    _ORIGIN["text"] = cm.recall_into(op, scene, settings, lambda name: _given(op, name), _font_names(), differ)
 
 
 def _reset_defaults(self: Any, _context: Any) -> None:
@@ -2942,13 +2974,13 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         description="How many lines a caption may have; words that don't fit become another caption", options={'SKIP_SAVE'})
     transcript_path: StringProperty(  # type: ignore[valid-type]
         name="Transcript", subtype='FILE_PATH', default="",
-        description="A transcript file (.json, bfa_coworker.transcript/1) to caption from instead of transcribing")
+        description="A transcript file (.json, bfa_coworker.transcript/1) to caption from instead of transcribing", options={'SKIP_SAVE'})
     replace_edited: BoolProperty(  # type: ignore[valid-type]
         name="Replace Edited Captions", default=False,
         description="Replace captions changed by hand since Auto Captions made them (reworded, moved, trimmed); "
-                    "off: they are kept")
+                    "off: they are kept", options={'SKIP_SAVE'})
     animation: EnumProperty(  # type: ignore[valid-type]
-        name="Animation", items=_ANIM_ITEMS, default=cap.ANIM_STYLE, options={'HIDDEN'},
+        name="Animation", items=_ANIM_ITEMS, default=cap.ANIM_STYLE, options={'HIDDEN', 'SKIP_SAVE'},
         description="The single animation list of before: the line animation (use Animate, Line Animation and Word "
                     "Animation instead)")
     animate: EnumProperty(  # type: ignore[valid-type]
@@ -3020,9 +3052,9 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
     speakers: BoolProperty(  # type: ignore[valid-type]
         name="A Channel per Speaker", default=False,
         description="Each selected sound file is one speaker: their captions go on a channel of their own, with "
-                    "their own style and position if you like")
+                    "their own style and position if you like", options={'SKIP_SAVE'})
     speaker_labels: BoolProperty(  # type: ignore[valid-type]
-        name="Name Labels", default=False, description="Each caption starts with its speaker's name (\"Ana: ...\")")
+        name="Name Labels", default=False, description="Each caption starts with its speaker's name (\"Ana: ...\")", options={'SKIP_SAVE'})
     speaker_list: CollectionProperty(type=BFACW_PG_caption_speaker)  # type: ignore[valid-type]
     reset_defaults: BoolProperty(  # type: ignore[valid-type]
         name="Reset to Defaults", default=False, options={'SKIP_SAVE'}, update=_reset_defaults,
@@ -3056,8 +3088,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         scene = seq_scene(context)
         plan = _plan_of(self)
         highlight = cap.word_parts(plan["word"])[0]
-        if _ORIGIN["text"]:
-            layout.label(text=_ORIGIN["text"])
+        layout.label(text=_ORIGIN["text"] or " ")           # the row stays when it is empty: Reset does not move the button
         layout.prop(self, "reset_defaults", toggle=True)
         # Style: how the captions look.
         box = layout.box()
@@ -3172,6 +3203,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
                          'INFO')
 
     def execute(self, context: Any) -> set[str]:
+        _ORIGIN["text"] = ""            # the dialog is over: the redo panel does not show where its settings were from
         scene = seq_scene(context)
         sources = [s for s in _media_strips(_top(scene.sequence_editor)) if s.select]
         language = None if self.language == "auto" else self.language
@@ -3255,7 +3287,8 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
             self.report({'ERROR'}, str(ex))
             return {'CANCELLED'}
         params = dict({"style": self.style, "language": language, "max_chars": self.max_chars,
-                       "max_lines": _lines_value(self.lines), "replace_edited": self.replace_edited}, **look)
+                       "max_lines": _lines_value(self.lines), "replace_edited": self.replace_edited,
+                       "remember": cm.values_of(self)}, **look)     # kept on the job's scene when its captions are made
         # options.is_repeat: the redo panel.  Not Operator.is_repeat(), which is true whenever the
         # last operator run was Auto Captions too.
         options = getattr(self, "options", None)
@@ -3267,8 +3300,6 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
             self.report({'ERROR'}, str(ex))
             return {'CANCELLED'}
         if job["state"] != "running" or not wait:
-            if job["state"] == "done":
-                _remember(scene, self)
             self.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
             return {'FINISHED'}
         self._job = job
@@ -3288,14 +3319,14 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
             return {'PASS_THROUGH'}
         self._end(context)
         if job["state"] == "done":
-            _remember(seq_scene(context), self)
             self.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
             return {'FINISHED'}
         self.report({'WARNING'} if job["state"] == "stopped" else {'ERROR'}, job["message"])
         return {'CANCELLED'}
 
     def cancel(self, context: Any) -> None:
-        """Blender ends the wait (a file load, the window closes): no captions come later."""
+        """Blender ends the wait (a file load, the window closes) or the dialog is cancelled: no captions come later."""
+        _ORIGIN["text"] = ""
         if getattr(self, "_job", None) is not None and self._job["state"] == "running":
             stop_pending()
         self._end(context)

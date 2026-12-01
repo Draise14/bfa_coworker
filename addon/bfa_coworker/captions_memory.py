@@ -19,8 +19,8 @@ No ``bpy`` here but the font names the caller hands in: the logic is the same in
 
 from __future__ import annotations
 
-__all__ = ("DEFAULTS", "FROM_LAST_RUN", "FROM_TIMELINE", "KEYS", "MEMORY", "PROP", "from_tag", "recall_into", "reset",
-           "valid", "values_of")
+__all__ = ("DEFAULTS", "DIFFER", "FROM_LAST_RUN", "FROM_TIMELINE", "KEYS", "MEMORY", "PROP", "from_tag", "recall_into", "reset",
+           "unread", "valid", "values_of")
 
 from typing import Any, Callable, Iterable
 
@@ -107,19 +107,40 @@ def _set(op: Any, name: str, value: Any) -> bool:
     return True
 
 
-def recall_into(op: Any, scene: Any, timeline: dict[str, Any], given: Callable[[str], bool], fonts: Iterable[str] = ()) -> str:
+# What a tag may not hold, by the name the dialog's first line gives it: the option that tells whether it was read.
+_PROBES = {"animation": "animate", "position": "position", "easing and speed": "line_easing",
+           "font": "font_choice", "characters per line": "max_chars", "lines": "lines"}
+DIFFER = "The captions on the timeline differ"
+
+
+def unread(timeline: dict[str, Any]) -> list[str]:
+    """The names of what the captions' tags (*timeline*, :func:`from_tag`) did not say."""
+    return [label for label, probe in _PROBES.items() if probe not in timeline] if timeline else []
+
+
+def recall_into(op: Any, scene: Any, timeline: dict[str, Any], given: Callable[[str], bool], fonts: Iterable[str] = (),
+                differ: bool = False) -> str:
     """Open *op* with the remembered settings, the captions on the timeline (*timeline*, :func:`from_tag`) first and the
-    last run for every option they don't hold; an option *given* by the caller is kept.  Returns where the settings are
-    from: :data:`FROM_TIMELINE`, :data:`FROM_LAST_RUN` or ``""``."""
+    last run for every option they don't hold; an option *given* by the caller is kept.  *differ*: the captions over the
+    selection were not made alike, so none of them speaks for the rest and the last run's settings are used.  Returns
+    the line that says where the settings are from (``""`` when nothing is remembered)."""
     names = list(fonts)
     stored = {k: v for k, v in MEMORY.recall(scene).items() if k in DEFAULTS and valid(k, v, names)}
-    seen = {k: v for k, v in timeline.items() if k in DEFAULTS and valid(k, v, names)}
+    seen = {} if differ else {k: v for k, v in timeline.items() if k in DEFAULTS and valid(k, v, names)}
     if not stored and not seen:
-        return ""
+        return DIFFER + ": the defaults" if differ else ""
     for name, value in dict(stored, **seen).items():
         if not given(name):
             _set(op, name, value)
-    return FROM_TIMELINE if seen else FROM_LAST_RUN
+    if differ:
+        return DIFFER + ": " + FROM_LAST_RUN[0].lower() + FROM_LAST_RUN[1:]
+    if not seen:
+        return FROM_LAST_RUN
+    missing = unread(seen)
+    if not missing:
+        return FROM_TIMELINE
+    return "{:s} ({:s} from {:s})".format(FROM_TIMELINE, ", ".join(missing),
+                                          "your last run" if stored else "the defaults")
 
 
 def reset(op: Any) -> None:
@@ -204,7 +225,7 @@ def _size_of_lines(tag: dict, style: str, res: tuple[int, int], choices: dict, a
     if _number(chars):
         auto = cap.default_max_chars(style, res[0], res[1], choices or None)
         out["max_chars"] = 0 if int(chars) == auto else int(chars)
-    if _number(lines) and int(lines) in (1, 2):
+    if animation and _number(lines) and int(lines) in (1, 2):         # "As the Style" is only known with the animation
         plan = cap.resolve_animation(style, animation.get("animate", "STYLE"),
                                      animation.get("line_animation"), animation.get("word_animation"))
         one = (cap.STYLES[style]["highlight"] and plan["words"] != "none") or cap.plan_one_line(plan)

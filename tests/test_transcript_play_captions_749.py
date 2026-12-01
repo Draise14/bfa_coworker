@@ -15,8 +15,11 @@ Run with::
 
 __all__ = ()
 
+import json
 import re
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -113,6 +116,42 @@ class TestPlayButton(_PlayRig):
         self.assertIn("has no audio behind it", said[0])
         self.assertFalse(self.screen.is_animation_playing)
 
+    def test_make_captions_calls_the_auto_captions_dialog_with_the_transcript_and_nothing_else(self):
+        op, strips = self._captions_op()
+        self.assertEqual(op.invoke(self.ctx, None), {'FINISHED'})
+        (kind, args, kwargs, area), = self.log
+        self.assertEqual((kind, args, kwargs, area), ("captions", ('INVOKE_DEFAULT',), {"transcript_path": "t.json"},
+                                                       self.sequencer))      # the look is the dialog's memory, not passed
+        self.assertTrue(strips[0].select and not strips[1].select)
+        self.assertEqual(op.bl_idname, "bfacw.transcript_make_captions")
+
+    def test_the_header_is_redrawn_when_playback_starts_or_stops_in_every_text_editor(self):
+        areas = [types.SimpleNamespace(redraws=0, as_pointer=(lambda n=n: n)) for n in (1, 2)]
+        for a in areas:
+            a.tag_redraw = (lambda a=a: setattr(a, "redraws", a.redraws + 1))
+        self.ops._PLAY_SEEN.clear()
+        window = types.SimpleNamespace(screen=self.screen)
+        for _ in range(2):                                                   # the first look and the same state again
+            for a in areas:
+                self.ops._follow_play_state(window, a)
+        self.assertEqual([a.redraws for a in areas], [1, 1])
+        self.screen.is_animation_playing = True                             # started in the Sequencer
+        self.assertEqual([self.ops._follow_play_state(window, a) for a in areas], [True, True])
+        self.assertEqual([self.ops._follow_play_state(window, a) for a in areas], [False, False])
+        self.screen.is_animation_playing = False
+        self.assertEqual([self.ops._follow_play_state(window, a) for a in areas], [True, True])
+        self.assertEqual([a.redraws for a in areas], [3, 3])
+
+    def test_the_tick_looks_at_every_area_of_a_text_not_only_the_first(self):
+        seen = []
+        self.ops._transcript_areas = lambda: [(self.window, "a1", self.text), (self.window, "a2", self.text)]
+        self.ops._follow_play_state = lambda window, area: seen.append(area)
+        try:
+            self.ops._tick_inner()
+        except Exception:                                                    # the rest of the tick needs a real Blender
+            pass
+        self.assertEqual(seen[:2], ["a1", "a2"])
+
     def test_the_tooltips_say_what_each_button_does(self):
         self.assertIn("Play", self.ops.BFACW_OT_transcript_seek.bl_description)
         self.assertIn("Jump to the playhead", self.ops.BFACW_OT_transcript_jump_to_playhead.bl_description)
@@ -201,18 +240,6 @@ class TestRemembered(_Case):
         self.assertEqual(tuple(fresh.text_color), (0.2, 0.4, 0.6, 1.0))
         self.assertEqual(self.ops._ORIGIN["text"], "Settings of your last run")
 
-    def test_make_captions_opens_the_same_dialog_so_it_shows_the_same_settings(self):
-        self.cm.MEMORY.remember(self.scene, {"style": "BOXED", "position": "MIDDLE"})
-        opened = []
-        sequencer = types.SimpleNamespace(type='SEQUENCE_EDITOR', width=900, height=500,
-                                          regions=[types.SimpleNamespace(type='WINDOW')])
-        # Make Captions calls bfacw.auto_captions('INVOKE_DEFAULT', transcript_path=...): the one operator with the one memory
-        source = Path(self.ops.__file__).parent.joinpath("transcript_edit_ops.py").read_text(encoding="utf-8")
-        self.assertIn("bpy.ops.bfacw.auto_captions('INVOKE_DEFAULT', transcript_path=", source)
-        op = self._invoke(self._op(), transcript_path=True)
-        self.assertEqual((op.style, op.position), ("BOXED", "MIDDLE"))
-        self.assertEqual((opened, sequencer.type), ([], 'SEQUENCE_EDITOR'))
-
     def test_a_value_that_does_not_fit_is_dropped_on_its_own(self):
         self.cm.MEMORY.remember(self.scene, {"style": "NOPE", "position": "TOP", "margin": 99, "size": "big",
                                              "speed": "FAST", "lines": "9", "text_color": [2, 0, 0, 1],
@@ -258,6 +285,8 @@ class TestRemembered(_Case):
         for name in self.cm.KEYS:
             self.assertTrue(seen.get(name), name)
         self.assertTrue(seen["reset_defaults"])
+        for per_run in ("transcript_path", "replace_edited", "speakers", "speaker_labels", "animation"):
+            self.assertTrue(seen.get(per_run), per_run)       # Blender's last-used memory must not carry them over
 
     def test_the_chat_tool_does_not_read_the_memory(self):
         self.cm.MEMORY.remember(self.scene, {"style": "BOXED", "position": "TOP"})
@@ -272,7 +301,7 @@ class TestFromTheTimeline(_Case):
 
     def _roundtrip(self, **look):
         self._run(self._op(), **look)
-        return self.ops._timeline_settings(self.scene, [self.clip])
+        return self.ops._timeline_settings(self.scene, [self.clip])[0]
 
     def test_the_tags_of_the_captions_give_back_what_they_were_made_with(self):
         got = self._roundtrip(**LOOK)
@@ -293,7 +322,7 @@ class TestFromTheTimeline(_Case):
                 self.scene.sequence_editor.strips[:] = [self.clip]
                 op = self._op()
                 self._run(op, style=style, animate=animate, line_animation=line or "FADE", word_animation=word or "HIGHLIGHT")
-                got = self.ops._timeline_settings(self.scene, [self.clip])
+                got = self.ops._timeline_settings(self.scene, [self.clip])[0]
                 again = self._op()
                 for name, value in got.items():
                     setattr(again, name, value)
@@ -345,6 +374,222 @@ class TestFromTheTimeline(_Case):
         tag["choices"] = {"font": "Pacifico"}
         self.assertEqual(self.cm.from_tag(tag, (1920, 1080), ["Pacifico"])["font_choice"], "FONT:Pacifico")
         self.assertNotIn("font_choice", self.cm.from_tag(tag, (1920, 1080), []))         # a font it can't place: the last run's stands
+
+
+class TestCarryOver(_Case):
+    """#749 review: what is per run is not carried to the next dialog, and a transcript of another clip is refused."""
+
+    def test_the_transcript_and_replace_edited_are_not_in_the_memory_and_not_set_by_it(self):
+        self._run(self._op(), replace_edited=True)
+        self.assertNotIn("transcript_path", self.cm.MEMORY.recall(self.scene))
+        fresh = self._invoke(self._op())
+        self.assertEqual((fresh.transcript_path, fresh.replace_edited), ("", False))
+
+    def _tx(self, key, path="B.mp4"):
+        return types.SimpleNamespace(media_key=lambda media: (key, 1), SCHEMA="x")
+
+    def _doc(self, key):
+        data = json.loads(C._SAMPLE.read_text(encoding="utf-8"))
+        data["media"] = {"path": "D:/clips/A.mp4", "key": key}
+        out = Path(tempfile.mkdtemp(dir=str(Path(C._SAMPLE).parent.parent / "data"))) / "t.json"
+        out.write_text(json.dumps(data), encoding="utf-8")
+        self.addCleanup(lambda: shutil.rmtree(out.parent, ignore_errors=True))
+        return str(out)
+
+    def test_a_transcript_of_another_clip_is_refused_naming_both_files(self):
+        with mock.patch.object(self.ops, "_transcripts", return_value=self._tx("bbbb")):
+            with self.assertRaises(self.ops.CaptionsError) as ctx:
+                self.ops.load_words("D:/clips/B.mp4", None, self._doc("aaaa"))
+        self.assertIn("A.mp4", str(ctx.exception))
+        self.assertIn("B.mp4", str(ctx.exception))
+        with mock.patch.object(self.ops, "_transcripts", return_value=self._tx("bbbb")):
+            self.ops.add_captions(self.scene, [self.clip], "CLEAN", None, self._doc("bbbb"))     # its own: fine
+        self.assertTrue(self.lines())
+
+    def test_a_transcript_with_no_media_key_is_taken(self):
+        data = json.loads(C._SAMPLE.read_text(encoding="utf-8"))
+        data.pop("media")
+        path = Path(self._doc("x")).with_name("hand.json")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with mock.patch.object(self.ops, "_transcripts", return_value=self._tx("bbbb")):
+            words, _lang = self.ops.load_words("D:/clips/B.mp4", None, str(path))
+        self.assertTrue(words)
+
+    def test_the_refusal_reaches_the_artist_as_a_report_and_makes_no_captions(self):
+        op = self._op()
+        op.transcript_path = self._doc("aaaa")
+        with mock.patch.object(self.ops, "_transcripts", return_value=self._tx("bbbb")), self._measured():
+            op.execute(types.SimpleNamespace(scene=self.scene))
+        self.assertEqual(self.lines(), [])
+
+    def test_the_run_stores_the_memory_on_the_scene_it_captioned(self):
+        job = {"scene": "Scene", "uid": None, "sources": ["speech"], "errors": [], "undo": False,
+               "params": {"style": "BOXED", "position": "TOP", "remember": {"style": "BOXED", "position": "TOP"}}}
+        other = _PScene()
+        other.name = "Elsewhere"                                             # what the Sequencer shows when it finishes
+        self.ops.bpy.context.scene = other
+        with self._measured():
+            job["params"]["transcript_path"] = ""
+            with mock.patch.object(self.ops, "add_captions", return_value={"lines_created": 1, "channel": 3}):
+                self.ops._caption_job(job, [])
+        self.assertEqual(self.cm.MEMORY.recall(self.scene), {"style": "BOXED", "position": "TOP"})
+        self.assertEqual(self.cm.MEMORY.recall(other), {})
+
+
+class TestSelection(_Case):
+    """#749 review: only the captions over the picked strips speak, and captions made differently are not guessed."""
+
+    def _caption(self, strips, style, **kw):
+        self.ops.add_captions(self.scene, strips, style, None, self.transcript, **kw)
+
+    def test_two_runs_with_different_styles_over_parts_of_one_file_each_part_selected(self):
+        late = C._clip(self.scene, "late", "//media/talk.wav", channel=2, left=1501, right=3001)
+        self.clip.right_handle = 1500
+        with self._measured():
+            self._caption([self.clip], "BOXED", position="TOP")
+            self._caption([late], "BOLD_POP", position="MIDDLE")
+        first = self.ops._timeline_settings(self.scene, [self.clip])
+        second = self.ops._timeline_settings(self.scene, [late])
+        self.assertEqual((first[0]["style"], first[0]["position"], first[1]), ("BOXED", "TOP", False))
+        self.assertEqual((second[0]["style"], second[0]["position"], second[1]), ("BOLD_POP", "MIDDLE", False))
+        self.assertEqual(self.ops._timeline_settings(self.scene, [self.clip, late]), ({}, True))
+
+    def test_two_clips_of_different_files_made_differently_differ_and_alike_agree(self):
+        other = C._clip(self.scene, "other", "//media/other.wav", channel=2)
+        with self._measured():
+            self._caption([self.clip], "BOXED")
+            self._caption([other], "CLEAN")
+        self.assertEqual(self.ops._timeline_settings(self.scene, [self.clip, other]), ({}, True))
+        self.assertEqual(self.ops._timeline_settings(self.scene, [other])[0]["style"], "CLEAN")
+        with self._measured():
+            self._caption([other], "BOXED")
+        got, differ = self.ops._timeline_settings(self.scene, [self.clip, other])
+        self.assertEqual((got["style"], differ), ("BOXED", False))
+
+    def test_the_dialog_says_so_and_opens_with_the_last_run_when_they_differ(self):
+        other = C._clip(self.scene, "other", "//media/other.wav", channel=2)
+        with self._measured():
+            self._caption([self.clip], "BOXED")
+            self._caption([other], "CLEAN")
+        self.cm.MEMORY.remember(self.scene, {"style": "BOLD_POP", "position": "TOP"})
+        op = self._invoke(self._op())
+        self.assertEqual((op.style, op.position), ("BOLD_POP", "TOP"))
+        self.assertEqual(self.ops._ORIGIN["text"], "The captions on the timeline differ: settings of your last run")
+
+    def test_speakers_with_their_own_style_differ_even_when_the_other_speaker_speaks_first(self):
+        a = self.clip
+        b = C._clip(self.scene, "b", "//media/b.wav", channel=2)
+        data = json.loads(C._SAMPLE.read_text(encoding="utf-8"))
+        words_b = json.loads(json.dumps(data))
+        for w in words_b["words"]:                                                  # b speaks first: shifted earlier
+            w["start"] = max(0.0, w["start"] - 1.0)
+            w["end"] = max(0.01, w["end"] - 1.0)
+        docs = {"talk.wav": data, "b.wav": words_b}
+        tx = types.ModuleType(C._PKG + ".transcripts")
+        tx.SCHEMA = "bfa_coworker.transcript/1"
+        tx.load_for_media = lambda path, model=None, language=None, **k: docs[path.replace("\\", "/").rsplit("/", 1)[-1]]
+        tx.words = lambda t: t["words"]
+        sys.modules[C._PKG + ".transcripts"] = tx
+        with self._measured():
+            self.ops.add_captions(self.scene, [a, b], "CLEAN", None, "", speakers=True,
+                                  speaker_settings=[{"strip": "b", "name": "B", "style": "BOXED"}])
+        styles = {(s.get("bfacw_caption") or {}).get("style") for s in self.lines()}
+        self.assertEqual(styles, {"CLEAN", "BOXED"})
+        self.assertEqual(self.ops._timeline_settings(self.scene, [a, b]), ({}, True))
+        got, differ = self.ops._timeline_settings(self.scene, [a])
+        self.assertEqual((got["style"], differ), ("CLEAN", False))
+
+    def test_captions_over_another_part_of_the_file_do_not_count(self):
+        late = C._clip(self.scene, "late", "//media/talk.wav", channel=2, left=1501, right=3001)
+        self.clip.right_handle = 1500
+        with self._measured():
+            self._caption([late], "BOXED")
+        self.assertEqual(self.ops._timeline_settings(self.scene, [self.clip]), ({}, False))
+        self.assertEqual(self._invoke_origin([self.clip]), "")
+
+    def _invoke_origin(self, picked):
+        op = self._op()
+        self.ops._recall_into(op, self.scene, picked)
+        return self.ops._ORIGIN["text"]
+
+
+class TestUnreadAndMixed(_Case):
+    """#749 review: no mixed state under the timeline label."""
+
+    def test_an_older_tag_names_what_came_from_the_last_run(self):
+        tag = {"source": "x", "style": "BOXED", "role": "line", "anim": "STYLE", "chars": 30, "lines": 2}      # no wanim
+        got = self.cm.from_tag(tag, (1920, 1080))
+        self.assertNotIn("animate", got)
+        self.assertNotIn("lines", got)                      # "As the Style" is never turned into an explicit 1 or 2
+        self.assertIn("animation", self.cm.unread(got))
+        self.cm.MEMORY.remember(self.scene, {"animate": "NONE"})
+        op = self._op()
+        text = self.cm.recall_into(op, self.scene, got, lambda n: False)
+        self.assertTrue(text.startswith("Settings of the captions on the timeline ("), text)
+        self.assertIn("animation", text)
+        self.assertIn("from your last run", text)
+        self.assertEqual((op.style, op.animate), ("BOXED", "NONE"))
+
+    def test_a_font_the_dialog_cannot_place_is_named(self):
+        tag = {"source": "x", "style": "CLEAN", "role": "line", "anim": "STYLE", "wanim": "NONE",
+               "choices": {"font": "Gone"}}
+        got = self.cm.from_tag(tag, (1920, 1080), [])
+        self.assertIn("font", self.cm.unread(got))
+
+    def test_a_tag_that_would_not_make_the_same_captions_again_is_named(self):
+        tag = {"source": "x", "style": "CLEAN", "role": "line", "anim": "FADE", "wanim": "HIGHLIGHT", "chars": 30,
+               "lines": 2}
+        got = self.cm.from_tag(tag, (1920, 1080))
+        if "animate" in got:                                                   # or it is read and then it is right
+            self.assertEqual(self.ops.cap.resolve_animation("CLEAN", got["animate"], got.get("line_animation"),
+                                                            got.get("word_animation"))["word"], "HIGHLIGHT")
+        else:
+            self.assertIn("animation", self.cm.unread(got))
+
+    def test_a_whole_tag_names_nothing(self):
+        self._run(self._op(), style="BOXED", position="TOP")
+        got, _differ = self.ops._timeline_settings(self.scene, [self.clip])
+        self.assertEqual(self.cm.unread(got), [])
+        self.cm.MEMORY.remember(self.scene, {})
+        text = self.cm.recall_into(self._op(), self.scene, got, lambda n: False)
+        self.assertEqual(text, "Settings of the captions on the timeline")
+
+    def test_as_the_style_is_never_made_explicit_for_any_style_and_animation(self):
+        for style in C.cap.STYLES:
+            for animate, line, word in (("STYLE", "FADE", "HIGHLIGHT"), ("NONE", "FADE", "HIGHLIGHT"),
+                                        ("LINE", "SLIDE_UP", "HIGHLIGHT"), ("WORD", "FADE", "RISE"),
+                                        ("BOTH", "FADE", "POP")):
+                self.scene.sequence_editor.strips[:] = [self.clip]
+                self._run(self._op(), style=style, animate=animate, line_animation=line, word_animation=word)
+                got, _ = self.ops._timeline_settings(self.scene, [self.clip])
+                self.assertEqual(got.get("lines"), "STYLE", (style, animate))
+                self.assertEqual(got.get("max_chars"), 0, (style, animate))
+
+
+class TestMakeShortStyle(unittest.TestCase):
+
+    def _function(self):
+        src = Path(C.__file__).resolve().parent.parent / "addon" / "bfa_coworker" / "highlight_short.py"
+        body = src.read_text(encoding="utf-8")
+        self.assertNotIn("operator_properties_last", body)                 # no second, per-session memory of the style
+        code = body[body.index("def _last_caption_style"):body.index("def _captions(")]
+        code = re.sub(r"^\s+from \. import \w+" + chr(10), "", code, flags=re.M)
+        ops = C._ops()
+        scope = {"Any": object, "captions": ops.cap, "captions_memory": ops.cm}
+        exec(code, scope)                                                  # the function alone: highlight_short needs Blender
+        return scope["_last_caption_style"], ops.cm.MEMORY
+
+    def test_the_style_of_make_short_is_the_shared_memorys_else_clean(self):
+        style, memory = self._function()
+        scene = _PScene()
+        memory.forget_session()
+        self.addCleanup(memory.forget_session)
+        self.assertEqual(style(scene), "CLEAN")
+        memory.remember(scene, {"style": "BOXED"})
+        self.assertEqual(style(scene), "BOXED")
+        self.assertEqual(style(None, scene), "BOXED")                      # the first scene without one is skipped
+        memory.remember(scene, {"style": "NOPE"})
+        self.assertEqual(style(scene), "CLEAN")
 
 
 class TestReset(_Case):

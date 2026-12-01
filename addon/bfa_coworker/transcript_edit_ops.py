@@ -1710,6 +1710,24 @@ def _live_hold(window: Any, edit: dict | None) -> str:
     return ""
 
 
+_PLAY_SEEN: dict[Any, bool] = {}        # Text Editor area -> was the screen playing at the last tick
+
+
+def _follow_play_state(window: Any, area: Any) -> bool:
+    """Redraw *area* when playback started or stopped (also elsewhere), so its play button follows; True when it did.
+    Every Text Editor showing a transcript is looked at, not only the first of a text (#749)."""
+    try:
+        key = area.as_pointer()
+    except (AttributeError, ReferenceError, RuntimeError):
+        key = id(area)
+    playing = bool(getattr(getattr(window, "screen", None), "is_animation_playing", False))
+    if _PLAY_SEEN.get(key) == playing:
+        return False
+    _PLAY_SEEN[key] = playing
+    area.tag_redraw()
+    return True
+
+
 def _tick() -> float:
     try:
         return _tick_inner()
@@ -1725,15 +1743,12 @@ def _tick_inner() -> float:
     now = time.monotonic()
     done: set[str] = set()
     for window, area, text in areas:
+        _follow_play_state(window, area)
         if text.name in done:
             continue
         done.add(text.name)
         state = state_of(text)
         seen = _SEEN.setdefault(text.name, {})
-        playing = bool(getattr(window.screen, "is_animation_playing", False))
-        if seen.get("playing") != playing:              # playback started or stopped (also elsewhere): the play button follows
-            seen["playing"] = playing
-            area.tag_redraw()
         body_hash = _hash(text.as_string())
         seen["view_hash"] = body_hash                   # what the panel and the overlay read, so they never hash the text
         line = int(text.current_line_index)
@@ -1816,6 +1831,7 @@ def _on_frame(scene: Any, _depsgraph: Any = None) -> None:
 @bpy.app.handlers.persistent
 def _on_load(*_args: Any) -> None:
     _SEEN.clear()
+    _PLAY_SEEN.clear()
     _WORDS.clear()
     _DOCS.clear()
 
@@ -2095,5 +2111,6 @@ def unregister() -> None:
             pass
     _REGISTERED.clear()
     _SEEN.clear()
+    _PLAY_SEEN.clear()
     _WORDS.clear()
     _DOCS.clear()

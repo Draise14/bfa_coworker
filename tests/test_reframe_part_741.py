@@ -341,8 +341,8 @@ class TestOperator(unittest.TestCase):
         scene = SimpleNamespace(sequence_editor=editor, frame_current=1)
         real = rf.apply_reframe
 
-        def apply(scene_, strip, act, step):             # a plain strip needs Blender's data: stand in for it
-            return real(scene_, strip, act, step) if ra.is_split_part(strip) else "nudged"
+        def apply(scene_, strip, act, step, auto_key=False, keyed_at=None):             # a plain strip needs Blender's data: stand in for it
+            return real(scene_, strip, act, step, auto_key, keyed_at) if ra.is_split_part(strip) else "nudged"
         with mock.patch.object(rf, "sequencer_scene", lambda _c: scene), mock.patch.object(rf, "apply_reframe", apply):
             result = rf.BFACW_OT_reframe.execute(op, None)
         return result, reports

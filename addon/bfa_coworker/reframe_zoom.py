@@ -123,7 +123,7 @@ def _plain_ready(scene: Any, strip: Any) -> None:
     if reframe.plain_marker(strip) is None:
         reframe.reframe_strip(scene, strip, "CROP")
     if reframe.plain_keyed(scene, strip) and strip.get(rp.PUNCH) is None:
-        raise _error("'{:s}' follows a subject (its pan is keyed): Reset Framing first, then zoom.".format(strip.name))
+        raise _error("'{:s}' has framing keys (Follow Subject, or Pan and Zoom with Auto Keying): Reset Framing first, then zoom.".format(strip.name))
 
 
 def _zoom_part(scene: Any, strip: Any, region: str, zoom: float, punch_in: bool) -> str:

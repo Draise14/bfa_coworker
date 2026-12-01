@@ -57,6 +57,7 @@ from typing import Any, Callable
 
 from . import reframe_inside as ri
 from . import reframe_layout as rl
+from . import reframe_rule as rr
 
 TAG = "coworker_layout"
 NOW = "coworker_framing_now"          # the framing a part was last given by Frame Inside, with the transform it produced (#741)
@@ -754,14 +755,17 @@ def _inside_result(word: str, done: list[str], skipped: list[dict]) -> dict[str,
 
 
 def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, action: str,
-                 step: float = 0.1) -> dict[str, Any]:
+                 step: float = 0.1, auto_key: bool = False) -> dict[str, Any]:
     """Strip > Reframe > Pan / Zoom on split parts: one step of *action* (``LEFT`` .. ``ZOOM_OUT``) of the Frame Inside values
     of each part named, the strip itself (its partner is not touched).  The step is the plain strip's: a share of the room
-    the picture leaves (pan), a factor of ``1 + step`` (zoom).  A part with Frame Inside keys: a pan keys the current frame
-    (the anchor is added or replaced), a zoom rescales every key and adds none.  A part keyed by Follow Subject or Track
-    All is refused: Reset Framing first."""
+    the picture leaves (pan), a factor of ``1 + step`` (zoom).  Keys follow :func:`reframe_rule.rule` (#745): with *auto_key*
+    (Auto Keying on) a pan or zoom adds an anchor at the current frame, on a part with or without keys, and a zoom adds one with
+    the new zoom instead of rescaling the others; without it a part that has no keys stays unkeyed, a keyed one gets an anchor
+    for a pan and every anchor zooms for a zoom.  A part keyed by Follow Subject or Track All is refused: Reset Framing first.
+    ``keyed`` in the answer: the parts that got a key at the current frame."""
     found = _by_name(strips)
     done: list[str] = []
+    keyed: list[str] = []
     skipped: list[dict] = []
     frame = int(backend.current_frame(scene))
     for name in [str(n) for n in names]:
@@ -781,20 +785,24 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
                 raise LayoutError(FOLLOW_KEYED)
             now = ri.inside_from_framing(_framing(strip, layout_id, index, sw, sh, fw, fh), rect, sw, sh)
             wanted = ri.nudged(now, action, float(step))
-            if anchors and action in ("ZOOM_IN", "ZOOM_OUT"):
-                anchors = ri.zoom_anchors(anchors, action, float(step), rect, sw, sh)
-                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
-            elif anchors:
-                framing = ri.framing_from_inside(wanted, rect, sw, sh)
-                anchors[frame] = (framing.u, framing.v, framing.zoom)
-                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
-            else:
+            how = rr.rule(action, bool(auto_key), bool(anchors))
+            if not how.key:
                 _show(strip, layout_id, index, ri.framing_from_inside(wanted, rect, sw, sh), sw, sh, fw, fh)
+            else:
+                if how.scope == rr.ALL:
+                    anchors = ri.zoom_anchors(anchors, action, float(step), rect, sw, sh)
+                else:
+                    framing = ri.framing_from_inside(wanted, rect, sw, sh)
+                    anchors[frame] = (framing.u, framing.v, framing.zoom)
+                    keyed.append(name)
+                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
         except (LayoutError, ValueError) as ex:
             skipped.append({"strip": name, "reason": str(ex)})
             continue
         done.append(name)
-    return _inside_result(_NUDGE_WORDS.get(action, "Framed"), done, skipped)
+    out = _inside_result(_NUDGE_WORDS.get(action, "Framed"), done, skipped)
+    out["keyed"] = keyed
+    return out
 
 
 def zoom_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float, y: float,

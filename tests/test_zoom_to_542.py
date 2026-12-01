@@ -407,7 +407,7 @@ class TestPunchInAndTheRest(unittest.TestCase):
             self.assertTrue(_covers(self.strip, self.scene, _at(curves["scale_x"], frame),
                                     (_at(curves["offset_x"], frame), _at(curves["offset_y"], frame))), frame)
 
-    def test_a_hand_keyed_zoom_survives_follow_subject_and_reset_framing_as_before(self):
+    def test_a_hand_keyed_zoom_survives_follow_subject_and_reset_framing_takes_it(self):
         rf.reframe_strip(self.scene, self.strip, "CROP")
         for frame, scale in ((11, 1.8), (60, 2.4)):
             self.strip.transform.scale_x = scale
@@ -417,9 +417,11 @@ class TestPunchInAndTheRest(unittest.TestCase):
         rf.apply_follow(self.scene, {"Shot": [(11, 0.3), (40, 0.7)]})
         paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}
         self.assertEqual(paths, {"scale_x", "offset_y", "offset_x"})       # Follow Subject added its pan; the zoom keys stay
-        rf.clear_plain(self.scene, self.strip)                              # what Follow Subject's own clearing path does
-        paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}
+        rf._clear_plain_keys(self.scene, self.strip)                        # pylint: disable=protected-access
+        paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}   # what Follow Subject's own clearing path does
         self.assertEqual(paths, {"scale_x", "offset_y"})                    # only the pan keys went, as before this change
+        rf.clear_plain(self.scene, self.strip)                              # Reset Framing: every framing key goes (#745)
+        self.assertEqual(self.scene.fcurves, [])
 
     def test_zoom_to_replaces_every_framing_key_because_it_is_the_new_framing(self):
         rf.reframe_strip(self.scene, self.strip, "CROP")

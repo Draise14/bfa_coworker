@@ -184,6 +184,18 @@ class _FC:
     def update(self):
         self.keyframe_points.sort(key=lambda k: k.co[0])
 
+    def evaluate(self, frame):
+        """The curve at *frame*: straight lines between keys, constant before the first and after the last (Blender's default
+        extrapolation; keys the tests write are linear)."""
+        pts = sorted(self.keyframe_points, key=lambda k: k.co[0])
+        if frame <= pts[0].co[0]:
+            return pts[0].co[1]
+        for a, b in zip(pts, pts[1:]):
+            if frame <= b.co[0]:
+                t = (frame - a.co[0]) / (b.co[0] - a.co[0])
+                return a.co[1] + (b.co[1] - a.co[1]) * t
+        return pts[-1].co[1]
+
 
 class _Transform:
     def __init__(self, strip):

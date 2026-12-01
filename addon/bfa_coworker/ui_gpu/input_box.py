@@ -253,12 +253,21 @@ class InputBox:
     match_count: int = 0
     _mention_start: int | None = None      # offset of the "@" being completed
     _slash: bool = False                   # completing a "/command" rather than an "@"
-    # The "@" that is finished (a pick was accepted, or Esc closed its list): (offset, end of
-    # the mention).  It stays closed while the caret is past the end (#740).
-    _mention_done: tuple[int, int] | None = None
+    # The mention that is finished (a pick was accepted, or Esc closed its list), as its text
+    # ("@Key"): it stays closed while the caret is past it, wherever the text moved to (#740).
+    _mention_done: str | None = None
+    # What the @ list draws from: *collect* is called once per "@" (not on every key) and
+    # *narrow* picks from its result for the typed text; without them *provider* is asked each time.
+    collect: Callable[[], list] | None = None
+    narrow: Callable[[list, str], list] | None = None
+    _pool: list | None = None
+    _pool_start: int = -1
     blink_phase: bool = True               # the host toggles this for the caret blink
     big_buttons: bool = False              # double-height buttons (the editor's full chat)
     attach_buttons: bool = True            # image picker / render / screen on the button row (#213)
+    # The Coworker editor's own icon buttons in the box, left of the hint (#740): (action, icon),
+    # ("", "") = a gap.  They replace the attach buttons.
+    row_tools: tuple[tuple[str, str], ...] = ()
     approval: tuple[str, str] = ("", "")   # (label, icon) of the approval button left of Send (#240)
     _narrow: bool = False                  # set by draw(): the box is too thin for labelled buttons
     rect: Rect | None = None               # where the box was last drawn (for clicks)
@@ -304,7 +313,7 @@ class InputBox:
             return None
         done = self._mention_done
         if done is not None:
-            if done[0] == at and text[at:at + 1] == "@" and pos > done[1]:
+            if text.startswith(done + " ", at) and pos > at + len(done):
                 return None             # a finished mention: the words after it are no query
             self._mention_done = None   # the caret went back into it, or the text changed
         query = text[at + 1:pos]
@@ -312,6 +321,7 @@ class InputBox:
             query = query[1:]
             if '"' in query:
                 return None
+            query = '"' + query         # the provider is told it is quoted
         # Spaces are part of the name being looked for (#740): the host's provider says
         # whether anything still matches; the list is just empty (closed) when nothing does.
         if len(query) > 40:
@@ -319,13 +329,27 @@ class InputBox:
         self._mention_start = at
         return query
 
-    def _refresh_suggestions(self) -> None:
+    def close_list(self) -> None:
+        """Close the @ list and forget what it was drawn from."""
+        self.suggestions, self._mention_start = [], None
+        self._pool = None
+
+    def _refresh_suggestions(self, moved: bool = False) -> None:
+        """Bring the list in step with the text.  *moved*: only the caret moved (arrows, Home,
+        End): a list that is closed stays closed, so moving through a finished mention or past
+        an Esc does not open it again (#740)."""
+        if moved and not self.suggestions:
+            return
         query = self._mention_query() if (self.provider or self.command_provider) is not None else None
         if query is None:
-            self.suggestions, self._mention_start = [], None
+            self.close_list()
             return
         if self._slash:
             matches = list(self.command_provider(query))      # type: ignore[misc]
+        elif self.collect is not None and self.narrow is not None:
+            if self._pool is None or self._pool_start != self._mention_start:
+                self._pool, self._pool_start = list(self.collect()), self._mention_start
+            matches = [m for m in self.narrow(self._pool, query) if not self.category or m.kind == self.category]
         else:
             matches = [m for m in self.provider(query) if not self.category or m.kind == self.category]
         self.match_count = len(matches)
@@ -358,9 +382,9 @@ class InputBox:
         start = self._mention_start
         self.model.anchor = start       # the whole typed query, an opening quote too
         self.model.insert(pick.insert + " ")
-        if not self._slash:
-            self._mention_done = (start, start + len(pick.insert))
-        self.suggestions, self._mention_start = [], None
+        done = None if self._slash else pick.insert
+        self.close_list()
+        self._mention_done = done
 
     # -- host calls -----------------------------------------------------------------
     def paste(self, text: str) -> None:
@@ -520,8 +544,8 @@ class InputBox:
                 return True
             if key.type == "ESC":
                 if self._mention_start is not None and not self._slash:
-                    self._mention_done = (self._mention_start, m.cursor)
-                self.suggestions, self._mention_start = [], None
+                    self._mention_done = m.text[self._mention_start:m.cursor]
+                self.close_list()
                 return True
         if key.type in ("RET", "NUMPAD_ENTER"):
             if key.shift:
@@ -563,7 +587,7 @@ class InputBox:
             elif ctrl and where in ("home", "end"):
                 where = "start" if where == "home" else "end_all"
             m.move(where, select=key.shift)
-            self._refresh_suggestions()
+            self._refresh_suggestions(moved=True)
             return True
         if key.type == "BACK_SPACE":
             m.delete(word=ctrl)
@@ -689,7 +713,24 @@ class InputBox:
             right = button.x - gap
         # Attach, on the left of the row (#213): the image picker, a render, part of the screen.
         left = box.x + margin
-        if self.attach_buttons:
+        if self.row_tools:
+            groups: list[list[tuple[str, str]]] = [[]]
+            for action, icon in self.row_tools:
+                if action:
+                    groups[-1].append((action, icon))
+                elif groups[-1]:
+                    groups.append([])
+            for group in groups:                    # each group one joined row of squares
+                fits = [t for i, t in enumerate(group) if left + (i + 1) * button_h <= right - gap]
+                if not fits:
+                    break
+                for i, (action, icon) in enumerate(fits):
+                    button = Rect(left, box.y + margin, button_h, button_h)
+                    if canvas.button(button, "tool:" + action, "", icon=icon, corners=row_corners(i, len(fits))):
+                        self.actions.append((action, ""))
+                    left = button.right
+                left += gap * 1.5
+        elif self.attach_buttons:
             attach = [("attach_menu", "IMAGE_DATA")]
             if not self._narrow:
                 attach += [("attach_render", "RENDER_STILL"), ("attach_screen", "MAKE_SCREENSHOT")]

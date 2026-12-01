@@ -3799,12 +3799,14 @@ def _collect_all_mentionables() -> list[dict]:
 
 
 def _filter_mentionables(items: list[dict], filter_text: str = "") -> list[dict]:
-    """The mentionable items whose name holds every word of *filter_text* (any case, any order:
-    "Key Li" finds "Key Light", "light key" too)."""
-    words = filter_text.lower().split()
-    if not words:
-        return items
-    return [i for i in items if all(w in i["name"].lower() for w in words)]
+    """The mentionable items for *filter_text* (any case).  Typed after a bare @, the whole text,
+    spaces included, has to be found as one piece inside the name ("key li" is inside "Key Light",
+    "camera me" inside no name).  After @" (a leading quote) the words may come in any order."""
+    if filter_text.startswith('"'):
+        words = filter_text[1:].lower().split()
+        return [i for i in items if all(w in i["name"].lower() for w in words)]
+    needle = filter_text.lower()
+    return [i for i in items if needle in i["name"].lower()]
 
 
 class BFACW_OT_mention_search(Operator):  # type: ignore[misc]
@@ -5404,7 +5406,7 @@ class BFACW_PT_chat_controls(Panel):  # type: ignore[misc]
         # The compact chat's top bar has Coworker / Ask / Plan, its input the image (#213).
         if draw_chat_controls(self.layout, context):
             # Project Rules, as the Classic Text Editor panel had it (#430); the Coworker
-            # editor has it in its toolshelf.
+            # editor has it in its Chat menu.
             self.layout.operator("bfacw.edit_rules", icon="TEXT", text="Project Rules")
 
 

@@ -16,9 +16,10 @@ Editor Type menu, with the agent icon) that is only a chat:
 * its **sidebar** holds the chat's native panels -- the same controls,
   Session, Queue and Status & Diagnostics panels as the 3D View's Coworker
   tab (registered a second time for this editor), so nothing is lost;
-* under the input, the same icon row as the sidebar chat's (@ Mention, Stop or
-  Revert Turn, the attach buttons); there is no toolshelf: everything else is in
-  the Chat menu (Goal & Plan, Project Rules, the session log...) (#740);
+* in the input box, left of the hint, the same icon buttons as the sidebar chat's
+  row (@ Mention, Stop or Revert Turn, the attach buttons); there is no toolshelf:
+  everything else is in the Chat menu (Goal & Plan, Project Rules, the session
+  log...) (#740);
 * the node editor's own panels (and their tabs) are hidden there -- every
   other node editor is untouched, and all of it is undone on unregister.
 
@@ -26,8 +27,8 @@ Editor Type menu, with the agent icon) that is only a chat:
 (#291) draws the same GPU chat in a small form, with a top bar for mode,
 status, Start / Stop, settings and "open the Coworker editor".  It is the
 only sidebar chat: the Classic panel chat is gone (#430).  Both read the same
-conversation; the typed draft is shared too (``chat_input``), so the native
-@ mention and capture buttons fill it.
+conversation; the typed draft is shared too (``chat_input``), so the
+@ mention and capture buttons fill it (the inline list opens in the chat that has the keyboard).
 
 Sending goes through the existing ``bfacw.chat_send`` operator, so every
 engine, the queue, attachments and checkpoints behave the same in every
@@ -256,20 +257,21 @@ _OBJECT_ICONS = {
 
 
 def _mention_categories() -> tuple[tuple[str, str, str], ...]:
-    """The native mention popup's categories: (id, label, icon)."""
+    """The @ list's category filter: (id, label, icon)."""
     from . import ui_chat
     return tuple((key, info["label"], info["icon"]) for key, info in ui_chat._MENTION_CATEGORIES.items())
 
 
-def _mentions(query: str) -> list[Suggestion]:
+def _mention_pool() -> list[Suggestion]:
+    """Everything that can be mentioned, once per "@" (the box keeps it until the list closes)."""
     from . import ui_chat
     try:
-        items = ui_chat._filter_mentionables(ui_chat._collect_all_mentionables(), query)
+        items = ui_chat._collect_all_mentionables()
     except Exception:  # pylint: disable=broad-exception-caught
         return []
     icons = {key: info["icon"] for key, info in ui_chat._MENTION_CATEGORIES.items()}
     out = []
-    for item in items[:200]:
+    for item in items:
         category = item.get("category", "")
         if category == "object":
             kind = str(item.get("type", ""))
@@ -282,6 +284,17 @@ def _mentions(query: str) -> list[Suggestion]:
         out.append(Suggestion(name, '@"{:s}"'.format(name) if any(ch.isspace() for ch in name) else "@" + name,
                               category, icon, detail))
     return out
+
+
+def _narrow_mentions(pool: list[Suggestion], query: str) -> list[Suggestion]:
+    """The pool's entries for what is typed after the "@" (at most 200)."""
+    from . import ui_chat
+    found = ui_chat._filter_mentionables([{"name": s.label, "at": i} for i, s in enumerate(pool)], query)
+    return [pool[item["at"]] for item in found[:200]]
+
+
+def _mentions(query: str) -> list[Suggestion]:
+    return _narrow_mentions(_mention_pool(), query)
 
 
 def _commands(query: str) -> list[Suggestion]:
@@ -309,8 +322,8 @@ def _surface(region: Any, compact: bool) -> ChatSurface:
     entry = _SURFACES.get(key)
     if entry is None or entry[0].compact != compact:
         surface = ChatSurface(compact=compact,
-                              box=InputBox(provider=_mentions, categories=_mention_categories(),
-                                           command_provider=_commands))
+                              box=InputBox(provider=_mentions, collect=_mention_pool, narrow=_narrow_mentions,
+                                           categories=_mention_categories(), command_provider=_commands))
         surface.view.agent_icon = AGENT_ICON       # drawn through magic_wording.agent_icon (#608)
         surface.view.image_size = _image_size
         _SURFACES[key] = (surface, region)
@@ -360,17 +373,18 @@ def _sync_box(surface: ChatSurface, props: Any, busy: bool, running: bool, harne
                                      else getattr(props, "chat_image_send_once", True))
     surface.attachment_note = "Your client can look at it (get_attached_image)" if harness else ""
     box.approval = _approval_shown(_prefs())
-    # The icon row under the input: the sidebar chat's and the Coworker editor's are the same, the
-    # attach icons are in it and not on the box's own row (#214, #740).
+    # The icon buttons: the sidebar chat's row under its input (#214) and, in the Coworker editor,
+    # the same buttons inside the box, left of the hint, where the attach buttons were (#740).
     from . import coworker_api
     box.attach_buttons = False
     from . import threads as _threads
     can = coworker_api.can_revert(_threads.tag(thread)) if thread is not None else coworker_api.can_revert()
     last = ("stop", "PAUSE") if busy else ("revert_turn", "LOOP_BACK") if can else None
-    surface.tools = tuple(t for t in (
+    tools = tuple(t for t in (
         ("mention", "OUTLINER_OB_MESH"), last, ("", ""),
         ("attach_menu", "IMAGE_DATA"), ("attach_render", "RENDER_STILL"), ("attach_screen", "MAKE_SCREENSHOT"),
     ) if t is not None)
+    surface.tools, box.row_tools = (tools, ()) if surface.compact else ((), tools)
     box.busy = busy
     box.placeholder = magic_wording.agent_label(
         "Ask Coworker..." if running else "Start Coworker to chat (Start, above)" if not harness else "")
@@ -445,7 +459,7 @@ def _draw(region: Any, rect: Any, compact: bool, zoom: float = 1.0, trace: Any =
                                helpers=helpers_card)
         if surface.box.model.text != typed_before:
             # Changed by a click while drawing (an @ suggestion): share the draft now,
-            # or the panel chat's own @ popup would see the old half-typed "@Ca".
+            # so the other chat showing it sees the pick.
             actions.append(("draft", surface.box.model.text))
             _SYNCED[id(surface)] = surface.box.model.text
         rendered = time.perf_counter()
@@ -615,37 +629,76 @@ def _show_sidebar_once(space: Any) -> None:
     bpy.app.timers.register(show, first_interval=0.0)
 
 
-_HIDING_TOOLBAR: set[int] = set()
+# The node editors share one space type, so the toolshelf switch of an area that was a Coworker
+# editor stays with the area when it becomes a Shader or Geometry Nodes editor again.  What we
+# switched off is remembered per space, and put back when the space shows another tree (#740).
+_TOOLBAR_OFF: dict[int, tuple[Any, bool]] = {}      # space pointer -> (space, what it was)
+_TOOLBAR_BUSY: set[int] = set()
 
 
-def _hide_toolbar(space: Any) -> None:
-    """The Coworker editor has no toolshelf (#740): switch the region off when it shows (a
-    file saved with it, the T key, the area menu), outside the draw, for this editor only."""
-    try:
-        shown = bool(space.show_region_toolbar)
-    except (AttributeError, ReferenceError):
+def _toolbar_later(key: int, change: Any) -> None:
+    """Run *change* on the main thread, outside the draw, once per space at a time."""
+    if key in _TOOLBAR_BUSY:
         return
-    key = space.as_pointer()
-    if not shown or key in _HIDING_TOOLBAR:
-        return
-    _HIDING_TOOLBAR.add(key)
+    _TOOLBAR_BUSY.add(key)
 
-    def hide() -> None:
-        _HIDING_TOOLBAR.discard(key)
+    def run() -> None:
+        _TOOLBAR_BUSY.discard(key)
         try:
-            if is_coworker_space(space):
-                space.show_region_toolbar = False
+            change()
         except (ReferenceError, AttributeError):
             pass
         return None
-    bpy.app.timers.register(hide, first_interval=0.0)
+    bpy.app.timers.register(run, first_interval=0.0)
+
+
+def _toolbar_off(space: Any) -> None:
+    """Switch *space*'s toolshelf off and remember what it was (so only this editor loses it)."""
+    key = space.as_pointer()
+    was = bool(space.show_region_toolbar)
+    if key not in _TOOLBAR_OFF:
+        _TOOLBAR_OFF[key] = (space, was)
+    space.show_region_toolbar = False
+
+
+def _toolbar_back(space: Any) -> None:
+    key = space.as_pointer()
+    entry = _TOOLBAR_OFF.pop(key, None)
+    if entry is not None:
+        space.show_region_toolbar = entry[1]
+
+
+def _sync_toolbar(space: Any) -> None:
+    """The Coworker editor has no toolshelf (#740): off while *space* shows the Coworker tree
+    (a file saved with it, the T key, the area menu), back as it was when it shows another tree."""
+    try:
+        key = space.as_pointer()
+        if is_coworker_space(space):
+            if space.show_region_toolbar:
+                _toolbar_later(key, lambda: _toolbar_off(space) if is_coworker_space(space) else None)
+        elif key in _TOOLBAR_OFF:
+            _toolbar_later(key, lambda: _toolbar_back(space) if not is_coworker_space(space) else None)
+    except (AttributeError, ReferenceError):
+        return
+
+
+def _restore_toolbars() -> None:
+    """Unregister: every toolshelf we switched off comes back."""
+    for space, was in list(_TOOLBAR_OFF.values()):
+        try:
+            space.show_region_toolbar = was
+        except (AttributeError, ReferenceError):
+            pass
+    _TOOLBAR_OFF.clear()
+    _TOOLBAR_BUSY.clear()
 
 
 def _draw_editor() -> None:
     context = bpy.context
+    if context.space_data is not None:
+        _sync_toolbar(context.space_data)       # also for the other trees: give back what we switched off
     if _is_coworker(context) and context.region is not None:
         _show_sidebar_once(context.space_data)
-        _hide_toolbar(context.space_data)
         region = context.region
         frame = _trace_frame("editor", context, region) if _trace_on(_prefs(context)) else None
         if frame is not None:
@@ -1081,9 +1134,18 @@ def _shown_surfaces(window: Any) -> list[tuple[ChatSurface, Any, Any]]:
     for area in areas:
         for region in area.regions:
             entry = _SURFACES.get(region.as_pointer())
-            if entry is not None and entry[0].bounds is not None:
+            if entry is not None and entry[0].bounds is not None and _region_on_screen(region):
                 out.append((entry[0], region, area))
     return out
+
+
+def _region_on_screen(region: Any) -> bool:
+    """Bounds are only kept from the last draw: a closed sidebar is a region of one pixel and
+    draws nothing, whatever its bounds still say."""
+    try:
+        return region.width > 1 and region.height > 1
+    except (AttributeError, ReferenceError):
+        return False
 
 
 def pick_surface(context: Any) -> tuple[ChatSurface, Any] | None:
@@ -1233,7 +1295,7 @@ class BFACW_OT_open_coworker_editor(bpy.types.Operator):
         area = max(window.screen.areas, key=lambda a: a.width * a.height)
         area.ui_type = TREE
         area.spaces.active.show_region_ui = True
-        area.spaces.active.show_region_toolbar = False      # no toolshelf here (#740)
+        _toolbar_off(area.spaces.active)        # no toolshelf here (#740)
         return {"FINISHED"}
 
 
@@ -1929,6 +1991,7 @@ def _quiet_other_drop_handlers() -> None:
 
 
 def _give_back() -> None:
+    _restore_toolbars()
     for cls, old in _WRAPPED_DROPS:
         cls.poll_drop = old
     _WRAPPED_DROPS.clear()

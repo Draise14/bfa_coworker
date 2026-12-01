@@ -522,7 +522,7 @@ let the agent app you already pay for do the work, or drive Blender from your ow
     "The Coworker editor: a full-size chat in your theme",
     "Any area → Editor Type → Coworker",
     "A short conversation with a reply and the folded Workshop",
-    "1. Header, 2. Chat, 3. Input with its icon row"
+    "1. Header, 2. Chat, 3. Input with its buttons"
 )}
 
 ---
@@ -765,7 +765,7 @@ object or material).
     "The Coworker editor: a full-size chat in your theme",
     "Any area → Editor Type → Coworker",
     "A short conversation: your message, the folded Workshop, a reply with a list",
-    "1. Header (mode, status, Start / Stop), 2. Chat, 3. Input with Send and its icon row"
+    "1. Header (mode, status, Start / Stop), 2. Chat, 3. Input with Send and its buttons"
 )}
 
 ---
@@ -1075,7 +1075,7 @@ Both work like a chat app: the newest message sits at the bottom, the input is p
     "The Coworker editor: the full chat, with its sidebar",
     "Any area → Editor Type → Coworker",
     "A conversation with a finished turn, the Workshop folded, a reply with a table or code block",
-    "1. Header (Chat / View menus, Coworker · Ask · Plan, mode and status), 2. Chat, 3. Input with its icon row, 4. Sidebar panels"
+    "1. Header (Chat / View menus, Coworker · Ask · Plan, mode and status), 2. Chat, 3. Input with its buttons, 4. Sidebar panels"
 ) + """
 
 ---
@@ -1085,7 +1085,7 @@ Both work like a chat app: the newest message sits at the bottom, the input is p
 | Part | What's in it |
 |------|-------------|
 | **Header** | The **Chat** menu (New Thread, Stop, @ Mention, Edit in Text Field (IME), Attach Image / Render / Screen, Goal & Plan, Project Rules, Show / Clear Queue, Copy / Export Session Log), the **View** menu (sidebar, Zoom In / Out / Reset, Jump to Newest, Small / Medium / Large Thumbnails), **Coworker · Ask · Plan**, the mode and status, Start / Stop and settings |
-| **Input row** | Under the input, the same icon buttons as the sidebar chat: @ Mention, Stop (while a turn runs) or Revert (after one), then pick an image, Attach Render, Attach Screen. There is no toolshelf: everything else is in the **Chat** menu |
+| **Input buttons** | In the input box, left of its hint, the same icon buttons as the sidebar chat: @ Mention, Stop (while a turn runs) or Revert (after one), then pick an image, Attach Render, Attach Screen. There is no toolshelf: everything else is in the **Chat** menu |
 | **Centre** | The chat itself. **Ctrl+wheel** zooms it |
 | **Sidebar** (N) | The same panels as the 3D View's Coworker tab: Queue, Plan, History, Session, Status & Diagnostics and the Coworker controls |
 
@@ -1122,7 +1122,7 @@ The tab holds, top to bottom: **Queue**, **Plan**, the **Coworker Chat** (the co
 **The sidebar chat's buttons:**
 
 - **Top bar** — the mode (Local, Remote, Agent or Harness; click for Model / Effort), the status, Start / Stop, settings, and *Open the Coworker editor*.
-- **Bottom toolbar** — @ Mention (puts an **@** in the input and opens the same list typing it does), Stop (while a turn runs) or Revert (after one), then the image buttons: pick an image, Attach Render, Attach Screen. The Coworker editor has the same row under its input.
+- **Bottom toolbar** — @ Mention (puts an **@** in the input and opens the same list typing it does), Stop (while a turn runs) or Revert (after one), then the image buttons: pick an image, Attach Render, Attach Screen. The Coworker editor has the same buttons inside its input box.
 
 ---
 

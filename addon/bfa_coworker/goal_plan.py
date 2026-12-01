@@ -203,7 +203,7 @@ class GoalPlan:
         if text.startswith("[Auto mode]") or text.startswith("[Helpers]"):
             return          # Auto mode's "continue" (#177), helper results (#479): the goal stays yours
         self.request_mode = str(mode or "")
-        if not self.session_goal or self.plan_hidden():
+        if not self.session_goal or self.plan_on_hold():
             # (a plan only proposed, never started: its request is not the goal of this one)
             self.session_goal = _clip(text, _SESSION_GOAL_CHARS)
         self.turn_goal = _clip(text, _TURN_GOAL_CHARS)
@@ -218,9 +218,10 @@ class GoalPlan:
     def pending_steps(self) -> list[dict[str, str]]:
         return [s for s in self.steps if s.get("status") != "done"]
 
-    def plan_hidden(self) -> bool:
+    def plan_on_hold(self) -> bool:
         """True while the plan is only proposed (made in Plan mode, not carried out) and the
-        latest request is not itself in Plan mode: the model is not given it (#736)."""
+        latest request is not itself in Plan mode: nothing pushes it forward, and the model is shown
+        it labelled as proposed and not started (#736)."""
         return bool(self.steps) and self.proposed and self.request_mode != "PLAN"
 
     def start_plan(self) -> None:
@@ -431,7 +432,7 @@ class GoalPlan:
         if self.is_empty():
             return ""
         header = "[Goal & plan -- pinned; this survives context compaction]"
-        hide_plan = self.plan_hidden()
+        hold_plan = self.plan_on_hold()
         session = self.session_goal
         request = self.turn_goal
         if request and request == _clip(session, _TURN_GOAL_CHARS):
@@ -453,14 +454,18 @@ class GoalPlan:
                 lines.append("Session goal: {:s}".format(sess))
             if req:
                 lines.append("Current request: {:s}".format(req))
-            if hide_plan:
-                lines.append("A plan proposed earlier in Plan mode has not been started and is "
-                             "not part of this request. If the user asks to carry it out, tell "
-                             "them to press Carry Out the Plan in the Plan panel.")
-            if self.steps and not hide_plan:
+            if self.steps:
                 d, t = self.progress()
-                lines.append("Plan ({:d}/{:d} done):".format(d, t))
+                if hold_plan:
+                    lines.append("Proposed plan, NOT started ({:d} steps):".format(t))
+                else:
+                    lines.append("Plan ({:d}/{:d} done):".format(d, t))
                 lines.append(self._steps_text(collapse_done=collapse))
+                if hold_plan:
+                    lines.append("This plan was proposed and has not been started. Carry it out "
+                                 "only if the user's request asks for it (for example 'go ahead'); "
+                                 "if the request is about something else, leave the plan alone "
+                                 "and do what is asked.")
             if nts:
                 lines.append("User notes: {:s}".format(nts))
             if hint:

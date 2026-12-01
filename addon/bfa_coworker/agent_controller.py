@@ -2046,7 +2046,7 @@ def _goal_followup_note(goal: Any) -> dict[str, Any]:
     if req:
         parts[0] += ": \"{:s}\"".format(req[:240])
     parts[0] += "."
-    nxt = goal.next_step() if goal is not None and not goal.plan_hidden() else None
+    nxt = goal.next_step() if goal is not None and not goal.plan_on_hold() else None
     if nxt:
         try:
             _num = goal.steps.index(nxt) + 1
@@ -8201,7 +8201,7 @@ def _run_conversation_turn_inner(
         with session_memory.store_lock:
             _goal = session_memory.store.goal
             _done_now = _goal.progress()[0]
-            _has_plan = bool(_goal.steps) and not _goal.plan_hidden()
+            _has_plan = bool(_goal.steps) and not _goal.plan_on_hold()
             _pending = len(_goal.pending_steps())
             _next = _goal.next_step()
         # Rule 2: only REAL progress (a scene change or a ticked plan step)

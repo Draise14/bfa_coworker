@@ -5,8 +5,8 @@
 """#736: a plan only proposed in Plan mode is not the running plan of a later request.
 
 * a new chat starts with its own, empty Goal & Plan (and Start Fresh resets it);
-* a plan made in Plan mode and never carried out is kept and shown, but is not given to
-  a request in another mode (block and follow-up note);
+* a plan made in Plan mode and never carried out is shown to a request in another mode
+  labelled as proposed and not started, and nothing pushes it forward;
 * a plan really under way survives a save and a load (a Coworker restart).
 """
 
@@ -71,16 +71,24 @@ class TestProposedPlan(unittest.TestCase):
         self.assertFalse(goal.proposed)
         self.assertIn("Plan (0/3 done)", goal.render_block())
 
-    def test_unrelated_request_is_not_given_the_proposed_plan(self):
+    def test_unrelated_request_sees_the_plan_labelled_not_started(self):
         goal = self._proposed()
         goal.set_request("Find three shorts in this video", mode="AGENT")
         block = goal.render_block(with_tool_hint=True)
-        self.assertNotIn("chrome", block)
-        self.assertNotIn("Plan (", block)
         self.assertIn("Session goal: Find three shorts", block)
-        self.assertIn("Carry Out the Plan", block)     # the one-line note, no steps
-        self.assertTrue(goal.plan_hidden())
-        self.assertEqual(len(goal.steps), 3)          # kept in the panel
+        self.assertIn("Proposed plan, NOT started", block)
+        self.assertIn("Search the library for chrome", block)
+        self.assertIn("leave the plan alone", block)
+        self.assertNotIn("Plan (0/3 done)", block)          # not "the current plan"
+        self.assertTrue(goal.plan_on_hold())
+        self.assertEqual(len(goal.steps), 3)
+
+    def test_go_ahead_sees_the_steps(self):
+        goal = self._proposed()
+        goal.set_request("ok, do it", mode="AGENT")
+        block = goal.render_block()
+        self.assertIn("Search the library for chrome", block)
+        self.assertIn("go ahead", block)
 
     def test_plan_mode_refinement_still_sees_it(self):
         goal = self._proposed()
@@ -105,7 +113,7 @@ class TestProposedPlan(unittest.TestCase):
         again.load_dict(goal.to_dict())
         self.assertTrue(again.proposed)
         again.set_request("something else", mode="AGENT")
-        self.assertNotIn("chrome", again.render_block())
+        self.assertIn("Proposed plan, NOT started", again.render_block())
 
 
 class TestUnderWayPlan(unittest.TestCase):

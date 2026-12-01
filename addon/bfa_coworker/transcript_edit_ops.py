@@ -72,6 +72,7 @@ NOT_TRANSCRIBED = ("“{:s}” hasn't been transcribed yet: run Auto Captions on
 # Per text (by name): what the timer last saw and the preview of the pending edit.
 _SEEN: dict[str, dict[str, Any]] = {}
 _WORDS: dict[tuple, list] = {}
+_DOCS: dict[tuple, dict] = {}
 _DRAW: list[Any] = []
 
 
@@ -163,19 +164,61 @@ def _fallback_dir() -> str:
         return ""
 
 
-def find_transcript(media: str) -> str:
-    """The cached transcript file of the media file *media* ("" when it was never transcribed)."""
+def find_transcript(media: str, strips: Any = None) -> str:
+    """The cached transcript file of the media file *media* ("" when it was never transcribed).  *strips*
+    (#739): the strips that play it, so of several transcripts the one that covers their parts is found."""
     from . import transcripts
     try:
         key, _size = transcripts.media_key(media)
     except OSError:
         return ""
-    blend = bpy.data.filepath or ""
-    fallback = _fallback_dir()
-    found = transcripts.find_cached(key, None, None, blend, fallback)
-    if found is None and blend:
-        found = transcripts.find_cached(key, None, None, "", fallback)
+    windows = _windows_of(strips)
+    found = transcripts.find_cached_both(key, None, None, bpy.data.filepath or "", _fallback_dir(), windows or None)
     return str(found) if found else ""
+
+
+def _windows_of(strips: Any) -> list[tuple[float, float]]:
+    """The seconds of their file the *strips* play (the shared mapping, :func:`transcripts.strip_span`)."""
+    from . import transcripts
+    out = []
+    for s in strips or ():
+        try:
+            scene = s.id_data
+            w = transcripts.strip_span(s.left_handle, s.right_handle, s.content_start,
+                                       float(getattr(s, "sound_offset", 0.0) or 0.0) if s.type == 'SOUND' else 0.0,
+                                       _fps(scene))
+        except Exception:  # pylint: disable=broad-exception-caught
+            w = None
+        if w is not None:
+            out.append(w)
+    return out
+
+
+def covered_problem(scene: Any, strip: Any, path: str) -> str:
+    """"" when the transcript *path* has the words *strip* plays (the shared test, ``speech.strip_covered``), else the
+    sentence for "not transcribed yet" (#739)."""
+    from . import speech
+    try:
+        doc = load_doc(path)
+    except (OSError, ValueError):
+        return NOT_TRANSCRIBED.format(strip.name)
+    return "" if speech.strip_covered(scene, strip, doc) else NOT_TRANSCRIBED.format(strip.name)
+
+
+def load_doc(path: str) -> dict:
+    """The transcript file *path* as a document (cached by file time and size)."""
+    st = os.stat(path)
+    key = (path, st.st_mtime, st.st_size)
+    doc = _DOCS.get(key)
+    if doc is None:
+        with open(path, encoding="utf-8-sig") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict):
+            doc = {"words": doc if isinstance(doc, list) else []}
+        if len(_DOCS) > 8:
+            _DOCS.clear()
+        _DOCS[key] = doc
+    return doc
 
 
 def load_words(path: str) -> list:
@@ -184,14 +227,55 @@ def load_words(path: str) -> list:
     key = (path, st.st_mtime, st.st_size)
     words = _WORDS.get(key)
     if words is None:
-        with open(path, encoding="utf-8-sig") as fh:
-            doc = json.load(fh)
-        raw = doc.get("words") if isinstance(doc, dict) else doc
+        raw = load_doc(path).get("words")
         words = [w if isinstance(w, dict) else {} for w in (raw or [])]
         if len(_WORDS) > 8:
             _WORDS.clear()
         _WORDS[key] = words
     return words
+
+
+def sync_state(state: dict, doc: dict) -> None:
+    """Bring the word positions *state* keeps (tokens, order, retext, frames) to the transcript's revision (#739):
+    a part merged in since moved the words after it.  A position whose word was replaced is dropped and the
+    state is marked ``stale``: nothing is applied from it until Refresh from Timeline."""
+    from . import transcripts
+    now = transcripts.revision(doc)
+    was = int(state.get("rev", 0) or 0)
+    if was == now:
+        return
+
+    def at(i: Any) -> int | None:
+        return transcripts.remap(doc, int(i), was)
+    lost = 0
+    tokens = []
+    for w, text in _j(state, "tokens", []):
+        k = at(w)
+        lost += k is None
+        if k is not None:
+            tokens.append([k, text])
+    order = []
+    for w in _j(state, "order", []):
+        k = at(w)
+        lost += k is None
+        if k is not None:
+            order.append(k)
+    retext = {}
+    for w, text in _j(state, "retext", {}).items():
+        k = at(w)
+        lost += k is None
+        if k is not None:
+            retext[str(k)] = text
+    frames = {}
+    for w, f in _j(state, "frames", {}).items():
+        k = at(w)
+        if k is not None:
+            frames[str(k)] = f
+    state["tokens"], state["order"] = json.dumps(tokens), json.dumps(order)
+    state["retext"], state["frames"] = json.dumps(retext), json.dumps(frames)
+    state["rev"] = now
+    if lost:
+        state["stale"] = True
 
 
 # -- the view now ----------------------------------------------------------------------------------
@@ -220,8 +304,11 @@ def view_now(state: dict) -> dict[str, Any]:
         state["transcript"] = path
     try:
         words = load_words(path)
+        doc = load_doc(path)
     except (OSError, ValueError) as ex:
         raise _Problem("Couldn't read the transcript: {!s}".format(ex)) from None
+    from . import transcripts
+    sync_state(state, doc)
     strips = source_strips(scene, state["source"])
     if not strips:
         raise _Problem("No strip of “{:s}” is on the timeline of “{:s}”".format(
@@ -237,7 +324,7 @@ def view_now(state: dict) -> dict[str, Any]:
         seen.add(o["i"])
     view = te.render(occ, words, _j(state, "retext", {}), fps)
     return {"scene": scene, "words": words, "pieces": pieces, "strips": strips, "occ": occ, "view": view,
-            "fps": fps}
+            "fps": fps, "rev": transcripts.revision(doc)}
 
 
 def _set_body(text: Any, body: str) -> None:
@@ -275,6 +362,8 @@ def _state_from_view(state: dict, got: dict, flags: list | None = None, carried:
     state["sig"] = _signature(got["pieces"])
     state["fps"] = float(got["fps"])
     state["flags"] = json.dumps(flags or [])
+    state["rev"] = int(got.get("rev", 0) or 0)           # the transcript revision these word positions are of (#739)
+    state.pop("stale", None)
 
 
 class _Virtual:
@@ -325,9 +414,13 @@ def open_transcript(scene: Any, strip: Any, transcript_path: str = "") -> tuple[
     media = strip_path(strip)
     if not media:
         raise _Problem("“{:s}” isn't a sound or movie strip with a file".format(strip.name))
-    path = bpy.path.abspath(transcript_path) if transcript_path else find_transcript(media)
+    path = bpy.path.abspath(transcript_path) if transcript_path else find_transcript(media, [strip])
     if not path or not os.path.isfile(path):
         raise _Problem(NOT_TRANSCRIBED.format(strip.name))
+    if not transcript_path:
+        why = covered_problem(scene, strip, path)
+        if why:
+            raise _Problem(why)
     source = _norm(media)
     text = text_for(scene, source)
     note = ""
@@ -534,6 +627,9 @@ def _plan(state: dict, body: str, padding: float = te.PADDING_S) -> dict[str, An
     and the numbers the artist sees (words, seconds, share of the clip).  Reads the timeline;
     changes nothing.  Raises :class:`_Problem`."""
     got = view_now(state)
+    if state.get("stale"):
+        raise _Problem("Some words of this text were read again when another part of the clip was transcribed: "
+                       "Refresh from Timeline first (nothing was changed)")
     words, occ, fps = got["words"], got["occ"], got["fps"]
     tokens = _j(state, "tokens", [])
     order = _j(state, "order", [])
@@ -953,7 +1049,7 @@ def _visible_line_top(space: Any, line: int) -> None:
 
 
 class BFACW_OT_transcript_jump_to_playhead(_TextOp, Operator):  # type: ignore[misc]
-    """Put the text cursor on the line playing at the playhead"""
+    """Jump to the playhead: put the text cursor on the line that plays at the playhead"""
 
     bl_idname = "bfacw.transcript_jump_to_playhead"
     bl_label = "Jump to Playhead"
@@ -1041,7 +1137,7 @@ def _toggle_playback(context: Any) -> bool:
 
 
 class BFACW_OT_transcript_seek(_TextOp, Operator):  # type: ignore[misc]
-    """Start or stop playback: plays from the start of the text cursor's line, and a second press stops it"""
+    """Play from the line: start playback at the start of the text cursor's line; while it plays, a press stops it"""
 
     bl_idname = "bfacw.transcript_seek"
     bl_label = "Play from Line"
@@ -1459,7 +1555,16 @@ def _draw_header(self: Any, context: Any) -> None:
     row.operator(BFACW_OT_transcript_make_captions.bl_idname, text="", icon=safe_icon('FONT_DATA'))   # #595
     row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live", icon=safe_icon('REC'),
                  depress=bool(state.get("live"))).option = "live"
-    row.operator(BFACW_OT_transcript_jump_to_playhead.bl_idname, text="", icon=safe_icon('PLAY'))
+    _draw_play(row, bool(getattr(getattr(context, "screen", None), "is_animation_playing", False)))
+
+
+def _draw_play(row: Any, playing: bool) -> None:
+    """The play button plays the edit from the line the text cursor is on (Play from Line) and shows pressed, with a pause
+    icon, while the Sequencer plays: a second press stops (#749).  Next to it, Jump to Playhead with an icon that says "go
+    to the playhead"."""
+    row.operator(BFACW_OT_transcript_seek.bl_idname, text="", icon=safe_icon('PAUSE' if playing else 'PLAY'),
+                 depress=playing)
+    row.operator(BFACW_OT_transcript_jump_to_playhead.bl_idname, text="", icon=safe_icon('CURSOR'))
 
 
 _FLAG_RGBA = (0.95, 0.35, 0.25, 0.85)
@@ -1605,6 +1710,24 @@ def _live_hold(window: Any, edit: dict | None) -> str:
     return ""
 
 
+_PLAY_SEEN: dict[Any, bool] = {}        # Text Editor area -> was the screen playing at the last tick
+
+
+def _follow_play_state(window: Any, area: Any) -> bool:
+    """Redraw *area* when playback started or stopped (also elsewhere), so its play button follows; True when it did.
+    Every Text Editor showing a transcript is looked at, not only the first of a text (#749)."""
+    try:
+        key = area.as_pointer()
+    except (AttributeError, ReferenceError, RuntimeError):
+        key = id(area)
+    playing = bool(getattr(getattr(window, "screen", None), "is_animation_playing", False))
+    if _PLAY_SEEN.get(key) == playing:
+        return False
+    _PLAY_SEEN[key] = playing
+    area.tag_redraw()
+    return True
+
+
 def _tick() -> float:
     try:
         return _tick_inner()
@@ -1620,6 +1743,7 @@ def _tick_inner() -> float:
     now = time.monotonic()
     done: set[str] = set()
     for window, area, text in areas:
+        _follow_play_state(window, area)
         if text.name in done:
             continue
         done.add(text.name)
@@ -1707,7 +1831,9 @@ def _on_frame(scene: Any, _depsgraph: Any = None) -> None:
 @bpy.app.handlers.persistent
 def _on_load(*_args: Any) -> None:
     _SEEN.clear()
+    _PLAY_SEEN.clear()
     _WORDS.clear()
+    _DOCS.clear()
 
 
 # -- the agent tools ---------------------------------------------------------------------------------
@@ -1736,7 +1862,8 @@ def _tool_strip(scene: Any, name: str | None) -> tuple[Any, str]:
             path = _norm(strip_path(s))
             if path and path not in seen:
                 seen.add(path)
-                if find_transcript(strip_path(s)):
+                p = find_transcript(strip_path(s), [s])
+                if p and not covered_problem(scene, s, p):
                     found.append(s)
     if len(found) == 1:
         return found[0], ""
@@ -1761,9 +1888,12 @@ def tool_get_transcript_text(strip: str | None = None) -> dict[str, Any]:
         if text is not None:
             state = dict(state_of(text))
         else:
-            path = find_transcript(media)
+            path = find_transcript(media, [s])
             if not path:
                 raise _Problem(NOT_TRANSCRIBED.format(s.name))
+            why = covered_problem(scene, s, path)
+            if why:
+                raise _Problem(why)
             state = {"source": source, "path": media, "scene": scene.name, "transcript": path, "retext": "{}"}
         got = view_now(state)
         body = got["view"]["text"]
@@ -1819,9 +1949,12 @@ def tool_apply_transcript_edit(strip: str | None = None, text: str | None = None
         if block is not None:
             state = dict(state_of(block))
         else:
-            path = find_transcript(media)
+            path = find_transcript(media, [s])
             if not path:
                 raise _Problem(NOT_TRANSCRIBED.format(s.name))
+            why = covered_problem(scene, s, path)
+            if why:
+                raise _Problem(why)
             state = {"source": _norm(media), "path": media, "scene": scene.name, "transcript": path,
                      "retext": "{}"}
         got = view_now(state)
@@ -1978,4 +2111,6 @@ def unregister() -> None:
             pass
     _REGISTERED.clear()
     _SEEN.clear()
+    _PLAY_SEEN.clear()
     _WORDS.clear()
+    _DOCS.clear()

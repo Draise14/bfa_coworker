@@ -90,7 +90,10 @@ def _word(value: Any) -> dict[str, Any] | None:
     media, i = value.get("media"), _int(value.get("i"))
     if not isinstance(media, str) or not media or i is None or i < 0:
         return None
-    return {"media": media, "i": i}
+    # "rev": the revision of the media file's transcript the position is of (#739: a part merged in later moves
+    # the words after it); a pick made before has none: revision 0.
+    rev = max(0, _int(value.get("rev"), 0) or 0)
+    return {"media": media, "i": i, "rev": rev} if rev else {"media": media, "i": i}
 
 
 def _scores(value: Any) -> dict[str, float]:
@@ -234,14 +237,46 @@ def place(pick: dict[str, Any], sentences: Sequence[dict]) -> tuple[str, int, in
     return (State.OK if _whole(sentences[a:b + 1]) else State.CHANGED), start, end
 
 
-def place_all(store: dict[str, Any], sentences: Sequence[dict], fps: float = 24.0) -> dict[str, int]:
+def remap_pick(pick: dict[str, Any], revisions: dict[str, dict] | None) -> bool | None:
+    """Bring the word positions of *pick* to the transcripts' revision now (#739): ``revisions`` is
+    ``{media key: {"revision", "growth"}}``.  ``True`` when a position moved, ``False`` when none did, ``None``
+    when a word was replaced by a newer reading (the pick is left as it was: it needs Check Picks)."""
+    from . import transcripts
+    moved = False
+    fresh = {}
+    for name in ("first_word", "last_word"):
+        w = pick[name]
+        doc = (revisions or {}).get(w["media"])
+        if doc is None or transcripts.revision(doc) == w.get("rev", 0):
+            fresh[name] = w
+            continue
+        i = transcripts.remap(doc, w["i"], w.get("rev", 0))
+        if i is None:
+            return None
+        rev = transcripts.revision(doc)
+        fresh[name] = {"media": w["media"], "i": i, "rev": rev} if rev else {"media": w["media"], "i": i}
+        moved = True
+    pick["first_word"], pick["last_word"] = fresh["first_word"], fresh["last_word"]
+    return moved
+
+
+def place_all(store: dict[str, Any], sentences: Sequence[dict], fps: float = 24.0,
+              revisions: dict[str, dict] | None = None) -> dict[str, int]:
     """Place every pick of *store* again in *sentences* (changes the store's picks), and say how many
     ended in each state plus how many moved: ``{"ok", "changed", "gone", "moved"}``.  When the sentences'
-    signature is the one a pick was found with, nothing about it can have moved."""
+    signature is the one a pick was found with, nothing about it can have moved.
+
+    *revisions* (#739): the word positions a pick keeps are first brought to the transcripts' revision now
+    (:func:`remap_pick`); a pick whose word was replaced is marked ``changed``, never placed by a stale position."""
     sig = sr.version(sentences)
     counts = {"ok": 0, "changed": 0, "gone": 0, "moved": 0}
     for p in store["picks"]:
-        if p["sig"] == sig and p["state"] == State.OK:
+        remapped = remap_pick(p, revisions)
+        if remapped is None:
+            p["state"] = State.CHANGED
+            counts["changed"] += 1
+            continue
+        if not remapped and p["sig"] == sig and p["state"] == State.OK:
             counts["ok"] += 1
             continue
         state, start, end = place(p, sentences)

@@ -947,7 +947,8 @@ class TestCaptionStrips(_OpsCase):
         op, _reports = self._operator()
         op.layout = layout = _Layout()
         op.draw(SimpleNamespace(scene=self.scene))
-        self.assertIn("transcribes it first", " ".join(x[1] for x in layout.log if x[0] == "label"))
+        self.assertIn("transcribes the whole file first", " ".join(x[1] for x in layout.log if x[0] == "label"),
+                      "the dialog says how much it will read: no length known here, so the whole file")
         self.assertNotIn("bfacw.open_addon_prefs", [x[1] for x in layout.log])
 
     def test_auto_captions_on_a_transcribed_clip_captions_at_once(self):

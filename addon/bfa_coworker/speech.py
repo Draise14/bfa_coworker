@@ -9,7 +9,8 @@ Transcribe a Sequencer strip (Tier 4, task "Video 1", #375): the ``transcribe_st
 On the main thread (the bridge runs tool-code there): find the strip and its media file,
 key it (:func:`transcripts.media_key`) and answer from the cache when the file was
 transcribed before.  Otherwise a worker thread reads the sound with Blender's ``aud`` and
-writes a 16 kHz mono WAV (no ffmpeg; the whole file, since the cache is per media file), starts
+writes a 16 kHz mono WAV (no ffmpeg; the whole file, or only the part the strips show of a long one, #739:
+the transcript says which spans of the file it covers), starts
 whisper-server when needed, sends the WAV in pieces of up to 55 s cut in pauses, one request
 each with no carried-over text (:func:`transcribe_pieces`, ``speech_pieces``, #540: one
 whole-file request looped) and stores the transcript.  The job says which piece it is on
@@ -51,6 +52,7 @@ __all__ = (
 )
 
 import http.client
+import itertools
 import os
 import re
 import shutil
@@ -72,7 +74,10 @@ MAX_LIMIT = 2000
 _TEXT_MAX = 6000
 
 _jobs_lock = threading.Lock()
-_jobs: dict[tuple[str, str, str], "_Job"] = {}
+# One job per (file, model, language) at a time; a caller the running job doesn't cover (#739) gets another,
+# keyed with a serial too, that waits for the one before it.
+_jobs: dict[tuple, "_Job"] = {}
+_serial = itertools.count(1)
 # Held while a worker checks "stopped?" and starts whisper-server, and while stop_jobs stops
 # it: a Stop can't fall between the two and leave a server started after it (#516).
 _start_lock = threading.Lock()
@@ -275,22 +280,31 @@ _RESAMPLE_QUALITY = 2       # aud's resampler: 0 fastest .. 3 best
 
 
 def wav_pieces(frames: int, rate: float, piece_s: float = PIECE_S,
-               out_rate: int = WAV_RATE) -> list[tuple[float, float, int]]:
+               out_rate: int = WAV_RATE, start_s: float = 0.0,
+               end_s: float | None = None) -> list[tuple[float, float, int]]:
     """``(start s, end s, frames out)`` pieces that cover a sound of *frames* at *rate*.
 
     The frames out of a piece are its rounded end less its rounded start, so the pieces add
     up to the whole sound exactly and every word keeps its time in the media file.  The last
     piece runs to the end of the sound, whatever its length (``end`` -1.0, frames out -1): a
-    length Blender only estimated can't cut the end off.  An unknown length is one piece."""
+    length Blender only estimated can't cut the end off.  An unknown length is one piece.
+
+    *start_s* / *end_s* (#739): only that span of the sound (seconds in the file); times stay file times.
+    A span that reaches the end of the sound ends in the open piece, as the whole sound does."""
     if frames <= 0 or rate <= 0 or piece_s <= 0:
         return [(0.0, -1.0, -1)]
     total = frames / float(rate)
-    out, start = [], 0.0
-    while total - start > piece_s:
+    start = max(0.0, float(start_s))
+    stop = total if end_s is None or end_s >= total - 0.25 else float(end_s)
+    out = []
+    while stop - start > piece_s:
         end = start + piece_s
         out.append((start, end, int(round(end * out_rate)) - int(round(start * out_rate))))
         start = end
-    out.append((start, -1.0, -1))
+    if stop >= total:
+        out.append((start, -1.0, -1))
+    else:
+        out.append((start, stop, int(round(stop * out_rate)) - int(round(start * out_rate))))
     return out
 
 
@@ -339,8 +353,13 @@ def _write_error(out: str, ex: BaseException) -> "_WriteError":
 
 
 def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float, float], None] | None = None,
-               room: Callable[[int], bool] | None = None) -> None:
-    """The whole media file as a 16 kHz mono 16-bit WAV, for whisper (#520).
+               room: Callable[[int], bool] | None = None, span: tuple[float, float] | None = None) -> float:
+    """The media file (or only its *span*) as a 16 kHz mono 16-bit WAV, for whisper (#520); the seconds
+    the whole file lasts (0.0 when Blender doesn't know).
+
+    *span* (#739) ``(start, end)`` in file seconds: only that part is read, starting at a seek to *start*
+    (the decoder's first milliseconds after it are dropped as for every slice).  The WAV then starts at
+    *start*: a word at *t* in the WAV is at ``start + t`` in the file.
 
     Blender's audaspace reads the file (no ffmpeg of our own) and converts it in the reader
     (``rechannel`` and ``resample``); Python's ``wave`` writes it.  Not ``Sound.write``: its
@@ -364,11 +383,21 @@ def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float
         src = aud.Sound.file(media)
         specs = src.specs
         length = int(getattr(src, "length", 0) or 0)
-        pieces = wav_pieces(length, float(specs[0]))
         total_s = (length / float(specs[0])) if float(specs[0]) > 0 else 0.0
-        if room is not None and total_s > 0 and not room(int(total_s * WAV_RATE * 2) + 44):
+        lo = hi = 0.0
+        if span is not None:
+            if total_s <= 0:
+                raise RuntimeError("its length is not known, so a part of it can't be read")
+            lo, hi = max(0.0, float(span[0])), min(total_s, float(span[1]))
+            if hi - lo <= 0:
+                raise RuntimeError("the part asked for is outside the file")
+            pieces = wav_pieces(length, float(specs[0]), start_s=lo, end_s=hi)
+        else:
+            pieces = wav_pieces(length, float(specs[0]))
+        read_s = (hi - lo) if span is not None else total_s
+        if room is not None and read_s > 0 and not room(int(read_s * WAV_RATE * 2) + 44):
             raise _NoRoom()
-        whole = len(pieces) == 1 and pieces[0][1] < 0 and (total_s <= PIECE_S)
+        whole = span is None and len(pieces) == 1 and pieces[0][1] < 0 and (total_s <= PIECE_S)
         try:
             wav = wave.open(out, "wb")
         except OSError as ex:
@@ -396,6 +425,7 @@ def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float
                     progress(total_s, total_s)
             else:
                 size = SLICE_START_S
+                end_all = (hi - lo) if span is not None else total_s
                 for start, end, frames in pieces:
                     pos = start
                     while True:
@@ -416,7 +446,7 @@ def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float
                         put(src if first <= 0.0 and cut < 0.0 else src.limit(first, cut), drop, out_frames)
                         took = time.perf_counter() - t_call
                         if progress is not None:
-                            progress(cut if cut >= 0.0 else max(total_s, pos), total_s)
+                            progress((cut if cut >= 0.0 else max(total_s, pos)) - lo, end_all)
                         if PIECE_PAUSE_S > 0:
                             time.sleep(PIECE_PAUSE_S)
                         size *= max(SLICE_SHRINK_MIN, min(SLICE_GROW_MAX, CALL_TARGET_S / max(took, 0.02)))
@@ -434,13 +464,17 @@ def _write_wav(media: str, out: str, stop: Any = None, progress: Callable[[float
                                name, sound_format(media, specs), why)) from None
     if not os.path.isfile(out) or os.path.getsize(out) <= 44:
         raise RuntimeError("{:s} ({:s}) has no sound.".format(name, sound_format(media, specs)))
+    return total_s
 
 
 # -- Results ------------------------------------------------------------------------------
 
 def shape_result(doc: dict[str, Any], timing: dict[str, float], strip_name: str, limit: int = DEFAULT_LIMIT,
-                 offset: int = 0, cached: bool = False, path: str = "", seconds: float = 0.0) -> dict[str, Any]:
-    """The tool's answer: a page of the words the strip shows, with timeline frames."""
+                 offset: int = 0, cached: bool = False, path: str = "", seconds: float = 0.0,
+                 ran: Any = None, already: bool = False) -> dict[str, Any]:
+    """The tool's answer: a page of the words the strip shows, with timeline frames.
+
+    *ran* (#739): the spans this call transcribed, when it was only part of the file: the message says so."""
     all_words = transcripts.words(doc)
     shown = transcripts.strip_words(all_words, timing["content_start"], timing["fps"], timing["left"], timing["right"])
     try:
@@ -470,7 +504,8 @@ def shape_result(doc: dict[str, Any], timing: dict[str, float], strip_name: str,
         out["next_offset"] = offset + len(page)
     if not limit:
         out["text"] = " ".join(w["w"] for w in shown)[:_TEXT_MAX]
-    how = "from the cache" if cached else "transcribed in {:.1f} s".format(seconds)
+    how = ("already transcribed by another request, nothing was left to do" if already
+           else "from the cache" if cached else "transcribed in {:.1f} s".format(seconds))
     pieces = engine.get("pieces") if isinstance(engine.get("pieces"), dict) else None
     failed_note = ""
     if pieces is not None:
@@ -485,6 +520,12 @@ def shape_result(doc: dict[str, Any], timing: dict[str, float], strip_name: str,
                            ).format(len(failed), "" if len(failed) == 1 else "s", "it has" if len(failed) == 1 else
                                     "they have", ", ".join("{:s}-{:s}".format(_clock_text(f[0]), _clock_text(f[1]))
                                                            for f in failed[:6]))
+    spans = transcripts.doc_spans(doc)
+    if spans is not None:
+        total = (doc.get("media") or {}).get("duration_s") or 0.0
+        failed_note += (" Transcribed the part the strip shows ({:s})." if ran else
+                        " Only part of the file is transcribed so far ({:s}).").format(
+            transcripts.spans_text(ran or spans, total))
     out["message"] = ("{:d} words in '{:s}' ({:s}). Each word is [w, start, end, frame_start, frame_end]: "
                       "seconds in the media file, frames on the timeline.{:s}{:s}").format(
         len(shown), strip_name, how, failed_note,
@@ -521,6 +562,12 @@ class _Job:
         self.progress_text = ""
         self.progress_short = ""                # "piece 3 of 26"
         self.kept = ""                          # #693: what a failure left for the next try ("" = nothing)
+        # #739: the spans of the file its callers need (``None``: all of it), whether it reads the whole file
+        # anyway (short file, or most of it missing), and the spans it ran (for the done line).
+        self.spans: list[tuple[float, float]] | None = None
+        self.whole = True
+        self.runs: list[Any] = []
+        self.nothing = False                    # it found nothing left to do (the job before had written it)
 
     def progress_state(self) -> tuple[float | None, str, str]:
         return self.progress, self.progress_text, self.progress_short
@@ -623,9 +670,14 @@ def _send_piece(path: str, lang: str, prompt: str, extra: Any, n: int, m: int, s
 def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: str = "", media: str = "",
                       progress: Callable[[int, int, str], None] | None = None, stop: Any = None,
                       build_label: str = "", version: str = "",
-                      store: "speech_cache.PieceStore | None" = None) -> dict[str, Any]:
+                      store: "speech_cache.PieceStore | None" = None, offset: float = 0.0,
+                      of_total: float = 0.0) -> dict[str, Any]:
     """The transcript of the 16 kHz mono *wav* on the running whisper-server, in pieces (#540).
 
+    *offset* (#739): the *wav* is the part of the file that starts at *offset* seconds: everything is worked
+    out in the WAV's own time (the sound's envelope, the pieces, the DTW onsets, the trimmed word ends) and
+    the words and the failed spans are moved to file time at the end.  *of_total*: the file's length, for the
+    status text.
     The pieces (:func:`speech_pieces.plan_pieces`, cut in pauses, two whisper windows at
     most) are sent one by one, with no text context (``piece_fields``).  A piece without speech
     (:func:`speech_pieces.has_speech`) isn't sent; one whose words loop
@@ -662,7 +714,8 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
             raise _Stopped()
         if progress is not None:
             progress(n, m, "piece {:d} of {:d} ({:s}-{:s} of {:s})".format(
-                n, m, _clock_text(a), _clock_text(b), _clock_text(total)) if m > 1 else "")
+                n, m, _clock_text(a + offset), _clock_text((b if b >= 0 else total) + offset),
+                _clock_text(of_total or total)) if m > 1 else "")
         if db is not None and not sp.has_speech(db, a, b, hop, quiet):
             no_speech += 1
             continue
@@ -708,7 +761,7 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
             if store is not None and db is not None:
                 store.put(n, a, b, sa, length, vj, why, did_retry)
         if why:
-            failed.append([round(a, 3), round(b if b >= 0 else total, 3), why])
+            failed.append([round(a + offset, 3), round((b if b >= 0 else total) + offset, 3), why])
             continue
         if lang == "auto" and transcripts.verbose_json_words(vj)[0]:
             lang = _detected_language(vj) or "auto"
@@ -720,6 +773,8 @@ def transcribe_pieces(wav: str, key: str, size: int, p: dict[str, Any], prompt: 
                                         version=version, language=p["language"])
     if db is not None:
         doc["words"] = sp.refine_words(transcripts.words(doc), db, hop, quiet)
+    if offset:
+        transcripts.shift_words(doc, offset)
     if reused:
         print("[Coworker] transcription: {:d} of {:d} pieces came from the earlier try".format(reused, m))
     engine = doc.setdefault("engine", {})
@@ -769,9 +824,78 @@ def _kept_text(base: Any, pieces: int, sound: bool) -> str:
         " and ".join(parts), verb, str(base), KEPT_DAYS)
 
 
+def _cached(key: str, p: dict[str, Any], blend_path: str, window: Any = None) -> tuple[Any, dict[str, Any] | None]:
+    """``(path, doc)`` of the transcript of the file *key* this request would find (or ``(None, None)``): of the
+    copies and models there are, the one that covers *window* (:func:`transcripts.find_cached`)."""
+    found = transcripts.find_cached_both(key, p["cache_model"], p["language"], blend_path, whisper_manager.data_dir(),
+                                         window)
+    if found is None:
+        return None, None
+    try:
+        return found, transcripts.read(found)
+    except (OSError, ValueError):
+        return None, None
+
+
+def _own_copy(key: str, p: dict[str, Any], lang: str, blend_path: str) -> tuple[Path, dict[str, Any] | None]:
+    """``(path, doc)`` of one copy (next to the .blend, or *blend_path* "" the add-on's cache folder) by its
+    own name: what is in that very file, never the other copy."""
+    path = transcripts.cache_path(key, p["cache_model"], lang, blend_path, whisper_manager.data_dir())
+    try:
+        doc = transcripts.read(path)
+        return path, (doc if not transcripts.validate(doc) else None)
+    except (OSError, ValueError):
+        return path, None
+
+
 def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], settings: dict[str, Any],
-          blend_path: str, prompt: str) -> None:
+          blend_path: str, prompt: str, spans: Any = None, duration: float = 0.0, after: "_Job | None" = None) -> None:
+    """The worker thread of a job (#739): wait for the job before it on the same file, work out what the
+    transcript still lacks, and run it, a part at a time when that is only some spans of the file.
+
+    *spans*: the spans (file seconds) the callers need, ``None`` the whole file; *duration*: the file's length
+    (0: not known, so the whole file); *after*: the job on the same file that has to end first (one read of a
+    file at a time)."""
     job.local = p["route"] != "remote"
+    try:
+        if after is not None:
+            while not after.done.wait(0.25):
+                if job.stopped.is_set():
+                    break
+        if job.stopped.is_set():
+            job.error = STOPPED
+        else:
+            path0, doc0 = None, None
+            replan = spans is not None or after is not None
+            if replan:
+                # Work out again what is missing: the job before may have written it.  A whole-file job that
+                # nobody went before runs as it was asked (the caller found no transcript).
+                path0, doc0 = _cached(key, p, blend_path, spans)
+            todo = transcripts.plan_spans(doc0, spans, duration) if replan else None
+            if replan:
+                with _jobs_lock:                    # what it really reads now: callers join by it (#739)
+                    job.whole = todo is None
+                    job.spans = None if todo is None else list(todo)
+            if todo is not None and not todo:
+                job.doc, job.path, job.nothing = doc0, str(path0), True      # the job before covered it
+            else:
+                runs: list[Any] = [None] if todo is None else list(todo)
+                job.runs = runs
+                for index, span in enumerate(runs):
+                    if not _run_span(job, media, key, size, p, settings, blend_path, prompt, span, index, len(runs),
+                                     duration):
+                        break
+    finally:
+        job.seconds = time.monotonic() - job.t0
+        job.done.set()
+
+
+def _run_span(job: _Job, media: str, key: str, size: int, p: dict[str, Any], settings: dict[str, Any],
+              blend_path: str, prompt: str, span: tuple[float, float] | None = None, index: int = 0, count: int = 1,
+              duration: float = 0.0) -> bool:
+    """Read, transcribe and store one *span* of the file (``None``: the whole file, as before #739); ``False``
+    when it failed or was stopped (``job.error`` says why).  A span is merged into the transcript there is;
+    each is stored when it is done, so a later part that fails loses nothing of the earlier ones."""
     stops = None
     base: Any = None
     skey = ""
@@ -784,6 +908,19 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
     store: speech_cache.PieceStore | None = None
     done = False
     last_touch = [0.0]
+    # The missing span, read with some more into the covered parts next to it (the seams, #739); the sound
+    # is kept under the range really read.
+    read_rng = None
+    if span is not None:
+        read_rng = transcripts.read_range(_cached(key, p, blend_path, span)[1], span, duration)
+    lo = float(read_rng[0]) if read_rng is not None else 0.0
+    name = os.path.basename(media)
+    where = "" if span is None else (", part {:d} of {:d}".format(index + 1, count) if count > 1
+                                     else ", the part the strips show")
+    weights = [float(r[1]) - float(r[0]) for r in job.runs if r is not None]
+    before = sum(weights[:index]) if len(weights) == count else float(index)
+    whole_w = sum(weights) if len(weights) == count else float(count)
+    this_w = weights[index] if len(weights) == count else 1.0
 
     def touch() -> None:
         # Tell other jobs (another Blender window too) the kept sound is in use: they won't remove it.
@@ -795,12 +932,14 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             except OSError:
                 pass
     try:
-        # #693: the read sound lives in the add-on's cache folder, keyed by the file's path, size and time, and
-        # stays when the transcription fails after it: a retry finds it (and the pieces already transcribed).
+        # #693: the read sound lives in the add-on's cache folder, keyed by the file's path, size and time (and
+        # the span read, #739), and stays when the transcription fails after it: a retry finds it (and the
+        # pieces already transcribed).
         base = speech_cache.root(whisper_manager.data_dir())
         # "<media key>.<path, size, time key>": the first part is what the transcript is cached by, the second
-        # says which read of the file this is (a file replaced under the same name is another sound).
-        skey = "{:s}.{:s}".format(key, speech_cache.sound_key(media))
+        # says which read of the file this is (a file replaced under the same name is another sound; so is
+        # another span of it).
+        skey = "{:s}.{:s}".format(key, speech_cache.sound_key(media, read_rng))
         marker = speech_cache.mark_use(base, skey, tag)
         store = speech_cache.PieceStore(base, skey, _settings_text(p, prompt))
         found = speech_cache.reusable(base, skey)
@@ -808,8 +947,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             wav = str(found)
             _note(job, "Using the sound of {:s} read before".format(os.path.basename(media)))
         else:
-            name = os.path.basename(media)
-            _note(job, "Reading the sound of {:s}".format(name))
+            _note(job, "Reading the sound of {:s}{:s}".format(name, where))
             last = [0.0]
 
             def reading(seconds: float, total: float) -> None:
@@ -818,13 +956,15 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
                 if now - last[0] < 0.5 and seconds < total:
                     return
                 last[0] = now
-                _note(job, "Reading the sound: {:s} of {:s}".format(_clock_text(seconds), _clock_text(total))
-                      if total > 0 else "Reading the sound of {:s}: {:s}".format(name, _clock_text(seconds)))
+                _note(job, "Reading the sound of {:s}{:s}: {:s} of {:s}".format(name, where, _clock_text(seconds),
+                                                                              _clock_text(total))
+                      if total > 0 else "Reading the sound of {:s}{:s}: {:s}".format(name, where, _clock_text(seconds)))
 
+            kw = {} if read_rng is None else {"span": read_rng}
             part = str(speech_cache.part_path(base, skey, tag))
             try:
                 _write_wav(media, part, stop=job.stopped, progress=reading,
-                           room=lambda need: speech_cache.room_for(base, need))
+                           room=lambda need: speech_cache.room_for(base, need), **kw)
             except _NoRoom:
                 # Not enough free space for the kept copy (the drive must keep ~2 GB free): read it to the temp
                 # folder as before, use it once and don't keep it.
@@ -833,7 +973,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
                 os.makedirs(os.path.dirname(part), exist_ok=True)
                 print("[Coworker] transcription: not enough free space in {:s} to keep the sound; reading it to "
                       "{:s} and not keeping it".format(str(base), os.path.dirname(part)))
-                _write_wav(media, part, stop=job.stopped, progress=reading)
+                _write_wav(media, part, stop=job.stopped, progress=reading, **kw)
             part_complete = True
             if job.stopped.is_set():
                 raise _Stopped()
@@ -859,6 +999,8 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
             resp = whisper_manager.transcribe_remote(wav, settings["remote_url"], settings["remote_key"], p["model"],
                                                      p["language"], prompt)
             doc = transcripts.from_openai(resp, media, key, size, p["model"], language=p["language"])
+            if read_rng is not None:
+                transcripts.shift_words(doc, lo)
         else:
             with _start_lock:
                 if job.stopped.is_set():
@@ -872,27 +1014,45 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
                 _wait_for_server(job)
             label = whisper_manager.BUILD_LABELS.get(p["build"], p["build"])
             _note(job, "Transcribing with {:s} ({:s})".format(p["model"], label))
+            head = "part {:d} of {:d}".format(index + 1, count) if count > 1 else ""
 
             def progress(n: int, m: int, where: str) -> None:
                 touch()
-                if m > 1:
-                    _note(job, "Transcribing {:s} with {:s} ({:s})".format(where, p["model"], label),
-                          (n - 1) / float(m), "piece {:d} of {:d}".format(n, m))
+                if m > 1 or count > 1:
+                    text = ", ".join(x for x in (head, where) if x)
+                    short = ", ".join(x for x in (head, "piece {:d} of {:d}".format(n, m) if m > 1 else "") if x)
+                    _note(job, "Transcribing {:s} with {:s} ({:s})".format(text, p["model"], label),
+                          (before + this_w * (n - 1) / float(m)) / whole_w, short)
 
             info = whisper_manager.build_info(p["build"])
+            extra = {} if read_rng is None else {"offset": lo, "of_total": duration}
             doc = transcribe_pieces(wav, key, size, p, prompt, media=media, progress=progress, stop=job.stopped,
-                                    build_label=label, version=str(info.get("tag", "")), store=store)
+                                    build_label=label, version=str(info.get("tag", "")), store=store, **extra)
         if job.stopped.is_set():
             raise _Stopped()
-        lang = p["language"] if p["language"] != "auto" else (doc.get("language") or "auto")
-        path = transcripts.cache_path(key, p["cache_model"], lang, blend_path, whisper_manager.data_dir())
-        transcripts.write(path, doc)
+        if span is not None:
+            doc.setdefault("media", {})["duration_s"] = round(float(duration), 3)
+        part_doc = doc                  # what this read made: each copy takes it, never the other copy's result
+        _best, best = _cached(key, p, blend_path, span)
+        lang = p["language"] if p["language"] != "auto" else ((best or {}).get("language") or doc.get("language") or "auto")
+
+        def store_copy(folder_blend: str) -> tuple[Path, dict[str, Any]]:
+            # Each copy (next to the .blend, in the add-on's cache folder) takes the part from its own content:
+            # a fuller copy is never written over by a thinner one, and a whole transcript stays whole (#739).
+            target, own = _own_copy(key, p, lang, folder_blend)
+            if span is None:
+                new = transcripts.replace_whole(own, dict(part_doc)) if own is not None else dict(part_doc)
+            else:
+                new = transcripts.merge(own, part_doc, span, read_rng)
+            transcripts.write(target, new)
+            return target, new
+
+        path, doc = store_copy(blend_path)
         if blend_path:
             # #541: a copy in the add-on's cache folder too, so the transcript is still found
             # (by the media file's key) after the .blend moves to another folder.
             try:
-                transcripts.write(transcripts.cache_path(key, p["cache_model"], lang, "", whisper_manager.data_dir()),
-                                  doc)
+                store_copy("")
             except (OSError, ValueError):
                 pass
         job.doc, job.path = doc, str(path)
@@ -907,7 +1067,6 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
         if job.stopped.is_set():
             job.error = STOPPED
     finally:
-        job.seconds = time.monotonic() - job.t0
         stopped = job.stopped.is_set() or job.error in (STOPPED, whisper_manager.STOPPED)
         try:
             if base is not None:
@@ -948,7 +1107,7 @@ def _work(job: _Job, media: str, key: str, size: int, p: dict[str, Any], setting
                 speech_cache.cleanup(base, protect=wav if job.kept and wav else None)
         except Exception:  # pylint: disable=broad-exception-caught
             pass
-        job.done.set()
+    return done
 
 
 def failure_message(name: str, error: str, kept: str = "") -> str:
@@ -993,13 +1152,103 @@ def _prefs() -> Any:
         return None
 
 
+WHOLE = "whole"             # transcribe_strip(spans=WHOLE): the whole file, whatever the strip shows
+_DURATIONS: dict[tuple[str, int, int], float] = {}
+
+
+def media_duration(media: str) -> float:
+    """The seconds the sound of *media* lasts (Blender's ``aud`` opens it: a header read), 0.0 when not known."""
+    try:
+        st = os.stat(media)
+        ident = (media, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return 0.0
+    if ident not in _DURATIONS:
+        try:
+            import aud  # pylint: disable=import-error,import-outside-toplevel
+            src = aud.Sound.file(media)
+            rate = float(src.specs[0])
+            seconds = int(getattr(src, "length", 0) or 0) / rate if rate > 0 else 0.0
+        except Exception:  # pylint: disable=broad-exception-caught
+            return 0.0
+        if len(_DURATIONS) > 64:
+            _DURATIONS.clear()
+        _DURATIONS[ident] = seconds
+    return _DURATIONS[ident]
+
+
+def strip_window(scene: Any, strip: Any, duration: float,
+                 margin: float | None = None) -> tuple[float, float] | None:
+    """The seconds of its file a strip shows, with *margin* each side, clamped to the file (#739); ``None``
+    when that can't be told, so the whole file is asked for: the length of the file is not known, or the strip is
+    retimed or sped up, or a movie at another frame rate than the scene (the mapping
+    :func:`transcripts.strip_words` uses holds for none of them).  The mapping from
+    frames to file seconds is :func:`transcripts.strip_span`'s, the captions' own (a sound strip's offset counts)."""
+    if duration <= 0:
+        return None
+    margin = transcripts.WINDOW_MARGIN_S if margin is None else margin
+    try:
+        keys = getattr(strip, "retiming_keys", None)
+        if keys is not None and len(keys) > 0:
+            return None
+        if abs(float(getattr(strip, "speed_factor", 1.0) or 1.0) - 1.0) > 1e-6:
+            return None
+        timing = strip_timing(scene, strip)
+        # Measured in Bforartists 5.2.3 (a 60 fps movie in a 30 fps scene): the movie plays frame for frame, so
+        # second t of it is at frame content_start + t * 60, not t * 30: its seconds can't be told from the scene's rate.
+        movie_fps = float(getattr(strip, "fps", 0.0) or 0.0) if str(getattr(strip, "type", "")) == "MOVIE" else 0.0
+        if movie_fps > 0 and abs(movie_fps - timing["fps"]) > 0.01 * timing["fps"]:
+            return None
+        offset = float(getattr(strip, "sound_offset", 0.0) or 0.0) if str(getattr(strip, "type", "")) == "SOUND" else 0.0
+        return transcripts.strip_span(timing["left"], timing["right"], timing["content_start"], offset,
+                                      timing["fps"], duration, margin)
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def strip_covered(scene: Any, strip: Any, doc: Any) -> bool:
+    """*doc* has the words the strip plays (:func:`transcripts.strip_covered`; a window that can't be told counts
+    as covered only by a whole transcript)."""
+    if doc is None:
+        return False
+    if transcripts.doc_spans(doc) is None:
+        return True
+    window = strip_window(scene, strip, transcripts._duration(doc), 0.0)  # pylint: disable=protected-access
+    return window is not None and transcripts.covers(doc, window[0], window[1])
+
+
+def _covers_need(job: "_Job", need: Any) -> bool:
+    """The running *job* reads all of *need* (#739): it reads the whole file, or its real spans hold it (they are
+    what it works out when it starts, so a job that found less to do no longer takes a caller for a part it
+    does not read)."""
+    if job.whole:
+        return True
+    if need is None or job.spans is None:
+        return False
+    eps = 0.05
+    return all(any(s <= a + eps and b <= e + eps for s, e in job.spans) for a, b in need)
+
+
+def _has(doc: Any, need: Any) -> bool:
+    """*doc* has all of *need* (``None``: the whole file)."""
+    if doc is None:
+        return False
+    if need is None:
+        return transcripts.doc_spans(doc) is None
+    return all(transcripts.covers(doc, a, b) for a, b in need)
+
+
 def transcribe_strip(strip: str, language: str = "", limit: int = DEFAULT_LIMIT, offset: int = 0,
                      prompt: str = "", model: str = "",
-                     owner: str = "") -> dict[str, Any] | Callable[[], dict[str, Any] | None]:
+                     owner: str = "", spans: Any = None) -> dict[str, Any] | Callable[[], dict[str, Any] | None]:
     """The tool (main thread): a result dict, or a checker while the transcription runs.
 
     *owner*: who waits for it (:func:`chat_owner`, :data:`CAPTIONS`), so a Stop ends only its
-    own callers' transcriptions (#522)."""
+    own callers' transcriptions (#522).
+
+    #739: only the part of the file the strip shows is read and transcribed (with a margin), when that is
+    clearly less than the file (:func:`transcripts.plan_spans`).  *spans*: the spans (file seconds) a caller
+    needs for several strips at once (Auto Captions), or :data:`WHOLE`; ``None``: this strip's own."""
     import bpy  # pylint: disable=import-error,import-outside-toplevel
     scene, st, problem = _find_strip(str(strip or "").strip())
     if problem:
@@ -1015,37 +1264,59 @@ def transcribe_strip(strip: str, language: str = "", limit: int = DEFAULT_LIMIT,
     settings = settings_from_prefs(_prefs())
     p = plan(settings, model=str(model or ""), language=str(language or ""))
     blend_path = str(bpy.data.filepath or "")
-    fallback = whisper_manager.data_dir()
     t0 = time.monotonic()
-    found = transcripts.find_cached(key, p["cache_model"], p["language"], blend_path, fallback)
-    if found is None and blend_path:
-        found = transcripts.find_cached(key, p["cache_model"], p["language"], "", fallback)
-    if found is not None:
-        try:
-            doc = transcripts.read(found)
-            return shape_result(doc, timing, st.name, limit, offset, cached=True, path=str(found),
-                                seconds=time.monotonic() - t0)
-        except (OSError, ValueError):
-            pass        # a broken file: transcribe again
+    duration = media_duration(media)
+    if isinstance(spans, str) or (spans is None and not duration):
+        need = None
+    elif spans is None:
+        window = strip_window(scene, st, duration)
+        need = [window] if window is not None else None
+    else:
+        need = transcripts.merge_spans([(float(a), float(b)) for a, b in spans]) or None
+    found, doc = _cached(key, p, blend_path, need)
+    todo = transcripts.plan_spans(doc, need, duration)
+    if doc is not None and todo is not None and not todo:
+        return shape_result(doc, timing, st.name, limit, offset, cached=True, path=str(found),
+                            seconds=time.monotonic() - t0)
     problem = setup_problem(p, settings)
     if problem:
         return _error(problem)
     words_prompt = str(prompt or settings.get("prompt") or "")
-    job_key = (key, p["cache_model"], p["language"])
-    with _jobs_lock:
-        job = _jobs.get(job_key)
-        if job is None or job.done.is_set():
-            job = _Job()
-            job.local = p["route"] != "remote"      # known before its thread runs: stop_jobs reads it
-            _jobs[job_key] = job
-            threading.Thread(target=_work, args=(job, media, key, size, p, settings, blend_path, words_prompt),
-                             daemon=True, name="bfacw-transcribe").start()
-        # A second call for the same file (another chat, Auto Captions) waits for the same job.
-        waiter = _Waiter(owner)
-        job.waiters.append(waiter)
+    base_key = (key, p["cache_model"], p["language"])
+
+    def attach() -> tuple["_Job", tuple, "_Waiter"]:
+        """The job this call waits for: the running one when it reads all of *need*, else a new one that runs
+        after it (one read of a file at a time)."""
+        with _jobs_lock:
+            live = [(k, j) for k, j in _jobs.items() if k[:3] == base_key and not j.done.is_set()]
+            job, after, job_key = None, None, base_key
+            if live:
+                if _covers_need(live[-1][1], need):
+                    job, job_key = live[-1][1], live[-1][0]
+                else:
+                    after = live[-1][1]
+                    job_key = base_key + (next(_serial),)
+            if job is None:
+                job = _Job()
+                job.local = p["route"] != "remote"      # known before its thread runs: stop_jobs reads it
+                job.spans = None if todo is None else list(todo) or None
+                job.whole = todo is None
+                _jobs[job_key] = job
+                threading.Thread(target=_work, args=(job, media, key, size, p, settings, blend_path, words_prompt,
+                                                     need, duration, after),
+                                 daemon=True, name="bfacw-transcribe").start()
+            # A second call for the same file (another chat, Auto Captions) waits for the same job.
+            waiter = _Waiter(owner)
+            job.waiters.append(waiter)
+        return job, job_key, waiter
+
+    cur: dict[str, Any] = {}
+    cur["job"], cur["key"], cur["waiter"] = attach()
+    cur["tries"] = 0
     name = st.name
 
     def check_is_finished() -> dict[str, Any] | None:
+        job, waiter = cur["job"], cur["waiter"]
         if waiter.stopped:
             # #522: this caller's Stop (its chat's, or Auto Captions' Esc): answer now.  The job
             # ended with it, or goes on for another caller still waiting for the same file.
@@ -1053,24 +1324,37 @@ def transcribe_strip(strip: str, language: str = "", limit: int = DEFAULT_LIMIT,
         if not job.done.is_set():
             return None
         with _jobs_lock:
-            if _jobs.get(job_key) is job:
-                _jobs.pop(job_key, None)
+            if _jobs.get(cur["key"]) is job:
+                _jobs.pop(cur["key"], None)
         if job.stopped.is_set():
             return {"status": "cancelled", "message": "Transcribing '{:s}': {:s}".format(name, STOPPED)}
         if job.error == whisper_manager.STOPPED:        # Stop pressed: no socket error text (#499)
             return _error(whisper_manager.STOPPED)
         if job.error or job.doc is None:
             return _error(failure_message(name, job.error, job.kept))
-        return shape_result(job.doc, timing, name, limit, offset, cached=False, path=job.path, seconds=job.seconds)
+        if not _has(job.doc, need) and cur["tries"] < 3:
+            # The job found less to do than this caller needs (it worked out its parts when it started): the
+            # part of this caller runs next, not answered with no words (#739).
+            cur["tries"] += 1
+            cur["job"], cur["key"], cur["waiter"] = attach()
+            return None
+        return shape_result(job.doc, timing, name, limit, offset, cached=job.nothing, path=job.path,
+                            seconds=job.seconds, ran=(list(need) if (need and job.runs and None not in job.runs)
+                                                      else []), already=job.nothing)
 
     check_is_finished.job_kind = JOB_KIND  # type: ignore[attr-defined]
     check_is_finished.job_label = "Transcribe {:s}".format(name)  # type: ignore[attr-defined]
     check_is_finished.job_on_finish = None  # type: ignore[attr-defined]
     # #540: piece n of m, for its job row, get_job_status and Auto Captions' status line.
-    check_is_finished.job_progress = job.progress_state  # type: ignore[attr-defined]
+    check_is_finished.job_progress = lambda: cur["job"].progress_state()  # type: ignore[attr-defined]
     if bpy.app.background:
-        job.done.wait(timeout=3600.0)
-        return check_is_finished() or _error("Transcribing '{:s}' took longer than an hour.".format(name))
+        deadline = time.monotonic() + 3600.0
+        while time.monotonic() < deadline:
+            result = check_is_finished()
+            if result is not None:
+                return result
+            cur["job"].done.wait(timeout=0.5)
+        return _error("Transcribing '{:s}' took longer than an hour.".format(name))
     return check_is_finished
 
 

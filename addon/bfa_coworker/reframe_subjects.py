@@ -374,7 +374,7 @@ def _key_part(scene: Any, strip: Any, index: int, tracks: list, fps: float, sw: 
     if not keys:
         return 0
     for frame, u, v in keys:
-        part = rl.part_for(index, rect, sw, sh, fw, fh, rl.Framing(u, v, zoom))
+        part = rl.part_for(index, rect, sw, sh, fw, fh, rl.Framing(u, v, zoom), margin=True)      # keyed: a pixel of margin (#741)
         ra.set_part(strip, part)
         for group, prop in _KEYED_PROPS:
             getattr(strip, group).keyframe_insert(prop, frame=frame)
@@ -423,8 +423,8 @@ def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any, layout: str = 
     found, zoom = sf.part_framing(list(analysis.primary), rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps)
     if not found:
         return "{:s}: no subject found, the part keeps its framing".format(strip.name)
-    # Frame Inside's own keying: every frame where the pan moves is a key (a straight line between two keys lets 1 px of black
-    # show at the seam: the crop is whole pixels), and the keys are the part's Frame Inside keys, so Pan and Zoom go on from them.
+    # The keys are the part's Frame Inside keys (Pan and Zoom go on from them): one at each found position, the zoom is one
+    # per part so a straight line between two keys is exact, and the keyed part has a pixel of margin at the seam.
     ra.key_inside(scene, strip, backend, {int(f): (u, v, zoom) for f, u, v in found})
     keys = len(found)
     note = " (the Layout choice is ignored: a part follows one subject)" if layout != "single" else ""

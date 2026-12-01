@@ -572,5 +572,132 @@ class TestPickParts(unittest.TestCase):
         self.assertEqual(ra.part_label(bottom), "bottom part of 'clip'")
 
 
+def _vis(part, sw, sh, fw, fh):
+    return rl.visible_rect(part, sw, sh, fw, fh)
+
+
+class TestMargin(unittest.TestCase):
+    """A keyed part's picture reaches a source pixel past the part's window (the seam and the frame edges); a static one is
+    exactly as before.  Where the picture has no room (zoom 1 on the axis it just covers) that axis gets no margin."""
+
+    SOURCES = ((1920, 1080), (1440, 1080), (1000, 1000))
+    FRAME = (1080, 1920)
+
+    def test_an_unkeyed_part_is_exactly_as_before(self):
+        for layout_id in ("split_half", "split_top", "split_bottom"):
+            for sw, sh in self.SOURCES:
+                for index, rect in enumerate(rl.part_rects(layout_id, *self.FRAME)):
+                    for framing in (rl.Framing(), rl.Framing(0.3, 0.6, 2.0), rl.Framing(0.9, 0.1, 3.5)):
+                        self.assertEqual(rl.part_for(index, rect, sw, sh, *self.FRAME, framing),
+                                         rl.part_for(index, rect, sw, sh, *self.FRAME, framing, margin=False))
+
+    def test_a_keyed_part_reaches_a_source_pixel_and_a_frame_pixel_past_the_window_where_there_is_room(self):
+        for layout_id in ("split_half", "split_top", "split_bottom"):
+            for sw, sh in self.SOURCES:
+                for index, rect in enumerate(rl.part_rects(layout_id, *self.FRAME)):
+                    framing = rl.Framing(0.5, 0.5, 2.0)
+                    part = rl.part_for(index, rect, sw, sh, *self.FRAME, framing, margin=True)
+                    vis = _vis(part, sw, sh, *self.FRAME)
+                    s = part.scale
+                    self.assertLessEqual(vis[0], rect[0] - s - 1.0 + 1e-6, (layout_id, sw, sh, index))
+                    self.assertLessEqual(vis[1], rect[1] - s - 1.0 + 1e-6)
+                    self.assertGreaterEqual(vis[2], rect[2] + s + 1.0 - 1e-6)
+                    self.assertGreaterEqual(vis[3], rect[3] + s + 1.0 - 1e-6)
+                    plain = rl.part_for(index, rect, sw, sh, *self.FRAME, framing)
+                    self.assertEqual(plain.scale, part.scale)                        # larger window, not a larger picture
+
+    def test_the_margin_never_leaves_the_picture_at_the_pan_limits_or_zoom_1(self):
+        for layout_id in ("split_half", "split_top", "split_bottom"):
+            for sw, sh in self.SOURCES:
+                for index, rect in enumerate(rl.part_rects(layout_id, *self.FRAME)):
+                    for zoom in (1.0, 1.01, 1.5, 4.0):
+                        for u, v in ((0, 0), (1, 1), (0, 1), (1, 0), (0.5, 0.5)):
+                            part = rl.part_for(index, rect, sw, sh, *self.FRAME, rl.Framing(u, v, zoom), margin=True)
+                            self.assertTrue(all(c >= 0 for c in part.crop), (layout_id, sw, sh, index, zoom, u, v, part.crop))
+                            vis = _vis(part, sw, sh, *self.FRAME)
+                            self.assertLessEqual(vis[0], rect[0] + 1e-6)             # and the window is still covered
+                            self.assertLessEqual(vis[1], rect[1] + 1e-6)
+                            self.assertGreaterEqual(vis[2], rect[2] - 1e-6)
+                            self.assertGreaterEqual(vis[3], rect[3] - 1e-6)
+
+    def test_at_zoom_1_the_axis_the_picture_just_covers_gets_no_margin(self):
+        # 16:9 in the top half of 1080x1920 (1080x960): the picture fills the height exactly, so no margin up or down and no crop
+        rect = rl.part_rects("split_half", *self.FRAME)[0]
+        part = rl.part_for(0, rect, 1920, 1080, *self.FRAME, rl.Framing(0.5, 0.5, 1.0), margin=True)
+        vis = _vis(part, 1920, 1080, *self.FRAME)
+        self.assertEqual(part.crop[2:], (0, 0))
+        self.assertAlmostEqual(vis[1], rect[1], 6)
+        self.assertAlmostEqual(vis[3], rect[3], 6)
+        self.assertLess(vis[0], rect[0] - 1.0)                                      # the axis with room has its margin
+
+    def test_every_frame_between_keys_covers_the_window_for_all_layouts_parts_and_pictures(self):
+        """The render check of the review, in maths: between two keys Blender interpolates scale and offset linearly and
+        rounds the crop; nothing may fall inside the window at any frame (1920x1080 and 1440x1080 in 1080x1920), for tracks
+        that move in x and y and change zoom, Track All's rectangles included."""
+        import random
+        rng = random.Random(3)
+        worst = 0.0
+        cases = 0
+        for layout_id in ("split_half", "split_top", "split_bottom", "track_all"):
+            for index in (0, 1):
+                rect = rl.part_rects(layout_id, *self.FRAME)[index]
+                for sw, sh in self.SOURCES[:2]:
+                    for _ in range(25):
+                        a0 = (rng.uniform(0, 1), rng.uniform(0, 1), rng.uniform(1, 4))
+                        a1 = (rng.uniform(0, 1), rng.uniform(0, 1), rng.choice([a0[2], rng.uniform(1, 4)]))
+                        span = rng.choice([2, 7, 60, 300])
+                        keys = ri.bake({1: a0, 1 + span: a1})
+                        parts = [(f, rl.part_for(index, rect, sw, sh, *self.FRAME, fr, margin=True)) for f, fr in keys]
+                        for frame in range(1, span + 2):
+                            lo = max(p for p in parts if p[0] <= frame)
+                            hi = min((p for p in parts if p[0] >= frame), default=lo)
+                            t = 0.0 if hi[0] == lo[0] else (frame - lo[0]) / (hi[0] - lo[0])
+                            p0, p1 = lo[1], hi[1]
+                            part = rl.Part(index, rect, p0.scale + (p1.scale - p0.scale) * t,
+                                           tuple(a + (b - a) * t for a, b in zip(p0.offset, p1.offset)),
+                                           tuple(round(a + (b - a) * t) for a, b in zip(p0.crop, p1.crop)), rl.DEFAULT_FRAMING)
+                            vis = _vis(part, sw, sh, *self.FRAME)
+                            worst = max(worst, vis[0] - rect[0], vis[1] - rect[1], rect[2] - vis[2], rect[3] - vis[3])
+                            fw, fh = self.FRAME
+                            for outside, on_frame_edge in ((rect[0] - vis[0], rect[0] == 0), (vis[2] - rect[2], rect[2] == fw),
+                                                           (rect[1] - vis[1], rect[1] == 0), (vis[3] - rect[3], rect[3] == fh)):
+                                if on_frame_edge:                  # Bforartists leaves that edge pixel black at 0.94 .. 1.0 outside
+                                    self.assertFalse(0.93 <= outside <= 1.03, (layout_id, index, sw, sh, frame, outside))
+                        cases += 1
+        self.assertGreater(cases, 150)
+        self.assertLess(worst, 1e-6)
+
+
+class TestKeyCount(unittest.TestCase):
+
+    def test_a_pan_at_one_zoom_is_one_key_per_anchor(self):
+        anchors = {1 + 60 * i: (0.2 + 0.1 * (i % 5), 0.4, 1.7) for i in range(300)}           # a move every 2 s for 10 minutes
+        self.assertEqual(len(ri.bake(anchors)), 300)
+
+    def test_a_zoom_change_is_keyed_finely_enough_and_no_finer(self):
+        keys = ri.bake({1: (0.5, 0.5, 1.0), 101: (0.5, 0.5, 1.1)})
+        frames = [f for f, _fr in keys]
+        self.assertEqual((frames[0], frames[-1]), (1, 101))
+        self.assertTrue(5 < len(keys) < 40, len(keys))
+        for (_f0, a), (_f1, b) in zip(keys, keys[1:]):
+            self.assertLessEqual(abs(__import__("math").log(b.zoom / a.zoom)), ri.ZOOM_LOG_STEP * 1.5)        # the key frames are whole numbers: segments differ by a frame
+        self.assertLessEqual(max(b - a for a, b in zip(frames, frames[1:])), ri.ZOOM_MAX_SPAN)
+        self.assertEqual([f for f, _fr in ri.bake({1: (0.5, 0.5, 1.0), 3: (0.5, 0.5, 3.0)})], [1, 2, 3])   # never more than a frame
+
+    def test_follow_keys_are_the_found_positions_only_and_a_pan_adds_one(self):
+        strips, top, _b, backend = _split("split_half")
+        found = {1: (0.4, 0.5, 1.5), 90: (0.6, 0.5, 1.5), 180: (0.5, 0.5, 1.5)}
+        ra.key_inside(None, top, backend, found)
+        self.assertEqual(sorted(top.keys), [1, 90, 180])                          # not every frame
+        backend.frame = 45
+        out = ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)     # the keyed pan: one anchor more, re-keyed
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(sorted(top.keys), [1, 45, 90, 180])
+        before = dict(backend.anchors(top))
+        ra.nudge_inside(None, strips, ["clip"], backend, "ZOOM_IN", STEP)         # a zoom rescales the keys and adds none
+        self.assertEqual(sorted(backend.anchors(top)), sorted(before))
+        self.assertLess(len(top.keys), 400)
+
+
 if __name__ == "__main__":
     unittest.main()

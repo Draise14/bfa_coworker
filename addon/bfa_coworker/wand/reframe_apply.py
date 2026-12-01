@@ -690,7 +690,7 @@ def inside_of(scene: Any, strip: Any, backend: Backend) -> dict[str, Any]:
 def _keyed_parts(strip: Any, layout_id: str, index: int, anchors: dict[int, tuple[float, float, float]],
                  sw: int, sh: int, fw: int, fh: int) -> list[tuple[int, rl.Part]]:
     rect = _rect_of(layout_id, index, fw, fh)
-    return [(frame, rl.part_for(index, rect, sw, sh, fw, fh, framing)) for frame, framing in ri.bake(anchors)]
+    return [(frame, rl.part_for(index, rect, sw, sh, fw, fh, framing, margin=True)) for frame, framing in ri.bake(anchors)]
 
 
 def set_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float | None = None,

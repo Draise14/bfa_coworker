@@ -179,10 +179,23 @@ class TestRouting(unittest.TestCase):
         anchors = backend.key_part.call_args[0][2]
         self.assertEqual(anchors, {1: (0.4, 0.5, 1.5), 30: (0.6, 0.5, 1.5)})
         parts = backend.key_part.call_args[0][3]
-        self.assertEqual(sorted(f for f, _p in parts), list(range(1, 31)))       # every frame where the pan moves (no seam gap)
+        self.assertEqual(sorted(f for f, _p in parts), [1, 30])                   # the found keys only: one zoom, a margin at the seam
         self.assertIn("this part follows the face", text)
         self.assertIn("2 keys", text)
         self.assertIn("other part is untouched", text)
+
+    def test_track_all_parts_are_keyed_with_the_margin(self):
+        calls = []
+        real = rs.rl.part_for
+
+        def spy(*args, **kw):
+            calls.append(kw.get("margin"))
+            return real(*args, **kw)
+        _REFRAME._channelbags = lambda scene: []
+        strip = mock.MagicMock()
+        with mock.patch.object(rs.rl, "part_for", spy), mock.patch.object(rs, "clear_strip_keys", lambda *a: 0),                 mock.patch.object(rs.sf, "part_framing", lambda *a: ([(1, 0.4, 0.5), (9, 0.6, 0.5)], 1.5)):
+            self.assertEqual(rs._key_part(None, strip, 0, [object()], 25.0, 1920, 1080, 1080, 1920), 2)
+        self.assertEqual(calls, [True, True])
 
     def test_follow_part_says_when_the_layout_choice_was_ignored(self):
         strip = Strip("A", "split_half", 0, "B")

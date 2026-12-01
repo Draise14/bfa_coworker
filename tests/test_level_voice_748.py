@@ -333,7 +333,7 @@ class TestGroup(unittest.TestCase):
 
     def test_the_group_sits_between_separators_and_remove_follows_level_voice(self):
         self.assertEqual(self._names(self.seq._rows()),
-                         ["-", "level_voice", "level_remove", "-", "auto_captions", "make_chapters", "make_vertical",
+                         ["-", "level_voice", "level_remove", "-", "auto_captions", "make_vertical",
                           "open_transcript"])
 
     def test_the_panel_entries_have_the_separators_in_both_layouts(self):

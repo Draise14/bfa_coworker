@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Make Chapters (#542), the Blender side: the **Make Chapters...** wand (the Sequencer's Video panel and Strip
-menu, the Transcript panel), its dialog, the search on a worker thread, and what it writes: timeline markers
+Make Chapters (#542), the Blender side: the **Make Chapters...** wand (the header's Marker menu and the Marker
+tabs, the Transcript panel), its dialog, the search on a worker thread, and what it writes: timeline markers
 (``CH1: Title``) and a text data-block with the list in the ``0:00 Title`` form video sites accept.  The checks and
 the texts are ``chapters.py`` (bpy-free).
 

@@ -9,7 +9,7 @@ One progress line for the wands (#694: "a watcher cannot tell that it is working
 A wand that takes more than a second or two (Find Highlights, Make Chapters, Follow Subject, Speed Up, Translate
 Captions) shows **the same line** in the status bar and in its own panel or dialog::
 
-    Find Highlights: reading part 2 of 4, 14 s. Stop: Highlights panel.
+    Find Highlights: reading part 2 of 4, 14 s. Stop: Marker menu.
 
 * the line always carries a number that moves: the count the tool knows ("part 2 of 4", "piece 120 of 469") and the
   seconds since the step began (a request that is out, or the piece the loop is on);

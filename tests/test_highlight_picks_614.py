@@ -635,10 +635,10 @@ class TestOperators(unittest.TestCase):
             return {"picks": [], "report": {"messages": []}}
         self._start_find(finder)
         self.assertTrue(mid.wait(5))
-        self.assertEqual(self.ops._PROGRESS.line(), "Find Highlights: reading part 2 of 4, 0 s. Stop: Highlights panel.")
+        self.assertEqual(self.ops._PROGRESS.line(), "Find Highlights: reading part 2 of 4, 0 s. Stop: Marker menu.")
         clock[0] += 14
         self.ops._job_tick()
-        self.assertEqual(shown[-1], "Find Highlights: reading part 2 of 4, 14 s. Stop: Highlights panel.")
+        self.assertEqual(shown[-1], "Find Highlights: reading part 2 of 4, 14 s. Stop: Marker menu.")
         gate.set()
         self.ops._JOB["thread"].join(5)
         self.ops._job_tick()
@@ -652,7 +652,7 @@ class TestOperators(unittest.TestCase):
         labels = []
         col = types.SimpleNamespace(scale_y=1, label=lambda text="", **k: labels.append(text))
         layout = types.SimpleNamespace(column=lambda **k: col)
-        for text in ("Find Highlights: reading part 2 of 4, 14 s. Stop: Highlights panel.", "x", "word " * 80):
+        for text in ("Find Highlights: reading part 2 of 4, 14 s. Stop: Marker menu.", "x", "word " * 80):
             del labels[:]
             self.ops._wrapped(layout, text, 30, "SORTTIME", lines=3)
             self.assertEqual(len(labels), 3, text)
@@ -760,14 +760,14 @@ class TestOperators(unittest.TestCase):
     def test_register_and_unregister_leave_nothing(self):
         self.ops.register()
         names = [c.__name__ for c in self.bpy.registered]
-        self.assertEqual(names[-1], "BFACW_PT_highlights")
-        self.assertEqual(len(names), 8)
+        self.assertEqual(names[-2:], ["BFACW_PT_highlights", "BFACW_PT_marker_sidebar"])
+        self.assertEqual(len(names), 9)
         self.ops.unregister()
         self.assertEqual(self.bpy.registered, [])
 
     def test_every_operator_is_a_wand_with_the_tooltip_line(self):
         spec = W._import("wand.spec")
-        for cls in self.ops._CLASSES[:-1]:
+        for cls in [c for c in self.ops._CLASSES if c.bl_idname.startswith("bfacw.")]:
             self.assertIn(cls.bl_idname, spec.WAND_OPERATORS)
             self.assertTrue(cls.bl_description.splitlines()[-1].startswith("Works without the agent started")
                             or "Works without the agent started" in cls.bl_description, cls.bl_idname)

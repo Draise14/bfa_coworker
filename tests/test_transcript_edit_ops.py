@@ -53,7 +53,7 @@ def _fake_bpy():
     bpy.types = types.SimpleNamespace(Operator=type("Operator", (), {}), Panel=type("Panel", (), {}),
                                       TEXT_HT_header=header, SpaceTextEditor=_Space)
     bpy.props = types.SimpleNamespace(BoolProperty=lambda **kw: ("bool", kw), IntProperty=lambda **kw: ("int", kw),
-                                      StringProperty=lambda **kw: ("str", kw))
+                                      StringProperty=lambda **kw: ("str", kw), EnumProperty=lambda **kw: ("enum", kw))
     bpy.utils = types.SimpleNamespace(register_class=registered.append, unregister_class=registered.remove)
     bpy.app = types.SimpleNamespace(
         handlers=types.SimpleNamespace(frame_change_post=[], load_post=[], persistent=lambda fn: fn),

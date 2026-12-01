@@ -19,6 +19,7 @@ from typing import Any, NamedTuple
 
 class Params(NamedTuple):
     strip: str = ""
+    scope: str = ""
 
 
 class Result(NamedTuple):
@@ -46,5 +47,5 @@ def main(params: Params) -> Result:
     mod = _module()
     if mod is None or not hasattr(mod, "tool_get_transcript_text"):
         return Result(status="error", message="Coworker's Edit by Transcript isn't loaded in this Blender.")
-    out = mod.tool_get_transcript_text(params.strip or None)
+    out = mod.tool_get_transcript_text(params.strip or None, params.scope or None)
     return Result(**{k: v for k, v in out.items() if k in Result._fields})

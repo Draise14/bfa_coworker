@@ -35,6 +35,7 @@ def register(mcp: FastMCP) -> None:
         version: str | None = None,
         lines: list[dict[str, object]] | None = None,
         confirm_large_cut: bool = False,
+        scope: str = "",
     ) -> dict[str, object]:
         """
         Edit a Sequencer clip by editing its transcript (Edit by Transcript), one undo step.
@@ -62,6 +63,7 @@ def register(mcp: FastMCP) -> None:
                 check as ``version``, line by line).
             confirm_large_cut: An edit that cuts more than half of the words or the time is
                 ``refused`` (``needs_confirm``) unless this is true: only after the user agreed.
+            scope: The one get_transcript_text was read with.
 
         Returns:
             ``status`` (ok / nothing / refused / error), ``message``, ``cut_words``,
@@ -72,5 +74,5 @@ def register(mcp: FastMCP) -> None:
         """
         p = Params(strip=strip or "", cut_lines=tuple(int(n) for n in (cut_lines or ())),
                    text=text, dry_run=bool(dry_run), version=version or None,
-                   lines=tuple(dict(x) for x in (lines or ())), confirm_large_cut=bool(confirm_large_cut))
+                   lines=tuple(dict(x) for x in (lines or ())), confirm_large_cut=bool(confirm_large_cut), scope=scope)
         return send_code(toolcode_format_call(_TOOL_CALL, p), strict_json=True)

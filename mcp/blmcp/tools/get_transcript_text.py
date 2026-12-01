@@ -29,6 +29,7 @@ def register(mcp: FastMCP) -> None:
     )
     def get_transcript_text(
         strip: str | None = None,
+        scope: str = "",
     ) -> dict[str, object]:
         """
         Read a Sequencer clip's transcript as text: what it says, as it plays on the
@@ -39,11 +40,12 @@ def register(mcp: FastMCP) -> None:
         Args:
             strip: The sound or movie strip (none: the active strip, or the only clip
                 with a transcript).
+            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.
 
         Returns:
             ``lines`` ([{line, time, frame, text}]), ``text`` (the whole text, each line
             starting with its time mark), ``strip``, ``media``, ``text_block`` (the Text
             Editor text of it, if open) and ``pending_edits`` (it has edits not applied).
         """
-        p = Params(strip=strip or "")
+        p = Params(strip=strip or "", scope=scope)
         return send_code(toolcode_format_call(_TOOL_CALL, p), strict_json=True)

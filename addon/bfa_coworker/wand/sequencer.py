@@ -85,9 +85,11 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty  # pylint: disab
 from bpy.types import Operator, Panel  # pylint: disable=import-error
 
 from .. import short_plan
+from ..shared import icon as _safe_icon
 from ..strip_file import movie_filepath
-from . import cut_plan, icons, silences
+from . import cut_plan, icons, scope as _scope, silences
 from .scene import poll as _sequencer_poll, sequencer_scene
+from .settings_memory import Memory
 from .spec import OperatorSpec, Param, Place, agent_line
 from ..wand_progress import WandProgress, about_text as _estimate_text, video_panel_lines
 
@@ -155,14 +157,17 @@ def _content_start(strip: Any) -> float:
     return float(strip.content_start)
 
 
-def _shown(scene: Any, strip: Any) -> tuple[int, int]:
+def _shown(scene: Any, strip: Any, limit: tuple[int, int] | None = None) -> tuple[int, int]:
     """The frames ``[left, right)`` of *strip* that the tools work on: its visible range, inside the frame range
     when *scene* is a short (#694; the preview range is ignored).  Remove Silences and Level Voice read and cut only
-    this part; empty when the strip lies outside."""
+    this part; empty when the strip lies outside.  *limit* (#750): ``(first, end)``, end exclusive, the frames the
+    artist chose with the Range choice (Scene Frame Range): the part is cut down to them."""
     left, right = _left(strip), _right(strip)
-    limit = short_plan.tool_range(scene)      # a short only; any other scene: the visible range, as always
+    short = short_plan.tool_range(scene)      # a short only; any other scene: the visible range, as always
+    if short is not None:
+        left, right = max(left, short[0]), min(right, short[1] + 1)
     if limit is not None:
-        left, right = max(left, limit[0]), min(right, limit[1] + 1)
+        left, right = max(left, int(limit[0])), min(right, int(limit[1]))
     return left, max(left, right)
 
 
@@ -250,6 +255,25 @@ def _gather(context: Any) -> tuple[list, list[str]]:
     strips, _channels = _level(editor)
     every = list(strips)
     return _listen(every, [s for s in every if s.select]), []
+
+
+def fits_range(strip: Any) -> bool:
+    """A strip the Range choice counts for the sound tools: a sound, or a picture that may bring its sound."""
+    return strip.type == "SOUND" or strip.type in silences.VISUAL_TYPES
+
+
+def range_sounds(scene: Any, scope: Any, named: list | None = None) -> tuple[list, tuple[int, int] | None, str]:
+    """The sound strips a Range choice (:mod:`wand.scope`) stands for in the level the artist looks at, the frames
+    ``(first, end)`` they are limited to (Scene Frame Range; else ``None``) and the choice (a missing or unknown one is
+    the default: Selected Strips when something fitting is selected, else Whole Edit).  A movie brings its sound.
+    *named*: strips a chat tool named; they take the place of the selection and of the whole edit."""
+    editor = getattr(scene, "sequence_editor", None)
+    if editor is None:
+        return [], None, _scope.EDIT
+    every = list(_level(editor)[0])
+    got = _scope.pick(scope, every, scene, fits_range, named)
+    sounds = _listen(every, got.strips)
+    return _scope.overlapping(sounds, got.span), got.span, got.scope
 
 
 # -- read --------------------------------------------------------------------------
@@ -474,9 +498,10 @@ def _speed_changed(strip: Any, fps: float) -> bool:
     return True
 
 
-def _read_jobs(scene: Any, sounds: list) -> tuple[list[tuple], list[str], list[tuple], list[str]]:
+def _read_jobs(scene: Any, sounds: list, limit: tuple[int, int] | None = None) -> tuple[list[tuple], list[str], list[tuple], list[str]]:
     """What to read: ``[(sound, cache key, factory, t0, t1)]``, the problems for the artist, the spans that
-    can't be read (``blocked``) and the names of the retimed sounds."""
+    can't be read (``blocked``) and the names of the retimed sounds.  *limit* (#750): only the part of each sound
+    inside these frames is read."""
     fps = _fps(scene)
     problems, blocked = [], []
     retimed: list[str] = []
@@ -500,9 +525,10 @@ def _read_jobs(scene: Any, sounds: list) -> tuple[list[tuple], list[str], list[t
             retimed.append(sound.name)
             blocked.append((_left(sound), _right(sound)))
             continue
-        shown_left, shown_right = _shown(scene, sound)
+        shown_left, shown_right = _shown(scene, sound, limit)
         if shown_right <= shown_left:
-            problems.append("“{:s}” lies outside this short's frame range: left alone".format(sound.name))
+            problems.append("“{:s}” lies outside {:s}: left alone".format(
+                sound.name, "the frame range" if limit is not None else "this short's frame range"))
             continue                 # outside the short's range: nothing of it is shown, so nothing is read
         t0, t1 = silences.sound_window(shown_left, shown_right, _content_start(sound),
                                        getattr(sound, "sound_offset", 0.0), fps)
@@ -546,11 +572,11 @@ def _cached(key: tuple, peaks: bool) -> bool:
     return key in _ENVELOPES and (not peaks or key in _PEAKS)
 
 
-def _warm_steps(scene: Any, sounds: list, peaks: bool = True) -> Any:
+def _warm_steps(scene: Any, sounds: list, peaks: bool = True, limit: tuple[int, int] | None = None) -> Any:
     """Read what :func:`_analyse` would read, a piece at a time, into the cache: a generator that yields
     ``(seconds done, seconds in all, sound name, number, count)`` after each piece, so a modal operator can show
     the progress and stop on Esc between pieces (#697).  Reads that fail are left for ``_analyse`` to name."""
-    plans = [p for p in _read_jobs(scene, sounds)[0] if not _cached(p[1], peaks)]
+    plans = [p for p in _read_jobs(scene, sounds, limit)[0] if not _cached(p[1], peaks)]
     total = sum(max(0.0, p[4] - p[3]) for p in plans) or 1.0
     done = 0.0
     for index, (sound, key, factory, t0, t1) in enumerate(plans):
@@ -572,14 +598,16 @@ def _warm_steps(scene: Any, sounds: list, peaks: bool = True) -> Any:
 
 
 def _analyse(scene: Any, sounds: list, context: Any = None, report_progress: bool = True,
-             peaks: bool = False, label: str = "Remove Silences") -> tuple[list[dict], list[str], list[tuple]]:
+             peaks: bool = False, label: str = "Remove Silences",
+             limit: tuple[int, int] | None = None) -> tuple[list[dict], list[str], list[tuple]]:
     """Read each sound: ``[{"sound", "env", "t0", "t1", ...}]``, problems for the artist,
     and the spans of the sounds that couldn't be read (never cut: their words are unknown).
-    *peaks* (Level Voice, #697): each info also has ``"peaks"``, the largest sample per window."""
+    *peaks* (Level Voice, #697): each info also has ``"peaks"``, the largest sample per window.  *limit* (#750): only
+    the part of each sound inside these frames ``(first, end)`` is read (and shown in ``"left"`` / ``"right"``)."""
     fps = _fps(scene)
     wm = getattr(context, "window_manager", None) if report_progress else None
     infos: list[dict] = []
-    plans, problems, blocked, retimed = _read_jobs(scene, sounds)
+    plans, problems, blocked, retimed = _read_jobs(scene, sounds, limit)
     total = sum(max(0.0, p[4] - p[3]) for p in plans) or 1.0
     done = 0.0
     if wm is not None and plans:
@@ -612,7 +640,9 @@ def _analyse(scene: Any, sounds: list, context: Any = None, report_progress: boo
             done += max(0.0, t1 - t0)
             infos.append({"sound": sound, "env": env, "t0": t0, "t1": t1, "fps": fps,
                           "content_start": _content_start(sound), "offset": getattr(sound, "sound_offset", 0.0),
-                          "left": _shown(scene, sound)[0], "right": _shown(scene, sound)[1], "name": sound.name,
+                          "left": _shown(scene, sound, limit)[0], "right": _shown(scene, sound, limit)[1],
+                          "free": _shown(scene, sound),            # what it shows without the range: the edges the range cut
+                          "name": sound.name,
                           "gaps": list(unread), "peaks": _PEAKS.get(key) if peaks else None,
                           "peaks_sum": _PEAKS_SUM.get(key) if peaks else None,
                           "mix_db": _MIX.get(key, 0.0) if peaks else 0.0})
@@ -995,7 +1025,7 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
                     update_end: bool = True, context: Any = None, report_progress: bool = True,
                     frame_range: tuple[int, int] | None = None, mode: str = "CUT",
                     speed: float = DEFAULT_SPEED, max_share: float | None = None,
-                    min_keep_s: float = 0.0) -> dict[str, Any]:
+                    min_keep_s: float = 0.0, scope: str | None = None) -> dict[str, Any]:
     """Remove the silences of *names* (or of the selected strips) from the whole edit (#539), or with
     *mode* ``"SPEED"`` play them *speed* times faster instead (#542: 2, 4 or 8; the gaps always close).
 
@@ -1010,6 +1040,10 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
 
     *max_share* (#692): with *frame_range*, the most of the range (0 to 1) that may go, and *min_keep_s* the
     least that must stay; asking for more answers ``status`` ``too_much`` and changes nothing.
+
+    *scope* (#750): the Range choice, ``"SELECTED"``, ``"SCENE"`` or ``"EDIT"`` (:mod:`wand.scope`).  Left out: the
+    named strips, else the selected ones, as before.  Scene Frame Range reads only the part of each sound inside the
+    scene's frame range (the preview range while it is on) and cuts only inside it.
     """
     editor = scene.sequence_editor
     if editor is None:
@@ -1025,10 +1059,20 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
         chosen = [pool[n] for n in names]
     else:
         chosen = [s for s in every if s.select]
+    limit = None
     sounds = _listen(every, chosen)
+    if _scope.normal(scope) is not None:
+        sounds, limit, _choice = range_sounds(scene, scope, chosen if names else None)
+        if limit is not None and frame_range is None:
+            frame_range = limit
     if not sounds:
+        if limit is not None:
+            return {"status": "nothing", "message": "No sound strip plays inside the scene's frame range"}
+        if _scope.normal(scope) == _scope.EDIT:
+            return {"status": "nothing", "message": "The edit has no sound strip (or movie strip with its sound)"}
         return {"status": "nothing", "message": "Select one or more sound strips (or the movie strips that go with them)"}
-    infos, problems, blocked = _analyse(scene, sounds, context, report_progress)
+    infos, problems, blocked = _analyse(scene, sounds, context, report_progress,
+                                        **({} if limit is None else {"limit": limit}))
     _overhang(infos, every)
     cuts, quiet = _common(infos, blocked, settings)
     if frame_range is not None:
@@ -1066,9 +1110,10 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
     if out["status"] != "ok":
         return dict(base, **out)
     seconds = out["seconds_removed"]
-    message = "Removed {:d} silence{:s} ({:s}) from the edit{:s}".format(
+    message = "Removed {:d} silence{:s} ({:s}) from the edit{:s}{:s}".format(
         out["cuts"], "" if out["cuts"] == 1 else "s", silences.format_duration(seconds),
-        "" if ripple else ", gaps left open")
+        "" if ripple else ", gaps left open",
+        "" if limit is None else ", inside frames {:,d} to {:,d}".format(limit[0], limit[1] - 1))
     dropped = out["captions_dropped"]
     if dropped:
         message += "; {:d} caption{:s} too short to read went".format(len(dropped), "" if len(dropped) == 1 else "s")
@@ -1481,6 +1526,7 @@ def _speed_on_load(*_args: Any) -> None:
     """A file is loading: a Speed Up that was about to start must not start in the next file, and its line ends."""
     _SPEED_PENDING.update(on=False, token=None)
     _SPEED_PROGRESS.reset()
+    forget_range_memory()
 
 
 def speed_up_estimate(pieces: int, strips: int) -> float:
@@ -1504,6 +1550,55 @@ def _members_and_strips(scene: Any) -> tuple[int, int]:
     return sum(1 for s in every if s.type in ("MOVIE", "SOUND")), len(every)
 
 
+_RANGE_MEMORY = Memory("bfacw_silences_range")      # Scene Frame Range, once chosen, is the next dialog's (the scene's property)
+
+
+def forget_range_memory(*_args: Any) -> None:
+    """A file was loaded: the session copy belongs to the scenes of the file before."""
+    _RANGE_MEMORY.forget_session()
+
+
+def _range_pick(context: Any, scope: str) -> tuple[list, tuple[int, int] | None]:
+    """The sounds the dialog's Range stands for and the frames it keeps to."""
+    sounds, limit, _choice = range_sounds(_scene(context), scope)
+    return sounds, limit
+
+
+def _range_line(context: Any, scope: str, sounds: list, limit: tuple[int, int] | None) -> str:
+    """The line under the Range buttons, the same words in every video tool's dialog."""
+    try:
+        scene = _scene(context)
+        return _scope.covers_line(scope, sounds, limit, _fps(scene), _scope.frame_range(scene)[2])
+    except (AttributeError, TypeError, ValueError):
+        return ""
+
+
+def _unread_seconds(scene: Any, sounds: list, limit: tuple[int, int] | None) -> float:
+    """Seconds of sound that have to be read for *sounds* (what no earlier read has in the cache)."""
+    plans = _read_jobs(scene, sounds, limit)[0]
+    return sum(max(0.0, p[4] - p[3]) for p in plans if not _cached(p[1], False))
+
+
+def _range_changed(self: Any, context: Any) -> None:
+    """Another Range in the dialog: what is already read shows at once; a sound not read yet is read when the button is
+    pressed (a dialog has no Esc), and the dialog says how long it will take."""
+    if _PREVIEW.get("quiet"):
+        return
+    scene = _scene(context)
+    sounds, limit = _range_pick(context, self.scope)
+    _PREVIEW.update(line=_range_line(context, self.scope, sounds, limit), pending=0.0)
+    if not sounds:
+        _PREVIEW.update(groups=[], blocked=[])
+        return
+    seconds = _unread_seconds(scene, sounds, limit)
+    if seconds > 0:
+        _PREVIEW.update(groups=[], blocked=[], pending=seconds)
+        return
+    infos, _problems, blocked = _analyse(scene, sounds, context, False, limit=limit)
+    _overhang(infos, list(_level(scene.sequence_editor)[0]))
+    _PREVIEW.update(groups=infos, blocked=blocked)
+
+
 def _prop(name: str, kind: Any, **extra: Any) -> Any:
     p = SPEC.param(name)
     kwargs = {"name": p.label, "description": p.description, "default": p.default}
@@ -1525,6 +1620,10 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     bl_description = agent_line(SPEC.description)
     bl_options = {"REGISTER", "UNDO"}
 
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Range", description="Which part of the edit to listen to and cut (the same choice in Auto Captions, "
+                                  "Edit Transcript and Level Voice)",
+        items=_scope.items(_safe_icon), default=_scope.SELECTED, options={"SKIP_SAVE"}, update=_range_changed)
     mode: EnumProperty(  # type: ignore[valid-type]
         name="What to Do", description="Cut the quiet parts out, or keep them and play them faster",
         items=[(i, label, tip, icon, n) for n, (i, label, tip, icon) in enumerate(MODES)], default="CUT")
@@ -1551,13 +1650,22 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     def _settings(self) -> tuple[float, float, float, float]:
         return self.threshold_db, self.min_silence, self.padding, self.min_keep
 
+    def _given(self, name: str) -> bool:
+        """Was option *name* passed by the caller (``bpy.ops.coworker.sequencer_remove_silences('INVOKE_DEFAULT', scope='EDIT')``)?"""
+        try:
+            return bool(self.properties.is_property_set(name))
+        except (AttributeError, TypeError, ReferenceError):
+            return False
+
     def _prepare(self, context) -> list[dict] | None:
-        sounds, notes = _gather(context)
+        scope = getattr(self, "scope", None)
+        sounds, limit = _range_pick(context, scope)
+        _PREVIEW.update(line=_range_line(context, scope, sounds, limit), pending=0.0)
         if not sounds:
-            self.report({"WARNING"}, notes[0] if notes else
-                        "Select one or more sound strips (or the movie strips that go with them)")
+            self.report({"WARNING"}, "No sound strip plays inside the scene's frame range" if limit is not None else
+                        "The edit has no sound strip (or movie strip with its sound)")
             return None
-        infos, problems, blocked = _analyse(_scene(context), sounds, context)
+        infos, problems, blocked = _analyse(_scene(context), sounds, context, **({} if limit is None else {"limit": limit}))
         for text in problems:
             self.report({"WARNING"}, text)
         if not infos:
@@ -1571,6 +1679,16 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
         return infos
 
     def invoke(self, context, _event):
+        scene = _scene(context)
+        every = list(_level(scene.sequence_editor)[0])
+        if not self._given("scope"):          # the default follows the selection; Scene Frame Range is remembered
+            _PREVIEW["quiet"] = True
+            try:
+                self.scope = _scope.remembered(_RANGE_MEMORY.recall(scene)) or _scope.default(every, fits_range)
+                if not range_sounds(scene, self.scope)[0]:
+                    self.scope = _scope.EDIT
+            finally:
+                _PREVIEW["quiet"] = False
         if self._prepare(context) is None:
             return {"CANCELLED"}
         self.from_dialog = True              # the user is at the dialog: Speed Up may announce itself before it holds the window
@@ -1581,6 +1699,11 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
+        box = layout.box()
+        box.label(text="Range: which part of the edit", icon=_safe_icon("RESTRICT_SELECT_OFF"))
+        box.prop(self, "scope", expand=True)
+        for n, text in enumerate(_scope.wrap(_PREVIEW.get("line") or " ", 44)):
+            box.label(text=text, icon=_safe_icon("INFO") if n == 0 else "BLANK1")
         col = layout.column()
         col.prop(self, "mode", expand=True)
         if self.mode == "SPEED":
@@ -1595,6 +1718,10 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
         cuts, quiet = _common(infos, _PREVIEW.get("blocked") or [], self._settings())
         fps = infos[0]["fps"] if infos else 24.0
         box = layout.box()
+        if not infos and _PREVIEW.get("pending", 0.0) > 0:
+            box.label(text="Not read yet: {:s} of sound is read when you press {:s}".format(
+                _clock(_PREVIEW["pending"]), SPEC.label), icon=_safe_icon("TIME"))
+            return
         heard = len(infos) - len(quiet)
         strips = "in {:d} sound{:s}".format(heard, "" if heard == 1 else "s") if heard > 1 else ""
         if cuts and self.mode == "SPEED":
@@ -1634,6 +1761,8 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
         keep = dict(mode=self.mode, speed=self.speed, threshold_db=self.threshold_db, min_silence=self.min_silence,
                     padding=self.padding, min_keep=self.min_keep, ripple=self.ripple,
                     update_scene_end=self.update_scene_end, notified=True)
+        if getattr(self, "scope", None):
+            keep["scope"] = self.scope
         where = dict(window=context.window, area=getattr(context, "area", None), region=getattr(context, "region", None))
         token, scene_name = object(), scene.name
         _SPEED_PENDING.update(on=True, token=token)
@@ -1667,7 +1796,7 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
             return {"CANCELLED"}                 # nothing is changed yet; the work starts on the next tick
         try:
             out = remove_silences(_scene(context), self._settings(), None, self.ripple, self.update_scene_end,
-                                  context=context, mode=self.mode, speed=float(self.speed))
+                                  context=context, mode=self.mode, speed=float(self.speed), scope=getattr(self, "scope", None))
         except Exception:
             if self.notified:
                 _SPEED_PROGRESS.finish("stopped after {elapsed}: it failed")
@@ -1679,6 +1808,7 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
             self.report({"WARNING"}, text)
         status = out["status"]
         if status == "ok":
+            _RANGE_MEMORY.remember(_scene(context), _scope.with_range({}, getattr(self, "scope", None)))
             self.report({"INFO"}, out["message"])
             return {"FINISHED"}
         if status == "nothing":
@@ -1721,8 +1851,14 @@ def _push_undo(name: str) -> None:
 
 def tool_remove_silences(strips: Any = None, threshold_db: float = -40.0, min_silence: float = 0.4,
                          padding: float = 0.15, min_keep: float = 0.1, close_gaps: bool = True,
-                         update_scene_end: bool = True, mode: str = "cut", speed: float = 4.0) -> dict[str, Any]:
-    """``remove_silences`` (MCP): the operator's work without a UI, one undo step."""
+                         update_scene_end: bool = True, mode: str = "cut", speed: float = 4.0,
+                         scope: Any = None) -> dict[str, Any]:
+    """``remove_silences`` (MCP): the operator's work without a UI, one undo step.  *scope* (#750): ``selected``,
+    ``scene_range`` or ``whole_edit`` (:mod:`wand.scope`); left out: the named strips, else the selected ones, else every
+    sound strip, as before."""
+    choice, problem = _scope.choice_for_tool(scope)
+    if problem:
+        return {"status": "error", "message": problem}
     try:
         values = (float(threshold_db), float(min_silence), float(padding), float(min_keep))
     except (TypeError, ValueError):
@@ -1747,13 +1883,13 @@ def tool_remove_silences(strips: Any = None, threshold_db: float = -40.0, min_si
     if editor is None:
         return {"status": "error", "message": "The Sequencer's scene has no strips"}
     note = ""
-    if not names:
+    if not names and choice is None:
         level, _channels = _level(editor)
         if not any(s.select for s in level):
             names = [s.name for s in level if s.type == "SOUND"]
             note = "No strip named or selected: listened to every sound strip"
     out = remove_silences(scene, values, names or None, bool(close_gaps), bool(update_scene_end),
-                          context=bpy.context, report_progress=False, mode=mode, speed=speed)
+                          context=bpy.context, report_progress=False, mode=mode, speed=speed, scope=choice)
     if note:
         out["notes"] = [note] + list(out.get("notes", []))
     if out["status"] == "ok" or out.get("changed"):

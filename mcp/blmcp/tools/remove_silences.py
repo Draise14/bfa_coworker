@@ -37,6 +37,7 @@ def register(mcp: FastMCP) -> None:
         update_scene_end: bool = True,
         mode: str = "cut",
         speed: float = 4.0,
+        scope: str = "",
     ) -> dict[str, object]:
         """
         Cut the quiet parts out of the Sequencer's edit (Remove Silences), or play them faster, one undo step.
@@ -70,6 +71,7 @@ def register(mcp: FastMCP) -> None:
                 (and the preview range).
             mode: ``"cut"`` (default: the quiet parts go) or ``"speed_up"`` (they play faster; the gaps always close).
             speed: With ``speed_up``: 2, 4 or 8 times as fast.
+            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.
 
         Returns:
             ``status`` (ok / refused / error), ``message``, ``cuts``, ``seconds_removed``,
@@ -80,5 +82,5 @@ def register(mcp: FastMCP) -> None:
             the quiet time before, ``speed``.
         """
         p = Params(strips=tuple(strips or ()), threshold_db=threshold_db, min_silence=min_silence, padding=padding,
-                   min_keep=min_keep, close_gaps=close_gaps, update_scene_end=update_scene_end, mode=mode, speed=speed)
+                   min_keep=min_keep, close_gaps=close_gaps, update_scene_end=update_scene_end, mode=mode, speed=speed, scope=scope)
         return send_code(toolcode_format_call(_TOOL_CALL, p), strict_json=True)

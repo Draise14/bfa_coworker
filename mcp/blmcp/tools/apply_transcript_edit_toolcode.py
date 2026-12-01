@@ -25,6 +25,7 @@ class Params(NamedTuple):
     version: str | None = None
     lines: tuple[Any, ...] = ()
     confirm_large_cut: bool = False
+    scope: str = ""
 
 
 class Result(NamedTuple):
@@ -68,5 +69,5 @@ def main(params: Params) -> Result:
         return Result(status="error", message="Coworker's Edit by Transcript isn't loaded in this Blender.")
     out = mod.tool_apply_transcript_edit(params.strip or None, params.text, list(params.cut_lines or ()),
                                          bool(params.dry_run), params.version or None, list(params.lines or ()),
-                                         bool(params.confirm_large_cut))
+                                         bool(params.confirm_large_cut), params.scope or None)
     return Result(**{k: v for k, v in out.items() if k in Result._fields})

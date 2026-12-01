@@ -54,6 +54,8 @@ ra = rs.ra
 class Strip:
     def __init__(self, name, layout=None, part=0, partner=""):
         self.name = name
+        self.type, self.lock, self.retiming_keys = "MOVIE", False, []
+        self.left_handle, self.right_handle = 1, 76
         self._tag = None if layout is None else {"layout": layout, "part": part, "group": "g", "partner": partner}
 
     def get(self, key, default=None):
@@ -65,8 +67,9 @@ class Strips(list):
         return next((s for s in self if s.name == name), None)
 
 
-def scene_of(*strips):
-    return SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=Strips(strips)), name="V")
+def scene_of(*strips, active=None):
+    editor = SimpleNamespace(strips_all=Strips(strips), active_strip=next((s for s in strips if s.name == active), None))
+    return SimpleNamespace(sequence_editor=editor, name="V")
 
 
 def analysis(primary=True, secondary=False, layout="single"):
@@ -75,17 +78,45 @@ def analysis(primary=True, secondary=False, layout="single"):
 
 
 class TestTargets(unittest.TestCase):
-    def test_a_bias_split_is_skipped_with_the_reason(self):
-        s = Strip("A", "split_top", 0, "B")
+    def test_a_part_of_a_bias_split_is_a_target_on_its_own(self):
+        # #741: the selected part is followed, not its partner
+        s = Strip("A", "split_top", 1, "B")
         ok, why = rs._targets(scene_of(s), [s])
-        self.assertEqual(ok, [])
-        self.assertEqual(len(why), 1)
-        self.assertIn("Track All", why[0])
+        self.assertEqual(ok, [s])
+        self.assertEqual(why, [])
 
     def test_half_and_bottom_splits_too(self):
         for lid in ("split_half", "split_bottom"):
             s = Strip("A", lid, 0, "B")
-            self.assertEqual(rs._targets(scene_of(s), [s])[0], [])
+            self.assertEqual(rs._targets(scene_of(s), [s])[0], [s])
+
+    def test_two_parts_selected_and_one_active_follow_the_active_one(self):
+        a, b = Strip("A", "split_half", 0, "B"), Strip("B", "split_half", 1, "A")
+        self.assertEqual(rs._targets(scene_of(a, b, active="B"), [a, b]), ([b], []))
+        self.assertEqual(rs._targets(scene_of(a, b, active="A"), [a, b]), ([a], []))
+
+    def test_two_parts_selected_and_neither_active_is_refused_in_plain_words(self):
+        a, b = Strip("A", "split_half", 0, "B"), Strip("B", "split_half", 1, "A")
+        ok, why = rs._targets(scene_of(a, b), [a, b])
+        self.assertEqual((ok, why), ([], ["Select one part to follow its subject, or use Track All for both"]))
+        with self.assertRaises(_REFRAME.ReframeError) as ctx:
+            rs.start(scene_of(a, b), [a, b], "screen", "single")
+        self.assertEqual(str(ctx.exception), "Select one part to follow its subject, or use Track All for both.")
+
+    def test_one_part_selected_is_followed_whoever_is_active(self):
+        a, b = Strip("A", "split_half", 0, "B"), Strip("B", "split_half", 1, "A")
+        self.assertEqual(rs._targets(scene_of(a, b, active="A"), [b])[0], [b])
+
+    def test_a_locked_or_retimed_part_is_skipped_with_the_reason_pan_gives(self):
+        a, b = Strip("A", "split_half", 0, "B"), Strip("B", "split_half", 1, "A")
+        a.lock = True
+        b.retiming_keys = [1]
+        ok, why = rs._targets(scene_of(a, b, active="A"), [a])
+        self.assertEqual(ok, [])
+        self.assertEqual(why, ["A (is locked)"])
+        ok, why = rs._targets(scene_of(a, b), [b])
+        self.assertEqual(ok, [])
+        self.assertIn("retimed", why[0])
 
     def test_a_track_all_part_is_a_target(self):
         s = Strip("A", "track_all", 0, "B")
@@ -109,11 +140,79 @@ class TestRouting(unittest.TestCase):
             lines = rs.apply_results(scene_of(strip), {"A": result}, layout)
         return lines, split, single
 
-    def test_a_top_bias_split_is_left_alone(self):
-        lines, split, single = self.run_apply(Strip("A", "split_top", 0, "B"), analysis(secondary=True, layout="split"))
+    def test_a_part_of_a_top_bias_split_follows_the_main_subject_on_its_own(self):
+        # #741: one crop of the part, the second subject and the Track All build are not used
+        strip = Strip("A", "split_top", 1, "B")
+        with mock.patch.object(rs, "follow_part", return_value="part keyed") as part:
+            lines, split, single = self.run_apply(strip, analysis(secondary=True, layout="split"))
+        part.assert_called_once()
+        self.assertEqual(part.call_args[0][1:3], (strip, strip.get(ra.TAG)))
         split.assert_not_called()
         single.assert_not_called()
-        self.assertIn("fixed crops", lines[0])
+        self.assertEqual(lines, ["part keyed"])
+
+    def test_the_analysis_of_a_part_is_always_one_crop(self):
+        self.assertTrue(rs._is_fixed_part(Strip("A", "split_half", 0, "B")))
+        self.assertFalse(rs._is_fixed_part(Strip("A", "track_all", 0, "B")))
+        self.assertFalse(rs._is_fixed_part(Strip("A")))
+
+    def _backend(self):
+        backend = mock.MagicMock()
+        backend.source_size.return_value = (1920, 1080)
+        backend.canvas_size.return_value = (1080, 1920)
+        self.fake_layouts.BlenderBackend = lambda scene: backend
+        return backend
+
+    def test_follow_part_keys_that_part_as_frame_inside_keys_in_its_layouts_rectangle(self):
+        strip = Strip("A", "split_bottom", 1, "B")
+        backend = self._backend()
+        scene = SimpleNamespace(render=SimpleNamespace(fps=25, fps_base=1.0))
+        seen = []
+
+        def framing(tracks, rw, rh, sw, sh, fps):
+            seen.append((rw, rh))
+            return [(1, 0.4, 0.5), (30, 0.6, 0.5)], 1.5
+        with mock.patch.object(rs.sf, "part_framing", framing):
+            text = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis())
+        self.assertEqual(seen, [(1080, 1280)])                              # the bottom third-biased part's own rectangle
+        backend.key_part.assert_called_once()
+        anchors = backend.key_part.call_args[0][2]
+        self.assertEqual(anchors, {1: (0.4, 0.5, 1.5), 30: (0.6, 0.5, 1.5)})
+        parts = backend.key_part.call_args[0][3]
+        self.assertEqual(sorted(f for f, _p in parts), [1, 30])                   # the found keys only: one zoom, a margin at the seam
+        self.assertIn("this part follows the face", text)
+        self.assertIn("2 keys", text)
+        self.assertIn("other part is untouched", text)
+
+    def test_track_all_parts_are_keyed_with_the_margin(self):
+        calls = []
+        real = rs.rl.part_for
+
+        def spy(*args, **kw):
+            calls.append(kw.get("margin"))
+            return real(*args, **kw)
+        _REFRAME._channelbags = lambda scene: []
+        strip = mock.MagicMock()
+        with mock.patch.object(rs.rl, "part_for", spy), mock.patch.object(rs, "clear_strip_keys", lambda *a: 0),                 mock.patch.object(rs.sf, "part_framing", lambda *a: ([(1, 0.4, 0.5), (9, 0.6, 0.5)], 1.5)):
+            self.assertEqual(rs._key_part(None, strip, 0, [object()], 25.0, 1920, 1080, 1080, 1920), 2)
+        self.assertEqual(calls, [True, True])
+
+    def test_follow_part_says_when_the_layout_choice_was_ignored(self):
+        strip = Strip("A", "split_half", 0, "B")
+        self._backend()
+        scene = SimpleNamespace(render=SimpleNamespace(fps=25, fps_base=1.0))
+        with mock.patch.object(rs.sf, "part_framing", lambda *a: ([(1, 0.4, 0.5)], 1.5)):
+            same = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis(), "single")
+            other = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis(), "auto")
+        self.assertNotIn("ignored", same)
+        self.assertIn("the Layout choice is ignored: a part follows one subject", other)
+
+    def test_follow_part_without_a_subject_keeps_the_framing(self):
+        strip = Strip("A", "split_half", 0, "B")
+        backend = self._backend()
+        text = rs.follow_part(scene_of(strip), strip, strip.get(ra.TAG), analysis(primary=False))
+        backend.key_part.assert_not_called()
+        self.assertIn("no subject found", text)
 
     def test_a_track_all_part_is_keyed_as_a_split(self):
         lines, split, single = self.run_apply(Strip("A", "track_all", 0, "B"), analysis())
@@ -184,6 +283,19 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(state["error"] if "error" in state else "", "")
         self.assertIn("A", state["results"])
         self.assertIn("no answer", state["faces_lost"])
+
+    def test_a_part_is_analysed_as_one_crop_whatever_the_dialog_says(self):
+        part, plain = _job(), _job()
+        part.part = True
+        seen = []
+        with mock.patch.object(rs.sf, "analyse", lambda samples, fps, layout, kinds: seen.append(layout) or "done"):
+            rs._work([part], "screen", "split", None, {})
+            rs._work([plain], "screen", "split", None, {})
+        self.assertEqual(seen, ["single", "split"])
+
+    def test_the_job_of_a_part_of_a_bias_split_is_marked_in_moments(self):
+        self.assertTrue(rs._is_fixed_part(Strip("A", "split_top", 1, "B")))
+        self.assertFalse(rs._is_fixed_part(Strip("A", "track_all", 0, "B")))
 
     def test_cancel_stops_before_the_next_sample(self):
         state = {"cancel": True}

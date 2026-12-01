@@ -105,6 +105,7 @@ def _place(source: dict, pieces: list[dict], fps: float, frame_start: int) -> li
             "frame": int(o["frame"]),
             "end_frame": max(float(o["frame"]), min(float(o["end_frame"]), float(piece["right"]))),
             "media": source.get("key", ""), "i": int(o["i"]), "piece": piece["name"],
+            "rev": int(source.get("revision", 0) or 0),
             "speaker": str(piece.get("speaker") or ""),
             "p": float(p) if isinstance(p, (int, float)) and not isinstance(p, bool) else None,
         })
@@ -266,8 +267,8 @@ def _sentences(merged: list[dict], fps: float, frame_start: int) -> list[dict[st
             "number": bool(_NUMBER.search(text)),
             "speaker": speaker,
             "speaker_change": bool(prev and speaker and prev["speaker"] and speaker != prev["speaker"]),
-            "first": {"media": first["media"], "i": first["i"]},
-            "last": {"media": last["media"], "i": last["i"]},
+            "first": dict({"media": first["media"], "i": first["i"]}, **({"rev": first["rev"]} if first.get("rev") else {})),
+            "last": dict({"media": last["media"], "i": last["i"]}, **({"rev": last["rev"]} if last.get("rev") else {})),
             "media": sorted({o["media"] for o in part}),
         })
         prev = out[-1]
@@ -301,7 +302,7 @@ def read_scene(sources: Iterable[dict], fps: float, frame_start: int = 1) -> dic
                 if reason:
                     unsupported += _frames(piece)
                     bucket = skipped[reason]
-                elif src.get("words") is None:
+                elif src.get("words") is None or piece.get("uncovered"):
                     bucket = skipped["no_transcript"]
                 else:
                     use.append(piece)

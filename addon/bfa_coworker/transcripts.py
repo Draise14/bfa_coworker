@@ -36,6 +36,7 @@ __all__ = (
     "DTW_OFFSET_S",
     "MAX_WORD_S",
     "PIECES_SCHEME",
+    "MAX_SPANS",
     "MERGE_GAP_S",
     "WHOLE_FILE_BELOW_S",
     "WHOLE_FILE_MISSING_FRACTION",
@@ -45,6 +46,7 @@ __all__ = (
     "covers",
     "doc_spans",
     "find_cached",
+    "find_cached_both",
     "from_openai",
     "from_verbose_json",
     "is_current",
@@ -52,7 +54,15 @@ __all__ = (
     "load_for_media",
     "media_key",
     "media_to_frame",
+    "cap_spans",
+    "covered_seconds",
     "merge",
+    "read_range",
+    "remap",
+    "replace_whole",
+    "revision",
+    "strip_covered",
+    "strip_span",
     "merge_spans",
     "merge_windows",
     "missing",
@@ -99,6 +109,7 @@ WHOLE_FILE_BELOW_S = 600.0
 WHOLE_FILE_MISSING_FRACTION = 0.6
 WINDOW_MARGIN_S = 2.0
 MERGE_GAP_S = 30.0              # windows of one file closer than this are one span (Auto Captions)
+MAX_SPANS = 8                   # a request is at most this many reads of a file (the join gap grows to keep it)
 _SPAN_EPS_S = 0.05              # spans this close touch
 _WHOLE_TOL_S = 0.5              # covered up to this near the file's start and end = the whole file
 _MIB = 1 << 20
@@ -157,9 +168,22 @@ def cache_path(key: str, model: str, language: str, blend_path: str = "",
         key, _name_part(model), _name_part(language))
 
 
+def _windows_of(window: Any) -> list[tuple[float, float]]:
+    """*window* (one ``(a, b)``, a list of them, or ``None``) as a list."""
+    if not window:
+        return []
+    if isinstance(window[0], (int, float)):
+        return [(float(window[0]), float(window[1]))]
+    return [(float(a), float(b)) for a, b in window]
+
+
 def find_cached(key: str, model: str | None = None, language: str | None = None,
-                blend_path: str = "", fallback_dir: str | os.PathLike = "") -> Path | None:
-    """The newest valid cache file for *key* (any model / language when ``None`` or "auto")."""
+                blend_path: str = "", fallback_dir: str | os.PathLike = "", window: Any = None) -> Path | None:
+    """The best valid cache file for *key* (any model / language when ``None`` or "auto").
+
+    Without *window* the newest.  With *window* (``(a, b)`` seconds in the file, or a list of them; #739): one
+    that covers all of it first, then the one that covers most of it, then the newest, so a newer partial
+    transcript of another model or language does not hide an older one that has the part asked for."""
     folder = cache_dir(blend_path, fallback_dir)
     if not folder.is_dir():
         return None
@@ -179,14 +203,46 @@ def find_cached(key: str, model: str | None = None, language: str | None = None,
             found.append((path.stat().st_mtime, path))
         except OSError:
             continue
-    for _mtime, path in sorted(found, reverse=True):
+    wanted = _windows_of(window)
+    best: tuple[tuple[bool, float, float], Path] | None = None
+    for mtime, path in sorted(found, reverse=True):
         try:
             doc = read(path)
-            if not validate(doc) and is_current(doc):
-                return path
+            if validate(doc) or not is_current(doc):
+                continue
         except (OSError, ValueError):
             continue
-    return None
+        if not wanted:
+            return path
+        got = sum(covered_seconds(doc, a, b) for a, b in wanted)
+        full = all(covers(doc, a, b) for a, b in wanted)
+        rank = (full, got, mtime)
+        if best is None or rank > best[0]:
+            best = (rank, path)
+    return best[1] if best else None
+
+
+def _rank(path: Path, wanted: list[tuple[float, float]]) -> tuple[bool, float, float]:
+    try:
+        doc = read(path)
+        return (all(covers(doc, a, b) for a, b in wanted), sum(covered_seconds(doc, a, b) for a, b in wanted),
+                path.stat().st_mtime)
+    except (OSError, ValueError):
+        return (False, 0.0, 0.0)
+
+
+def find_cached_both(key: str, model: str | None = None, language: str | None = None, blend_path: str = "",
+                     fallback_dir: str | os.PathLike = "", window: Any = None) -> Path | None:
+    """:func:`find_cached` in the folder next to the .blend and in the add-on's cache folder (#541), the better of
+    the two for *window* (a partial copy next to the .blend does not hide a fuller one in the cache folder)."""
+    first = find_cached(key, model, language, blend_path, fallback_dir, window)
+    if not blend_path:
+        return first
+    second = find_cached(key, model, language, "", fallback_dir, window)
+    wanted = _windows_of(window)
+    if first is None or second is None or not wanted or first == second:
+        return first or second
+    return first if _rank(first, wanted) >= _rank(second, wanted) else second
 
 
 def is_current(doc: dict[str, Any]) -> bool:
@@ -238,6 +294,10 @@ def validate(doc: Any) -> list[str]:
                 errs.append("engine.{:s} missing".format(name))
         if "timing" in engine and engine["timing"] not in ("dtw", "token", "remote"):
             errs.append("engine.timing is {!r}".format(engine["timing"]))
+    if "revision" in doc and not (isinstance(doc["revision"], int) and not isinstance(doc["revision"], bool)):
+        errs.append("revision is not an integer")
+    if "growth" in doc and not isinstance(doc["growth"], list):
+        errs.append("growth is not a list")
     if "covered" in doc and _spans_of(doc["covered"]) is None:
         errs.append("covered is not a list of [start, end] spans")
     if not isinstance(doc["language"], str):
@@ -327,9 +387,21 @@ def merge_spans(spans: Any, gap: float = _SPAN_EPS_S) -> list[tuple[float, float
     return out
 
 
+def cap_spans(spans: Any, gap: float = _SPAN_EPS_S, limit: int = MAX_SPANS) -> list[tuple[float, float]]:
+    """*spans* joined where closer than *gap*; more than *limit* of them: the gap is doubled until at most *limit*
+    are left (a request of 100 small parts is a few reads, not 100 seeks)."""
+    gap = max(float(gap), _SPAN_EPS_S)
+    out = merge_spans(spans, gap)
+    while len(out) > limit and len(out) > 1:
+        gap *= 2.0
+        out = merge_spans(out, gap)
+    return out
+
+
 def merge_windows(windows: Any, gap: float = MERGE_GAP_S) -> list[tuple[float, float]]:
-    """The union of the *windows* of one file, ones closer than *gap* seconds to each other as one."""
-    return merge_spans(windows, gap)
+    """The union of the *windows* of one file: ones closer than *gap* seconds to each other are one, and when
+    that leaves more than :data:`MAX_SPANS` spans the gap grows (doubled) until it does not."""
+    return cap_spans(windows, gap)
 
 
 def doc_spans(doc: Any) -> list[tuple[float, float]] | None:
@@ -355,6 +427,16 @@ def covers(doc: Any, a: float, b: float) -> bool:
     return any(s <= a + _SPAN_EPS_S and e >= b - _SPAN_EPS_S for s, e in spans)
 
 
+def covered_seconds(doc: Any, a: float, b: float) -> float:
+    """How many of the seconds *a* to *b* *doc* covers."""
+    if not isinstance(doc, dict) or b <= a:
+        return 0.0
+    spans = doc_spans(doc)
+    if spans is None:
+        return b - a
+    return sum(max(0.0, min(e, b) - max(s, a)) for s, e in spans)
+
+
 def missing(doc: Any, a: float, b: float) -> list[tuple[float, float]]:
     """The parts of seconds *a* to *b* that *doc* does not cover yet (all of it for ``None``)."""
     if b <= a:
@@ -378,37 +460,220 @@ def missing(doc: Any, a: float, b: float) -> list[tuple[float, float]]:
     return out
 
 
-def merge(doc: dict[str, Any] | None, part_doc: dict[str, Any], span: tuple[float, float]) -> dict[str, Any]:
-    """*doc* with the words of *span* (seconds in the file) replaced by those of *part_doc* (times already in
-    file time).  The others stay; ``covered`` grows by *span*, and is dropped when it reaches the whole file
-    (within :data:`_WHOLE_TOL_S`).  *doc* ``None`` (nothing before): *part_doc* covering *span*.  A *doc* that
-    covers the whole file stays whole."""
+def strip_span(left: float, right: float, content_start: float, offset: float, fps: float, duration: float = 0.0,
+               margin: float = 0.0) -> tuple[float, float] | None:
+    """The seconds of its file a strip shows between its handles *left* and *right* (timeline frames), with
+    *margin* seconds each side, clamped to the file when its *duration* is known; ``None`` when that can't be
+    told.  One formula for it: Remove Silences' (``wand.silences.sound_window``), the one the captions use:
+    a sound strip's *offset* (``sound_offset``) slips it."""
+    if not fps or fps <= 0:
+        return None
+    from .wand import silences
+    a, b = silences.sound_window(float(left), float(right), float(content_start), float(offset or 0.0), float(fps))
+    if duration and duration > 0:
+        b = min(b, duration)
+    if b <= a:
+        return None
+    return max(0.0, a - margin), (min(duration, b + margin) if duration and duration > 0 else b + margin)
+
+
+def strip_covered(doc: Any, left: float, right: float, content_start: float, offset: float, fps: float) -> bool:
+    """*doc* has the words of the part of its file a strip shows (the shared test of "is this strip transcribed":
+    Auto Captions, Edit Transcript, the readers of the whole edit).  A whole transcript has every part; a partial
+    one has it when its ``covered`` spans hold the strip's window (no margin: the words the strip plays)."""
+    if not isinstance(doc, dict):
+        return False
+    if doc_spans(doc) is None:
+        return True
+    window = strip_span(left, right, content_start, offset, fps, _duration(doc))
+    return window is not None and covers(doc, window[0], window[1])
+
+
+def _seam(old: list[dict[str, Any]], lo: float, hi: float) -> float:
+    """Where, between *lo* and *hi* (the part read twice, next to a covered neighbour), the old words give way
+    to the new ones: the middle of the longest gap between the old words there (never inside a word); the middle
+    of the stretch when there are none."""
+    inside = sorted(((max(lo, float(w["start"])), min(hi, max(float(w["end"]), float(w["start"])))) for w in old
+                     if float(w["start"]) < hi and max(float(w["end"]), float(w["start"])) > lo))
+    best, at = -1.0, (lo + hi) / 2.0
+    pos = lo
+    for s, e in inside + [(hi, hi)]:
+        if s - pos > best:
+            best, at = s - pos, (pos + s) / 2.0
+        pos = max(pos, e)
+    return at
+
+
+def read_range(doc: Any, span: tuple[float, float], duration: float = 0.0,
+               margin: float = WINDOW_MARGIN_S) -> tuple[float, float]:
+    """The seconds to read for the missing *span*: the span, and *margin* more into each side where a part
+    the transcript already has lies next to it (the new words there are put in at a seam, so no word is cut)."""
     a, b = float(span[0]), float(span[1])
+    spans = doc_spans(doc) if isinstance(doc, dict) else []
+    if spans is None:
+        return a, b
+    lo, hi = a, b
+    for s, e in spans:
+        if e >= a - _SPAN_EPS_S and s < a:
+            lo = max(0.0, a - margin)
+        if s <= b + _SPAN_EPS_S and e > b:
+            hi = min(duration, b + margin) if duration else b + margin
+    return lo, hi
+
+
+MAX_GROWTH = 32             # the growth log keeps the newest entries; a position older than that can't be followed
+
+
+def revision(doc: Any) -> int:
+    """How many times the word list of *doc* changed by a merge (0 for a transcript made before, #739)."""
+    value = doc.get("revision") if isinstance(doc, dict) else 0
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def remap(doc: Any, position: int, from_revision: int) -> int | None:
+    """Where the word that was at *position* in *doc* at revision *from_revision* is now; ``None`` when that
+    word was replaced (or the log can't tell).  Every merge logged ``[revision, index, removed, added]``: words
+    from *index* on move by ``added - removed``, the removed ones are gone; a whole run after a partial one
+    logged ``[revision, "map", [new index or -1, ...]]``."""
+    now = revision(doc)
+    from_revision = int(from_revision or 0)
+    if from_revision == now:
+        return int(position)
+    if from_revision > now or from_revision < 0:
+        return None
+    log = {}
+    for entry in (doc.get("growth") if isinstance(doc, dict) else None) or []:
+        if isinstance(entry, (list, tuple)) and entry and isinstance(entry[0], int):
+            log[entry[0]] = entry
+    pos: int | None = int(position)
+    for rev in range(from_revision + 1, now + 1):
+        entry = log.get(rev)
+        if entry is None or pos is None:
+            return None
+        if len(entry) == 3 and entry[1] == "map":
+            table = entry[2]
+            pos = int(table[pos]) if 0 <= pos < len(table) and table[pos] >= 0 else None
+        elif len(entry) == 4:
+            _rev, at, removed, added = entry
+            if pos >= at + removed:
+                pos += added - removed
+            elif pos >= at:
+                return None
+        else:
+            return None
+    return pos
+
+
+def _pieces_sum(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    total: dict[str, Any] = {"scheme": PIECES_SCHEME, "count": 0, "sent": 0, "no_speech": 0, "retried": 0, "failed": []}
+    for part in parts:
+        pc = part.get("pieces") if isinstance(part, dict) else None
+        if not isinstance(pc, dict):
+            continue
+        for k in ("count", "sent", "no_speech", "retried", "resent"):
+            if _is_number(pc.get(k)):
+                total[k] = total.get(k, 0) + int(pc[k])
+        total["failed"].extend(f for f in pc.get("failed") or [] if isinstance(f, (list, tuple)))
+        if _is_number(pc.get("scheme")):
+            total["scheme"] = min(total["scheme"], pc["scheme"])
+    return total
+
+
+def _engine_with_part(base: dict[str, Any], part_doc: dict[str, Any], span: tuple[float, float]) -> dict[str, Any]:
+    """*base*'s engine block with the facts about the pieces kept per span (``parts``) and added up
+    (``pieces``): what a part left out stays known after other parts are added."""
+    engine = dict(base.get("engine") or {})
+    parts = [p for p in engine.get("parts") or [] if isinstance(p, dict) and isinstance(p.get("span"), list)]
+    if not parts and isinstance(engine.get("pieces"), dict):
+        whole = [0.0, round(_duration(base), 3)]
+        parts = [{"span": whole, "pieces": engine["pieces"]}]
+    new = (part_doc.get("engine") or {}).get("pieces") if isinstance(part_doc.get("engine"), dict) else None
+    a, b = float(span[0]), float(span[1])
+    parts = [p for p in parts if not (a - _SPAN_EPS_S <= p["span"][0] and p["span"][1] <= b + _SPAN_EPS_S)]
+    if isinstance(new, dict):
+        parts.append({"span": [round(a, 3), round(b, 3)], "pieces": new})
+    parts.sort(key=lambda p: p["span"][0])
+    engine["parts"] = parts
+    if parts:
+        engine["pieces"] = _pieces_sum(parts)
+    return engine
+
+
+def merge(doc: dict[str, Any] | None, part_doc: dict[str, Any], span: tuple[float, float],
+          read: tuple[float, float] | None = None) -> dict[str, Any]:
+    """*doc* with the words of the missing *span* (seconds in the file) taken from *part_doc* (times already in
+    file time).  *read*: what was really read, *span* and some more into the covered parts next to it
+    (:func:`read_range`): in each of those overlaps the old words stay up to a seam in the longest gap between
+    them and the new ones take over after it, so no word is cut or doubled.  ``covered`` grows by *span* and is
+    dropped when it reaches the whole file (within :data:`_WHOLE_TOL_S`).  *doc* ``None`` (nothing before):
+    *part_doc* covering *span*.  A *doc* that covers the whole file stays whole.  The word list's change is
+    logged (``revision``, ``growth``: :func:`remap`)."""
+    a, b = float(span[0]), float(span[1])
+    ra, rb = (float(read[0]), float(read[1])) if read else (a, b)
     duration = max(_duration(doc), _duration(part_doc))
     base = dict(doc) if isinstance(doc, dict) else dict(part_doc, words=[])
+    if not isinstance(doc, dict):
+        for name in ("revision", "growth"):
+            base.pop(name, None)
+        base["engine"] = {k: v for k, v in (base.get("engine") or {}).items() if k not in ("pieces", "parts")}
     spans = doc_spans(base) if isinstance(doc, dict) else []
-    top = float("inf") if duration and b >= duration - _WHOLE_TOL_S else b
-    low = 0.0 if a <= _WHOLE_TOL_S else a
-    kept = [w for w in words(base) if not low <= float(w["start"]) < top]
-    added = [w for w in words(part_doc) if low <= float(w["start"]) < top]
-    base["words"] = sorted(kept + added, key=lambda w: float(w["start"]))
+    old = list(base.get("words") or [])
+    top_edge = bool(duration) and b >= duration - _WHOLE_TOL_S
+    low = 0.0 if a <= _WHOLE_TOL_S else (_seam(old, ra, a) if ra < a - _SPAN_EPS_S else a)
+    top = float("inf") if top_edge else (_seam(old, b, rb) if rb > b + _SPAN_EPS_S else b)
+    starts = [float(w["start"]) for w in old]
+    first = sum(1 for s in starts if s < low)
+    removed = sum(1 for s in starts if low <= s < top)
+    added = sorted((w for w in words(part_doc) if low <= float(w["start"]) < top), key=lambda w: float(w["start"]))
+    base["words"] = old[:first] + added + old[first + removed:]
     media = dict(base.get("media") or {})
     if duration:
         media["duration_s"] = round(duration, 3)
     base["media"] = media
-    pieces = (part_doc.get("engine") or {}).get("pieces") if isinstance(part_doc.get("engine"), dict) else None
-    if pieces is not None and isinstance(base.get("engine"), dict):
-        base["engine"] = dict(base["engine"], pieces=pieces)        # the newest part's (what it left out)
+    base["engine"] = _engine_with_part(base, part_doc, span)
+    rev = revision(base)
+    if removed or added:
+        rev += 1
+        base["revision"] = rev
+        base["growth"] = ([e for e in base.get("growth") or [] if isinstance(e, list)]
+                          + [[rev, first, removed, len(added)]])[-MAX_GROWTH:]
     if spans is None:
         base.pop("covered", None)
         return base
     joined = merge_spans(spans + [(a, b)])
-    if duration and joined and joined[0][0] <= _WHOLE_TOL_S and joined[-1][1] >= duration - _WHOLE_TOL_S \
-            and len(joined) == 1:
+    if duration and len(joined) == 1 and joined[0][0] <= _WHOLE_TOL_S and joined[-1][1] >= duration - _WHOLE_TOL_S:
         base.pop("covered", None)
     else:
         base["covered"] = [[round(s, 3), round(e, 3)] for s, e in joined]
     return base
+
+
+def replace_whole(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
+    """*new* (a transcript of the whole file) taking the place of *old*: its revision is one more and the log
+    gets one entry that maps each old word position to the new word of the same text that starts within 0.05 s of
+    it (``-1``: none, :func:`remap` says ``None``)."""
+    if not isinstance(old, dict) or not old.get("words"):
+        return new
+    before, after = list(old.get("words") or []), list(new.get("words") or [])
+    table, j = [], 0
+    try:
+        for w in before:
+            s, text = float(w["start"]), str(w["w"])
+            while j < len(after) and float(after[j]["start"]) < s - 0.05:
+                j += 1
+            hit, k = -1, j
+            while k < len(after) and float(after[k]["start"]) <= s + 0.05:
+                if str(after[k]["w"]) == text:
+                    hit = k
+                    break
+                k += 1
+            table.append(hit)
+    except (KeyError, TypeError, ValueError):
+        table = [-1] * len(before)
+    rev = revision(old) + 1
+    out = dict(new, revision=rev)
+    out["growth"] = ([e for e in old.get("growth") or [] if isinstance(e, list)] + [[rev, "map", table]])[-MAX_GROWTH:]
+    return out
 
 
 def shift_words(doc: dict[str, Any], offset: float) -> dict[str, Any]:
@@ -425,13 +690,14 @@ def plan_spans(doc: Any, need: Any, duration: float) -> list[tuple[float, float]
 
     *need*: the spans (seconds in the file) the strips show, ``None`` for the whole file.  The whole file when
     its length is not known, is under :data:`WHOLE_FILE_BELOW_S`, or the missing spans are
-    :data:`WHOLE_FILE_MISSING_FRACTION` of it or more."""
+    :data:`WHOLE_FILE_MISSING_FRACTION` of it or more.  More than :data:`MAX_SPANS` missing spans are joined
+    (the gap doubled) until there are at most that many."""
     if need is None or duration <= 0:
         return [] if (isinstance(doc, dict) and doc_spans(doc) is None) else None
     todo: list[tuple[float, float]] = []
     for a, b in merge_spans(need):
         todo.extend(missing(doc, max(0.0, a), min(duration, b)))
-    todo = merge_spans(todo)
+    todo = cap_spans(todo)
     if not todo:
         return []
     if duration < WHOLE_FILE_BELOW_S or sum(e - s for s, e in todo) >= WHOLE_FILE_MISSING_FRACTION * duration:
@@ -608,7 +874,8 @@ def _blend_path() -> str:
 
 
 def load_for_media(path: str, model: str | None = None, language: str | None = None,
-                   blend_path: str | None = None, fallback_dir: str | os.PathLike = "") -> dict[str, Any] | None:
+                   blend_path: str | None = None, fallback_dir: str | os.PathLike = "",
+                   window: Any = None) -> dict[str, Any] | None:
     """The cached transcript of the media file *path* (any model / language when ``None``),
     or ``None`` when it was never transcribed (or the file is gone).
 
@@ -620,10 +887,7 @@ def load_for_media(path: str, model: str | None = None, language: str | None = N
         return None
     if blend_path is None:
         blend_path = _blend_path()
-    found = find_cached(key, model, language, blend_path or "", fallback_dir)
-    if found is None and blend_path:
-        # Transcribed before the .blend was saved: the add-on's cache folder has it.
-        found = find_cached(key, model, language, "", fallback_dir)
+    found = find_cached_both(key, model, language, blend_path or "", fallback_dir, window)
     if found is None:
         return None
     try:

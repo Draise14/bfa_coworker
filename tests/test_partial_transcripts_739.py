@@ -14,7 +14,7 @@ A transcript of a part of a file (#739), bpy-free.
 
 Run with::
 
-    python -m unittest tests.test_partial_transcripts_739 -v
+    python -m unittest discover -s tests -p test_partial_transcripts_739.py
 """
 
 __all__ = ()
@@ -310,6 +310,27 @@ class TestPiecesOfASpan(unittest.TestCase):
         self.assertEqual(len(shifted["engine"]["pieces"]["failed"]), 0)
 
 
+class _State:
+    """The transcript of the test file as it is on disk (the real cache folder of the test)."""
+
+    def __init__(self, case):
+        self.case = case
+
+    def _path(self):
+        return tr.cache_path(KEY, "small", "en", "", self.case.tmp)
+
+    def __getitem__(self, name):
+        assert name == "doc"
+        try:
+            return tr.read(self._path())
+        except OSError:
+            return None
+
+    def __setitem__(self, name, doc):
+        assert name == "doc"
+        tr.write(self._path(), doc)
+
+
 class TestTwoCallersOnOneFile(unittest.TestCase):
     """transcribe_strip: a caller whose part the running job reads waits for it; another runs after it."""
 
@@ -323,7 +344,7 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
         self.reads = []
         self.gate = threading.Event()
         self.inside = threading.Event()
-        self.state = {"doc": None}
+        self.state = _State(self)
         gate, inside = self.gate, self.inside
 
         def write_wav(media, out, stop=None, span=None, **_k):
@@ -336,12 +357,6 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
 
         def from_pieces(*_a, offset=0.0, **_k):
             return _doc([("w{:d}".format(int(offset)), offset + 1.0)], duration=100.0)
-
-        def cached(key, p, blend):
-            return (Path("x.json"), self.state["doc"]) if self.state["doc"] is not None else (None, None)
-
-        def write(path, doc):
-            self.state["doc"] = doc
 
         bpy = types.ModuleType("bpy")
         bpy.data = types.SimpleNamespace(filepath="")
@@ -359,10 +374,8 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
                       "route": "local", "model": "small", "build": "cpu", "cache_model": "small", "language": "en"}),
                   mock.patch.object(speech, "setup_problem", lambda p, s: ""),
                   mock.patch.object(speech, "_write_wav", write_wav),
-                  mock.patch.object(speech, "_cached", cached),
                   mock.patch.object(speech, "transcribe_pieces", from_pieces),
                   mock.patch.object(tr, "media_key", lambda path: (KEY, 10)),
-                  mock.patch.object(tr, "write", write),
                   mock.patch.object(wmod, "start_server", lambda *a, **k: ""),
                   mock.patch.object(wmod, "is_ready", lambda: True),
                   mock.patch.object(wmod, "stop_server", lambda: None),
@@ -402,7 +415,7 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
         self.assertEqual(sorted(self.state["doc"]["covered"]), [[1000.0, 1100.0], [5000.0, 5100.0]])
 
     def test_a_caller_with_the_part_already_in_the_transcript_is_answered_from_it(self):
-        self.state["doc"] = _doc([("hello", 1005.0)], covered=[(990.0, 1110.0)])
+        self.state["doc"] = _doc([("hello", 1005.0)], covered=[(990.0, 1110.0)], duration=7200.0)
         self.windows = {"a": (1000.0, 1100.0)}
         res = speech.transcribe_strip("a", language="en")
         self.assertEqual(res["status"], "ok")
@@ -474,7 +487,7 @@ class TestStripWindow(unittest.TestCase):
         self.assertIsNone(speech.strip_window(scene, self.strip(0, 100), 0.0))
         movie = self.strip(0, 100)
         movie.type, movie.fps = "MOVIE", 30.0
-        self.assertIsNone(speech.strip_window(scene, movie, 7200.0), "a 30 fps movie in a 25 fps scene")
+        self.assertIsNone(speech.strip_window(scene, movie, 7200.0), "a 30 fps movie in a 25 fps scene plays frame for frame")
         movie.fps = 25.0
         self.assertIsNotNone(speech.strip_window(scene, movie, 7200.0))
 
@@ -491,8 +504,10 @@ class TestAutoCaptions(unittest.TestCase):
         strips = [types.SimpleNamespace(name="a", type="SOUND"), types.SimpleNamespace(name="b", type="SOUND")]
         windows = {"a": (1000.0, 1100.0), "b": (5000.0, 5100.0)}
         doc = _doc([], covered=[(990.0, 1110.0)])
-        fake_sp = types.SimpleNamespace(media_duration=lambda p: 7200.0,
-                                        strip_window=lambda sc, s, d: windows[s.name])
+        fake_sp = types.SimpleNamespace(
+            media_duration=lambda p: 7200.0,
+            strip_window=lambda sc, s, d, margin=2.0: windows[s.name],
+            strip_covered=lambda sc, s, d: tr.covers(d, *windows[s.name]))
         with mock.patch.object(ops, "_speech", lambda: fake_sp), \
                 mock.patch.object(ops, "media_path", lambda s: "C:/m/talk.mp4"), \
                 mock.patch.object(tr, "load_for_media", lambda *a, **k: doc), \

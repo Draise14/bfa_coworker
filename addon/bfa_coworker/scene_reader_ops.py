@@ -139,13 +139,18 @@ def collect_sources(scene: Any) -> list[dict[str, Any]]:
     for norm_path, group in sorted(by_path.items()):
         strips = group["SOUND"] or group["MOVIE"]
         path = group["path"]
-        transcript = ops.find_transcript(path)
+        transcript = ops.find_transcript(path, strips)
         words = None
+        doc: dict[str, Any] = {}
         if transcript:
             try:
                 words = ops.load_words(transcript)
             except (OSError, ValueError):
                 words = None
+            try:
+                doc = ops.load_doc(transcript)
+            except (OSError, ValueError, AttributeError):
+                doc = {}
         try:
             key = transcripts.media_key(path)[0]
         except OSError:
@@ -159,11 +164,14 @@ def collect_sources(scene: Any) -> list[dict[str, Any]]:
                 piece["skip"] = "muted"
             elif _retimed(s, speed, fps):
                 piece["skip"] = "retimed"
+            elif words is not None and not transcripts.strip_covered(doc, piece["left"], piece["right"],
+                                                                     piece["content_start"], piece["offset"], fps):
+                piece["uncovered"] = True       # a part of the file nobody transcribed yet (#739): as no transcript
             pieces.append(piece)
         if not pieces:
             continue
         sources.append({"key": key, "path": path, "name": os.path.basename(path), "words": words,
-                        "pieces": pieces})
+                        "pieces": pieces, "revision": transcripts.revision(doc), "growth": doc.get("growth") or []})
     for m in metas:
         piece = {"name": m.name, "left": int(m.left_handle), "right": int(m.right_handle), "content_start": 0.0,
                  "offset": 0.0, "channel": int(m.channel), "skip": "muted" if (m.mute or _channel_muted(ed, m)) else "meta"}
@@ -218,8 +226,11 @@ def _capped(report: dict[str, Any]) -> dict[str, Any]:
 def read(scene: Any, context: int | None = None) -> dict[str, Any]:
     """``{"sentences", "report", "windows"}`` for *scene* (windows sized for *context* tokens)."""
     ops = _ops()
-    out = sr.read_scene(collect_sources(scene), ops._fps(scene), scene.frame_start)  # pylint: disable=protected-access
+    sources = collect_sources(scene)
+    out = sr.read_scene(sources, ops._fps(scene), scene.frame_start)  # pylint: disable=protected-access
     out["windows"] = sr.windows(out["sentences"], context)
+    out["revisions"] = {s["key"]: {"revision": s.get("revision", 0), "growth": s.get("growth") or []}
+                        for s in sources}
     out["report"]["messages"] = list(out["report"].get("messages") or []) + _outside_messages(scene)
     return out
 

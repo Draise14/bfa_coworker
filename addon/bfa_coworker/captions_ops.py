@@ -294,7 +294,8 @@ def transcription_available() -> bool:
     return mod is not None and hasattr(mod, "load_for_media")
 
 
-def load_words(media: str, language: str | None, transcript_path: str = "") -> tuple[list, str | None]:
+def load_words(media: str, language: str | None, transcript_path: str = "",
+               windows: Any = None) -> tuple[list, str | None]:
     """The timed words for *media*: from *transcript_path* (``bfa_coworker.transcript/1``
     JSON) when given, else from local transcription; ``(words, language)``."""
     if transcript_path:
@@ -314,7 +315,8 @@ def load_words(media: str, language: str | None, transcript_path: str = "") -> t
     # transcription itself is its transcribe_strip, a long job.
     try:
         try:
-            transcript = mod.load_for_media(media, model=None, language=language, fallback_dir=_fallback_dir())
+            transcript = mod.load_for_media(media, model=None, language=language, fallback_dir=_fallback_dir(),
+                                            window=windows)
         except TypeError:
             transcript = mod.load_for_media(media, model=None, language=language)
         if transcript is None:
@@ -357,16 +359,25 @@ def _file_groups(sources: list) -> dict[str, tuple[str, list]]:
     return groups
 
 
+def _active_strips(scene: Any, strips: list) -> list:
+    """The strips of one file that Auto Captions captions itself: not muted, not retimed (it skips those anyway,
+    so they don't ask for a transcript of their part, #739)."""
+    ed = getattr(scene, "sequence_editor", None)
+    return [s for s in strips if not (_muted(ed, s) if ed is not None else getattr(s, "mute", False))
+            and not _retimed(s)]
+
+
 def _file_need(scene: Any, path: str, strips: list, join: bool = True) -> tuple[Any, float]:
     """``(spans, duration)``: the seconds of the file *path* its *strips* show, with a margin (#739); with *join*
-    windows closer than ``transcripts.MERGE_GAP_S`` are one (what one request asks for), without only touching
-    ones (each strip's own part).  Spans ``None`` (the whole file) when the length is not known or one strip's
-    window can't be told (retimed, another frame rate)."""
+    windows closer than ``transcripts.MERGE_GAP_S`` are one (what one request asks for; at most
+    ``transcripts.MAX_SPANS`` of them), without only touching ones (each strip's own part).  Muted and retimed
+    strips are left out.  Spans ``None`` (the whole file) when the length is not known or a strip's window can't
+    be told."""
     sp, mod = _speech(), _transcripts()
     if sp is None or mod is None or scene is None or not hasattr(sp, "media_duration"):
         return None, 0.0
     duration = sp.media_duration(path)
-    windows = [sp.strip_window(scene, s, duration) for s in strips]
+    windows = [sp.strip_window(scene, s, duration) for s in _active_strips(scene, strips)]
     if duration <= 0 or not windows or any(w is None for w in windows):
         return None, duration
     return (mod.merge_windows(windows) if join else mod.merge_spans(windows)), duration
@@ -374,26 +385,45 @@ def _file_need(scene: Any, path: str, strips: list, join: bool = True) -> tuple[
 
 def untranscribed(sources: list, language: str | None, scene: Any = None) -> list:
     """The media strips of *sources* (one per media file) whose files lack a transcript of the part the strips
-    show (#739): none cached, or a partial one that doesn't cover the strips' windows.  Without *scene* the
-    strips' parts can't be told, and a transcript that exists counts as enough."""
+    show (#739): none cached, or a partial one that doesn't cover what each strip plays (the shared test,
+    ``speech.strip_covered``).  Without *scene* the strips' parts can't be told, and a transcript that exists
+    counts as enough."""
     mod = _transcripts()
     if mod is None or not hasattr(mod, "load_for_media"):
         return []
+    try:
+        sp = _speech()
+    except Exception:  # pylint: disable=broad-exception-caught
+        sp = None
     out = []
     for path, strips in _file_groups(sources).values():
+        mine = _active_strips(scene, strips) if scene is not None else strips
+        if not mine:
+            continue                    # all muted or retimed: Auto Captions skips them, they need nothing
+        windows = None
+        if scene is not None and sp is not None and hasattr(sp, "strip_window"):
+            try:
+                windows = [w for w in (sp.strip_window(scene, s, sp.media_duration(path), 0.0) for s in mine)
+                           if w is not None] or None
+            except Exception:  # pylint: disable=broad-exception-caught
+                windows = None
         try:
             try:
-                found = mod.load_for_media(path, model=None, language=language, fallback_dir=_fallback_dir())
+                found = mod.load_for_media(path, model=None, language=language, fallback_dir=_fallback_dir(),
+                                           window=windows)
             except TypeError:
                 found = mod.load_for_media(path, model=None, language=language)
         except Exception:  # pylint: disable=broad-exception-caught
             found = None
         if found is None:
-            out.append(strips[0])
-        elif scene is not None and hasattr(mod, "plan_spans") and mod.doc_spans(found) is not None:
-            need, duration = _file_need(scene, path, strips, join=False)
-            if mod.plan_spans(found, need, duration) != []:
-                out.append(strips[0])
+            out.append(mine[0])
+        elif scene is not None and sp is not None and hasattr(sp, "strip_covered"):
+            try:
+                covered = all(sp.strip_covered(scene, s, found) for s in mine)
+            except Exception:  # pylint: disable=broad-exception-caught
+                covered = True          # the parts can't be told: a transcript that exists counts, as before
+            if not covered:
+                out.append(mine[0])
     return out
 
 
@@ -1559,6 +1589,17 @@ def _limits(style: dict, scene: Any, max_chars: int, max_lines: int,
     return int(chars), (1 if lines <= 1 else 2)
 
 
+def _item_window(it: dict, fps: float) -> tuple[float, float] | None:
+    """The seconds of its file a strip item plays (the shared mapping, no margin), for choosing among transcripts."""
+    mod = _transcripts()
+    if mod is None or not hasattr(mod, "strip_span"):
+        return None
+    try:
+        return mod.strip_span(it["left"], it["right"], it["content_start"], it.get("offset", 0.0), fps)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+
+
 def _strip_item(ed: Any, s: Any, path: str) -> dict[str, Any]:
     """A media strip as :func:`captions.plan_strips` / :func:`captions.captions_for_strips` take it."""
     return {"name": s.name, "type": s.type, "key": source_key(path), "path": path,
@@ -1677,7 +1718,8 @@ def add_captions(scene: Any, sources: list, style: str = "CLEAN", language: str 
             outcome.update((it["name"], cap.SKIP_NO_TRANSCRIPT) for it in strips)
             continue
         try:
-            words, lang = load_words(strips[0]["path"], language, transcript_path)   # once per file
+            spans = [w for w in (_item_window(it, fps) for it in strips) if w is not None]
+            words, lang = load_words(strips[0]["path"], language, transcript_path, spans or None)   # once per file
         except CaptionsError as ex:
             errors.append(str(ex))
             outcome.update((it["name"], cap.SKIP_NO_TRANSCRIPT) for it in strips)

@@ -370,7 +370,7 @@ class TestBlenderSide(unittest.TestCase):
             "bo.wav": talk([(8.0, "Quite well, thank you very much.")], p=0.9),
             "fast.wav": talk([(1.0, "Too fast to read.")]),
         }
-        self.ops.find_transcript = lambda path: path if path in self.words else ""
+        self.ops.find_transcript = lambda path, strips=None: path if path in self.words else ""
         self.ops.load_words = lambda path: self.words[path]
         self.ops.strip_path = lambda s: s.sound.filepath if s.type == 'SOUND' else s.filepath
         import sys

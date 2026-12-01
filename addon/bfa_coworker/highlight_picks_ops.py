@@ -145,7 +145,8 @@ def check(scene: Any) -> tuple[dict[str, int] | None, str]:
         return None, "Couldn't read the edit: {!s}".format(ex)
     if not got["sentences"]:
         return None, "No speech to place the picks in: " + " ".join(got["report"]["messages"])
-    counts = hp.place_all(store, got["sentences"], _wand._fps(scene))      # pylint: disable=protected-access
+    counts = hp.place_all(store, got["sentences"], _wand._fps(scene),      # pylint: disable=protected-access
+                          got.get("revisions"))
     store["found"] = dict(store["found"], edit=edit_signature(scene))
     if store["markers_on"]:
         sync_markers(scene, store)

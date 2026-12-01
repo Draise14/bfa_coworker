@@ -38,12 +38,11 @@ _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
              # the Reframe sidebar box, the toolshelf box and the Strip menu entries draw through these
              # (``layout.operator("bfacw.reframe_layout", icon_value=...)``: icon_value, not a wand-icon helper)
              ("reframe_layouts.py", ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf",
-                                     "BFACW_MT_reframe_layout", "_layout_button",
-                                     "_draw_buttons"),
-              # the toolshelf entries (#622): ``LayoutEntry.draw`` names its operator; Swap and Reset are table rows
-              # (``_SWAP`` / ``_RESET``: the id is the first string of the tuple), drawn by ``ActionEntry.draw``
+                                     "BFACW_MT_reframe_layout", "_draw_buttons"),
+              # the Reframe entries (#622, #742): one list (``wand/reframe_entries.py``); ``OPERATORS`` is the table of
+              # the operators it runs, drawn by the menus, the toolshelf and the sidebar box alike
               ),
-             ("wand/reframe_entries.py", ("LayoutEntry", "ActionEntry", "_SWAP", "_RESET")),
+             ("wand/reframe_entries.py", ("OPERATORS",)),
              # the Highlights panel (#614)
              ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick")),
              # Make Chapters' dialog and Zoom To's menu (#542)
@@ -216,7 +215,8 @@ class EveryWand(unittest.TestCase):
             only = _drawn_in_menus(self.classes)
         finally:
             globals()["_DRAWN_IN"] = saved
-        self.assertEqual(only, {"bfacw.reframe_layout", "bfacw.reframe_swap", "bfacw.reframe_reset"})
+        self.assertEqual(only, {"bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject",
+                                "bfacw.reframe_follow_stop", "bfacw.reframe_swap", "bfacw.reframe_reset"})
         for idname in sorted(only):
             self.assertEqual(sorted(only - (set(SPEC.WAND_OPERATORS) - {idname})), [idname])
 

@@ -1197,29 +1197,14 @@ class BFACW_OT_reframe_follow_stop(Operator):
 
 
 class BFACW_MT_reframe(Menu):
+    """Strip > Reframe: drawn from the one list of Reframe entries (``wand/reframe_entries.py``), so it carries the same
+    names and icons as the toolshelf panel (#742)."""
     bl_idname = "BFACW_MT_reframe"
     bl_label = "Reframe"
 
-    def draw(self, _context: Any) -> None:
-        layout = self.layout
-        for ident, label, ic in (("LEFT", "Pan Left", 'TRIA_LEFT'), ("RIGHT", "Pan Right", 'TRIA_RIGHT'),
-                                 ("UP", "Pan Up", 'TRIA_UP'), ("DOWN", "Pan Down", 'TRIA_DOWN'),
-                                 ("ZOOM_IN", "Zoom In", 'ZOOM_IN'), ("ZOOM_OUT", "Zoom Out", 'ZOOM_OUT')):
-            layout.operator("bfacw.reframe", text=label, icon=icon(ic)).action = ident
-        layout.separator()
-        layout.operator("bfacw.reframe", text="Centre Crop", icon=icon('FULLSCREEN_ENTER')).action = "CROP"
-        layout.operator("bfacw.reframe", text="Blur Fill", icon=icon('MATFLUID')).action = "BLUR_FILL"
-        layout.menu("BFACW_MT_reframe_zoom_to", icon=icon('ZOOM_IN'))       # Zoom To a region (#542)
-        layout.separator()
-        layout.operator("bfacw.reframe_follow_subject", icon=icon('TRACKER'))
-        from . import reframe_subjects
-        running = reframe_subjects.progress()
-        if running:
-            layout.operator("bfacw.reframe_follow_stop", text="Stop Follow Subject ({:s})".format(running),
-                            icon=icon('CANCEL'))
-        layout.separator()
-        # the one that throws framing away goes last (wand rules, #610)
-        layout.operator("bfacw.reframe", text="Reset Framing", icon=icon('LOOP_BACK')).action = "RESET_FRAMING"
+    def draw(self, context: Any) -> None:
+        from . import reframe_layouts
+        reframe_layouts.draw_menu(self.layout, context, "reframe")
 
 
 _CLASSES = (BFACW_OT_make_vertical, BFACW_OT_reframe, BFACW_OT_reframe_follow_subject,

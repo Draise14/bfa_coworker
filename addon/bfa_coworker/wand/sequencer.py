@@ -77,6 +77,7 @@ __all__ = (
 import contextlib
 import math
 import os
+import sys
 import tempfile
 from typing import Any, Callable
 
@@ -87,6 +88,7 @@ from bpy.types import Operator, Panel  # pylint: disable=import-error
 from .. import short_plan
 from ..strip_file import movie_filepath
 from . import cut_plan, icons, silences
+from . import panel_places as places
 from .scene import poll as _sequencer_poll, sequencer_scene
 from .spec import OperatorSpec, Param, Place, agent_line
 from ..wand_progress import WandProgress, about_text as _estimate_text, video_panel_lines
@@ -105,7 +107,7 @@ SPEC = OperatorSpec(
     icon="remove_silences",
     fallback_icon="SPEAKER",
     places=(Place.menu("SEQUENCER_MT_strip", after="sequencer.split"),
-            Place.toolshelf("SEQUENCE_EDITOR", CATEGORY, PANEL),
+            Place.toolshelf("SEQUENCE_EDITOR", places.SHELF_CATEGORY, PANEL),
             Place.sidebar("SEQUENCE_EDITOR", CATEGORY, PANEL)),
     kind="tool", model="none", scope="selection", preview=True, undo=True,
     params=(
@@ -1818,16 +1820,15 @@ class COWORKER_PT_sequencer_toolshelf(Panel):  # type: ignore[misc]
     bl_idname = "COWORKER_PT_sequencer_toolshelf"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "TOOLS"
-    bl_category = CATEGORY
+    bl_category = places.SHELF_CATEGORY            # Bforartists' "Strip" tab, as the header's Strip menu (#742)
+    bl_order = places.SHELF_ORDER["video"]
     bl_options = {"HIDE_BG"}
 
     @classmethod
     def poll(cls, context):
         # Both views with a timeline (#504); not the Preview alone, where Bforartists' toolshelf
         # keeps its strip tools out too (only the Image tab) and the Strip menu has no timeline part.
-        space = context.space_data
-        return bool(getattr(space, "show_toolshelf_tabs", False)) and \
-            getattr(space, "view_type", "") in VIEWS
+        return places.shelf_poll(context.space_data, VIEWS)
 
     def draw(self, context):
         try:
@@ -1849,16 +1850,14 @@ class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
     bl_idname = "COWORKER_PT_sequencer_sidebar"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "UI"
-    bl_category = CATEGORY
+    bl_category = places.SIDEBAR_CATEGORY
     # First in the tab: Queue and the chat's panels are 0 and up, and Blender keeps bl_order >= 0, so
     # equal orders go by registration: the add-on registers wand before the chat (#504).
-    bl_order = 0
+    bl_order = places.SIDEBAR_ORDER["video"]
 
     @classmethod
     def poll(cls, context):
-        space = context.space_data
-        return getattr(space, "view_type", "") in VIEWS and \
-            not getattr(space, "show_toolshelf_tabs", False)
+        return places.sidebar_poll(context.space_data, VIEWS)
 
     def draw(self, context):
         col = self.layout.column(align=True)
@@ -1899,9 +1898,50 @@ def _draw_progress_box(layout: Any, context: Any) -> None:
     _label_lines(col, wrapped)
 
 
+# What works in the Preview alone (it has no timeline): Make Vertical and the two Reframe menus, which act on the
+# picture (#742).  The tools that read or cut the timeline stay out.
+PREVIEW_ONLY = frozenset({"PREVIEW"})
+PREVIEW_OPERATORS = frozenset({"bfacw.make_vertical"})
+PREVIEW_SUBMENUS = ("BFACW_MT_reframe", "BFACW_MT_reframe_layout")
+
+
+def _draw_submenu(layout: Any, menu_id: str, icon: str, fallback: str) -> None:
+    if icon:
+        icons.menu(layout, menu_id, name=icon, fallback=fallback)
+    else:
+        from ..shared import icon as safe_icon
+        layout.menu(menu_id, icon=safe_icon(fallback))
+
+
+def _highlights_running() -> bool:
+    module = sys.modules.get((__package__ or "").rpartition(".")[0] + ".highlight_picks_ops")
+    return bool(module is not None and getattr(module, "_JOB", {}).get("running"))
+
+
+def _draw_highlights_entries(layout: Any) -> None:
+    """Find Highlights (it opens a dialog, so the dots) and, while a search runs, Stop (#742)."""
+    from ..shared import icon as safe_icon
+    if _registered("BFACW_OT_highlights_find"):
+        layout.operator("bfacw.highlights_find", text="Find Highlights...", icon=safe_icon("VIEWZOOM"))
+        if _highlights_running():
+            layout.operator("bfacw.highlights_stop", text="Stop Find Highlights", icon=safe_icon("CANCEL"))
+
+
 def _draw_strip_menu(self: Any, context: Any) -> None:
     space = context.space_data
-    if getattr(space, "view_type", "SEQUENCER") not in VIEWS:
+    view = getattr(space, "view_type", "SEQUENCER")
+    if view in PREVIEW_ONLY:
+        layout = self.layout
+        layout.separator()
+        layout.operator_context = "INVOKE_DEFAULT"
+        for idname, cls_name, text, icon, fallback in OTHERS:
+            if idname in PREVIEW_OPERATORS and _registered(cls_name):
+                icons.operator(layout, idname, name=icon, fallback=fallback, text=text + "...")
+        for menu_id, icon, fallback in SUBMENUS:
+            if menu_id in PREVIEW_SUBMENUS and _registered(menu_id):
+                _draw_submenu(layout, menu_id, icon, fallback)
+        return
+    if view not in VIEWS:
         return
     layout = self.layout
     layout.separator()
@@ -1912,13 +1952,10 @@ def _draw_strip_menu(self: Any, context: Any) -> None:
         if _registered(cls_name):
             icons.operator(layout, idname, name=icon, fallback=fallback,
                            text=text + ("" if idname in NO_DIALOG else "..."))
+    _draw_highlights_entries(layout)
     for menu_id, icon, fallback in SUBMENUS:
         if _registered(menu_id):
-            if icon:
-                icons.menu(layout, menu_id, name=icon, fallback=fallback)
-            else:
-                from ..shared import icon as safe_icon
-                layout.menu(menu_id, icon=safe_icon(fallback))
+            _draw_submenu(layout, menu_id, icon, fallback)
     last = [row for row in LAST if _registered(row[1])]
     if last:
         layout.separator()

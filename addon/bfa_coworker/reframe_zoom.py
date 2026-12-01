@@ -33,6 +33,9 @@ __all__ = (
     "BFACW_OT_reframe_zoom_to",
     "REGIONS",
     "ZOOMS",
+    "buttons",
+    "draw_toolshelf",
+    "preset_rows",
     "punch_frames",
     "redo_punch",
     "region_id",
@@ -257,20 +260,75 @@ class BFACW_OT_reframe_zoom_to(Operator):
         return {'FINISHED'} if out["done"] else {'CANCELLED'}
 
 
+DIALOG_LABEL, DIALOG_ICON = "Zoom To...", "KEYFRAME_HLT"
+
+
+def preset_rows() -> list[tuple]:
+    """The presets of Zoom To, once, for the submenu and the panels (#742): ``(label, region, zoom, icon)`` per preset, ``None``
+    between the zoom blocks, and the dialog (``region`` and ``zoom`` ``""``) last."""
+    out: list[tuple | None] = []
+    for z_id, z_label, _tip, _icon in ZOOMS:
+        for r_id, r_label, _t, r_icon in REGIONS:
+            out.append(("{:s} {:s}".format(r_label, z_label), r_id, z_id, r_icon))
+        out.append(None)
+    out.append((DIALOG_LABEL, "", "", DIALOG_ICON))
+    return out
+
+
+class ZoomButton:
+    """One preset as an entry for Bforartists' ``draw_entries`` (icon only when the region is narrow) and for a plain layout."""
+
+    __slots__ = ("label", "region", "zoom", "icon", "poll")
+
+    def __init__(self, label: str, region: str, zoom: str, icon_name: str):
+        self.label, self.region, self.zoom, self.icon, self.poll = label, region, zoom, icon_name, True
+
+    def draw(self, layout: Any, *, as_icon: bool) -> None:
+        op = layout.operator("bfacw.reframe_zoom_to", text="" if as_icon else self.label, icon=icon(self.icon))
+        if self.region:
+            op.region, op.zoom, op.punch_in = self.region, self.zoom, False
+        else:
+            op.dialog = True
+
+
+def buttons() -> list[ZoomButton | None]:
+    """The presets as buttons, ``None`` between the zoom blocks."""
+    return [None if row is None else ZoomButton(*row) for row in preset_rows()]
+
+
+def draw_toolshelf(layout: Any, context: Any, tools: Any = None) -> None:
+    """The Zoom To toolshelf panel: Bforartists' grid (icons when narrow, names at four columns), else a plain column."""
+    if tools is None:
+        try:
+            from bl_ui import space_toolsystem_common as tools  # pylint: disable=import-error
+        except ImportError:
+            tools = None
+    draw = getattr(tools, "draw_entries", None)
+    separator = getattr(tools, "Separator", None)
+    if draw is not None and separator is not None:
+        try:
+            draw(layout, context, [separator if b is None else b for b in buttons()])
+            return
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    col = layout.column(align=True)
+    for button in buttons():
+        if button is not None:
+            button.draw(col, as_icon=False)
+
+
 class BFACW_MT_reframe_zoom_to(Menu):
     bl_idname = "BFACW_MT_reframe_zoom_to"
     bl_label = "Zoom To"
 
     def draw(self, _context: Any) -> None:
         layout = self.layout
-        layout.operator_context = 'EXEC_DEFAULT'
-        for z_id, z_label, _tip, _icon in ZOOMS:
-            for r_id, r_label, _t, r_icon in REGIONS:
-                op = layout.operator("bfacw.reframe_zoom_to", text="{:s} {:s}".format(r_label, z_label), icon=icon(r_icon))
-                op.region, op.zoom, op.punch_in = r_id, z_id, False
-            layout.separator()
-        layout.operator_context = 'INVOKE_DEFAULT'
-        layout.operator("bfacw.reframe_zoom_to", text="Zoom To...", icon=icon('KEYFRAME_HLT')).dialog = True
+        for button in buttons():
+            if button is None:
+                layout.separator()
+                continue
+            layout.operator_context = 'INVOKE_DEFAULT' if not button.region else 'EXEC_DEFAULT'
+            button.draw(layout, as_icon=False)
 
 
 _CLASSES = (BFACW_OT_reframe_zoom_to, BFACW_MT_reframe_zoom_to)

@@ -47,12 +47,12 @@ def _poll_of(relative: str, name: str, namespace: dict):
     return namespace["poll"]
 
 
-def _import_entries():
+def _import_entries(name: str = "reframe_entries"):
     if _PKG not in sys.modules:
         pkg = types.ModuleType(_PKG)
         pkg.__path__ = [str(_ADDON)]
         sys.modules[_PKG] = pkg
-    return importlib.import_module(_PKG + ".wand.reframe_entries")
+    return importlib.import_module(_PKG + ".wand." + name)
 
 
 def _ctx(view="SEQUENCER", tabs=None):
@@ -66,7 +66,8 @@ class ReframePolls(unittest.TestCase):
 
     def _polls(self, view, tabs, part):
         entries = _import_entries()
-        ns = {"re_entries": entries, "Any": object, "_active_part": lambda context: (None, part)}
+        ns = {"re_entries": entries, "places": _import_entries("panel_places"), "Any": object,
+              "_active_part": lambda context: (None, part)}
         sidebar = _poll_of("reframe_layouts.py", "BFACW_PT_reframe_sidebar", ns)
         toolshelf = _poll_of("reframe_layouts.py", "BFACW_PT_reframe_toolshelf", dict(ns))
         ctx = _ctx(view, tabs)
@@ -96,12 +97,15 @@ class ReframePolls(unittest.TestCase):
         text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
         body = text[text.index("def _draw_buttons"):text.index("class BFACW_PT_reframe_sidebar")]
         entries = _import_entries()
-        shelf = {getattr(e, "operator", None) for e in entries.entries()} | {
-            e.item.id for e in entries.entries() if hasattr(e, "item")}
-        for layout_id in ("full", "full_blur", "full_tracked", "split_half", "split_top", "split_bottom", "track_all"):
+        # #742: both are drawn from the one list; the sidebar box's sections cover every group of the toolshelf
+        shelf = {e.id for e in entries.rows("panel", "running") if e is not entries.SEPARATOR}
+        sections = {e.id for _title, groups in entries.SECTIONS
+                    for e in entries.rows("panel", "running", groups) if e is not entries.SEPARATOR}
+        self.assertEqual(sections, shelf)
+        for layout_id in ("full", "full_blur", "full_tracked", "split_half", "split_top", "split_bottom", "track_all",
+                          "swap", "reset"):
             self.assertIn(layout_id, shelf)
-        self.assertIn("bfacw.reframe_swap", {getattr(e, "operator", "") for e in entries.entries()})
-        self.assertIn("bfacw.reframe_reset", {getattr(e, "operator", "") for e in entries.entries()})
+        self.assertIn('re_entries.rows("panel", running, groups)', body)
         # the one sidebar-only part: _draw_inside (sliders and Key)
         self.assertEqual(body.count("_draw_inside("), 1)
 

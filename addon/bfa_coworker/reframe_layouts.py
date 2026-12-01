@@ -8,7 +8,7 @@ Reframe layouts in the Sequencer (#606): the operators, the sidebar / toolshelf 
 entries and the agent's ``reframe_strips`` tool.
 
 ``bfacw.reframe_layout`` gives the selected picture strips one of the layouts of
-``wand/reframe_layout.py`` (Full Frame, Blur Fill, Tracked, three splits), replacing the earlier
+``wand/reframe_layout.py`` (Centre Crop, Blur Fill, Follow Subject, three splits), replacing the earlier
 layout; ``bfacw.reframe_swap`` exchanges a split's top and bottom framing; ``bfacw.reframe_reset``
 puts a part back to its default crop.  The logic is ``wand/reframe_apply.py`` (bpy-free); this file
 is its Blender backend (strip duplicates, the Reframe modifier, Follow Subject) and the UI.
@@ -44,8 +44,8 @@ from bpy.types import Menu, Operator, Panel  # pylint: disable=import-error
 from . import reframe, reframe_subjects
 from .strip_file import movie_filepath
 from .shared import icon as safe_icon
-from .wand import icons as wand_icons
 from .wand import reframe_apply as ra
+from .wand import panel_places as places
 from .wand import reframe_entries as re_entries
 from .wand import reframe_inside as ri
 from .wand import reframe_layout as rl
@@ -53,8 +53,9 @@ from .wand import scene as _seq
 from .wand import sequencer as _wand
 from .wand.spec import agent_line, model_line
 
-CATEGORY = "Coworker"
+CATEGORY = places.SIDEBAR_CATEGORY
 PANEL_LABEL = "Reframe"
+SECTION_ICONS = {"Pan and Zoom": "VIEW_PAN", "One picture": "IMAGE_DATA", "Split in two": "SPLIT_HORIZONTAL"}
 SWAP_ICON, RESET_ICON = "ARROW_LEFTRIGHT", "LOOP_BACK"
 INSIDE_KEY = "coworker_inside"          # a part's Frame Inside keys the artist set: {frame - origin: [u, v, zoom]} (#625)
 INSIDE_ICON, KEY_ICON = "VIEW_ZOOM", "KEY_HLT"
@@ -389,7 +390,7 @@ _ITEMS = [(item.id, item.label, item.description, safe_icon(item.fallback), numb
 
 
 class BFACW_OT_reframe_layout(Operator):
-    """Give the selected strips a vertical layout: full frame, blur fill, tracked, or a split into two crops"""
+    """Give the selected strips a vertical layout: Centre Crop, Blur Fill, Follow Subject, or a split into two crops"""
     bl_idname = "bfacw.reframe_layout"
     bl_label = "Reframe Layout"
     bl_options = {'REGISTER', 'UNDO'}
@@ -442,7 +443,7 @@ class BFACW_OT_reframe_reset(Operator):
     bl_idname = "bfacw.reframe_reset"
     bl_label = "Reset Framing"
     bl_description = agent_line("Put the selected strips back to their layout's default framing: a split part to "
-                                "the centre of the picture, a Full Frame strip centred with no keys.")
+                                "the centre of the picture, a Centre Crop strip centred with no keys.")
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -547,39 +548,40 @@ def _draw_inside(layout: Any, context: Any) -> None:
 
 # -- placement -------------------------------------------------------------------------------
 
-def _layout_button(layout: Any, item: rl.Layout, current: str, *, text: str = "", previews: bool = True) -> None:
-    """One layout's button: its icon (Coworker's PNG, else the Blender fallback), pressed when current.  *previews*
-    False: the Blender icon only (see :func:`_draw_buttons`)."""
-    value = wand_icons.icon_id(item.icon) if item.icon and previews else 0
-    kwargs: dict[str, Any] = {"text": text, "depress": current == item.id}
-    if value:
-        op = layout.operator("bfacw.reframe_layout", icon_value=value, **kwargs)
-    else:
-        op = layout.operator("bfacw.reframe_layout", icon=safe_icon(item.fallback), **kwargs)
-    op.layout = item.id
+def _state(context: Any) -> tuple[str, bool, str]:
+    """What the buttons need to know: the active strip's layout (for *pressed*), whether it is a part of a split (Centre
+    Crop, Blur Fill and Reset Framing then work on the layout), and Follow Subject's progress text (``""`` when idle)."""
+    try:
+        running = reframe_subjects.progress() or ""
+    except Exception:  # pylint: disable=broad-exception-caught
+        running = ""
+    return _active_layout(context), _active_part(context)[1] is not None, running
+
+
+def draw_menu(layout: Any, context: Any, where: str) -> None:
+    """Strip > Reframe (``"reframe"``) or Strip > Reframe Layout (``"layout"``), drawn from the one list of entries."""
+    current, split, running = _state(context)
+    re_entries.draw_menu(layout, where, current, split, running)
 
 
 def _draw_buttons(layout: Any, context: Any) -> None:
-    """The sidebar's box: two named columns."""
-    current = _active_layout(context)
+    """The sidebar's box (Blender, Bforartists with its toolshelf tabs off): the same entries as the toolshelf, in titled
+    groups."""
+    current, split, running = _state(context)
     # Bforartists with its toolshelf tabs on draws the Video wand icons (previews) in the toolshelf: previews
     # drawn in the sidebar at the same time leave those blank (measured, #606).  So the sidebar box uses the
     # Blender fallback icons there, and its own PNGs where the toolshelf has none (Blender, tabs off).
-    previews = not getattr(context.space_data, "show_toolshelf_tabs", False)
-    items = {item.id: item for item in rl.LAYOUTS}
-    for title, icon_name, group in (("One picture", "IMAGE_DATA", ("full", "full_blur", "full_tracked")),
-                                    ("Split in two", "SPLIT_HORIZONTAL", ("split_half", "split_top", "split_bottom"))):
-        layout.label(text=title, icon=safe_icon(icon_name))
+    previews = not places.tabs_on(context.space_data)
+    for title, groups in re_entries.SECTIONS:
+        group = [row for row in re_entries.rows("panel", running, groups) if row is not re_entries.SEPARATOR]
+        if not group:
+            continue
+        if title:
+            layout.label(text=title, icon=safe_icon(SECTION_ICONS[title]))
         grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
-        grid.scale_y = 1.5
-        for layout_id in group:
-            _layout_button(grid, items[layout_id], current, text=items[layout_id].short, previews=previews)
-    row = layout.row(align=True)
-    row.scale_y = 1.5
-    _layout_button(row, items["track_all"], current, text="Track All", previews=previews)
-    row = layout.row(align=True)
-    row.operator("bfacw.reframe_swap", text="Swap", icon=safe_icon(SWAP_ICON))
-    row.operator("bfacw.reframe_reset", text="Reset", icon=safe_icon(RESET_ICON))
+        grid.scale_y = 1.5 if len(group) > 1 else 1.2
+        for entry in group:
+            re_entries.draw_entry(grid, entry, current=current, split=split, running=running, previews=previews)
     _draw_inside(layout, context)
 
 
@@ -590,62 +592,100 @@ class BFACW_PT_reframe_sidebar(Panel):
     bl_idname = "BFACW_PT_reframe_sidebar"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "UI"
-    bl_category = CATEGORY
-    bl_order = 1
+    bl_category = places.SIDEBAR_CATEGORY
+    bl_order = places.SIDEBAR_ORDER["reframe"]
 
     @classmethod
     def poll(cls, context: Any) -> bool:
         space = context.space_data
         if not re_entries.shows_in(getattr(space, "view_type", "")):
             return False
-        if not getattr(space, "show_toolshelf_tabs", False):
+        if not places.tabs_on(space):
             return True               # Blender, or Bforartists with its toolshelf tabs off: the buttons live here
         # Bforartists with its toolshelf tabs on: the buttons are in the toolshelf, only once.  The Frame Inside
         # sliders are not buttons and have no place there, so the box stays while a split part is active.
         return _active_part(context)[1] is not None
 
     def draw(self, context: Any) -> None:
-        if getattr(context.space_data, "show_toolshelf_tabs", False):
+        if places.tabs_on(context.space_data):
             _draw_inside(self.layout, context)
             return
         _draw_buttons(self.layout, context)
 
 
 class BFACW_PT_reframe_toolshelf(Panel):
-    """The Reframe buttons in Bforartists' toolshelf, tab Coworker, drawn like the Video panel"""
+    """The Reframe buttons in Bforartists' toolshelf, tab Strip, drawn like the Video panel"""
     bl_label = PANEL_LABEL
     bl_idname = "BFACW_PT_reframe_toolshelf"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "TOOLS"
-    bl_category = CATEGORY
+    bl_category = places.SHELF_CATEGORY
+    bl_order = places.SHELF_ORDER["reframe"]
     bl_options = {"HIDE_BG"}
 
     @classmethod
     def poll(cls, context: Any) -> bool:
         space = context.space_data
-        return (bool(getattr(space, "show_toolshelf_tabs", False))
-                and re_entries.shows_in(getattr(space, "view_type", "")))
+        return places.tabs_on(space) and re_entries.shows_in(getattr(space, "view_type", ""))
 
     def draw(self, context: Any) -> None:
-        re_entries.draw_toolshelf(self.layout, context, _active_layout(context))
+        current, split, running = _state(context)
+        re_entries.draw_toolshelf(self.layout, context, current, None, split, running)
+
+
+def _zoom_to_buttons(context: Any = None) -> list[Any]:
+    from . import reframe_zoom
+    return reframe_zoom.buttons()
+
+
+class BFACW_PT_zoom_to_sidebar(Panel):
+    """Zoom To in the Sequencer's and the Preview's sidebar (Blender; Bforartists with its toolshelf tabs off): the presets of
+    Strip > Reframe > Zoom To as buttons"""
+    bl_label = "Zoom To"
+    bl_idname = "BFACW_PT_zoom_to_sidebar"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = places.SIDEBAR_CATEGORY
+    bl_order = places.SIDEBAR_ORDER["zoom_to"]
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return places.sidebar_poll(context.space_data, re_entries.PREVIEW_VIEWS)
+
+    def draw(self, context: Any) -> None:
+        grid = self.layout.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
+        for button in _zoom_to_buttons(context):
+            if button is not None:
+                button.draw(grid, as_icon=False)
+
+
+class BFACW_PT_zoom_to_toolshelf(Panel):
+    """Zoom To in Bforartists' toolshelf, tab Strip: the presets of Strip > Reframe > Zoom To as buttons"""
+    bl_label = "Zoom To"
+    bl_idname = "BFACW_PT_zoom_to_toolshelf"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "TOOLS"
+    bl_category = places.SHELF_CATEGORY
+    bl_order = places.SHELF_ORDER["zoom_to"]
+    bl_options = {"HIDE_BG"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return places.shelf_poll(context.space_data, re_entries.PREVIEW_VIEWS)
+
+    def draw(self, context: Any) -> None:
+        from . import reframe_zoom
+        reframe_zoom.draw_toolshelf(self.layout, context)
 
 
 class BFACW_MT_reframe_layout(Menu):
+    """Strip > Reframe Layout: the split layouts and Swap, drawn from the one list of entries (#742)"""
     bl_idname = "BFACW_MT_reframe_layout"
     bl_label = "Reframe Layout"
 
     def draw(self, context: Any) -> None:
-        layout = self.layout
-        current = _active_layout(context)
-        for item in rl.LAYOUTS:
-            if not item.ready:
-                continue
-            if item.id == "split_half":
-                layout.separator()
-            _layout_button(layout, item, current, text=item.label)
-        layout.separator()
-        layout.operator("bfacw.reframe_swap", icon=safe_icon(SWAP_ICON))
-        layout.operator("bfacw.reframe_reset", icon=safe_icon(RESET_ICON))
+        draw_menu(self.layout, context, "layout")
 
 
 # -- the agent's tool ------------------------------------------------------------------------
@@ -653,7 +693,8 @@ class BFACW_MT_reframe_layout(Menu):
 _ALIASES = {"half": "split_half", "half_and_half": "split_half", "split": "split_half", "top": "split_top",
             "top_bias": "split_top", "bottom": "split_bottom", "bottom_bias": "split_bottom", "crop": "full",
             "centre": "full", "center": "full", "full_frame": "full", "blur": "full_blur", "blur_fill": "full_blur",
-            "tracked": "full_tracked", "track": "full_tracked"}
+            "tracked": "full_tracked", "track": "full_tracked", "full_frame_blur_fill": "full_blur",
+            "full_frame_tracked": "full_tracked", "follow_subject": "full_tracked", "follow": "full_tracked"}
 
 
 def layout_id(text: Any) -> str:
@@ -759,7 +800,7 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
 
 _CLASSES = (BFACW_OT_reframe_layout, BFACW_OT_reframe_swap, BFACW_OT_reframe_reset, BFACW_OT_reframe_inside_key,
             BFACW_MT_reframe_layout,
-            BFACW_PT_reframe_sidebar)
+            BFACW_PT_reframe_sidebar, BFACW_PT_zoom_to_sidebar)
 _DONE: list[type] = []
 
 
@@ -767,7 +808,7 @@ def register() -> None:
     _register_sliders()
     classes = list(_CLASSES)
     if _wand._has_toolshelf_tabs():                       # pylint: disable=protected-access
-        classes.append(BFACW_PT_reframe_toolshelf)       # Bforartists only: Blender refuses a TOOLS category
+        classes += [BFACW_PT_reframe_toolshelf, BFACW_PT_zoom_to_toolshelf]   # Bforartists only: Blender refuses a TOOLS category
     for cls in classes:
         bpy.utils.register_class(cls)
         _DONE.append(cls)

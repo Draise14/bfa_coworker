@@ -504,14 +504,86 @@ class TestToolArguments(unittest.TestCase):
         self.assertIn("Cannot be combined with ``pan_x``", tool)
 
 
+class _Rec:
+    """A layout stand-in recording the buttons drawn."""
+
+    def __init__(self):
+        self.log = []
+        self.operator_context = ""
+
+    def separator(self):
+        self.log.append(("--",))
+
+    def column(self, align=False):
+        return self
+
+    def operator(self, idname, text="", icon="NONE"):
+        op = types.SimpleNamespace()
+        self.log.append((idname, text, icon, op))
+        return op
+
+
+class TestPresetsAreOneList(unittest.TestCase):
+    """#742: the submenu, the toolshelf panel and the sidebar panel show the same presets."""
+
+    def _rows(self, log):
+        return [(r[1], r[2], getattr(r[3], "region", None), getattr(r[3], "zoom", None), getattr(r[3], "dialog", None))
+                for r in log if r[0] != "--"]
+
+    def test_the_menu_and_the_panel_draw_the_same_presets(self):
+        menu = _Rec()
+        rz.BFACW_MT_reframe_zoom_to.draw(types.SimpleNamespace(layout=menu), None)
+        panel = _Rec()
+        rz.draw_toolshelf(panel, None, types.SimpleNamespace())
+        self.assertEqual(self._rows(menu.log), self._rows(panel.log))
+        self.assertEqual(len(self._rows(menu.log)), 11)
+        self.assertEqual(menu.log[5][0], "--")                    # a separator after each zoom block
+        self.assertEqual([r[0] for r in panel.log].count("--"), 0)     # (the plain column has none)
+
+    def test_the_panel_goes_through_draw_entries_with_its_separator(self):
+        seen = []
+        sep = object()
+        rz.draw_toolshelf(_Rec(), None, types.SimpleNamespace(Separator=sep,
+                                                              draw_entries=lambda lay, ctx, ents: seen.append(ents)))
+        self.assertEqual(seen[0].count(sep), 2)
+        rows = [e for e in seen[0] if e is not sep]
+        self.assertEqual(len(rows), 11)
+        narrow = _Rec()
+        for entry in rows:
+            entry.draw(narrow, as_icon=True)
+        self.assertTrue(all(r[1] == "" for r in narrow.log))
+
+    def test_every_preset_sets_its_region_and_zoom_and_the_dialog_one_opens_the_dialog(self):
+        panel = _Rec()
+        rz.draw_toolshelf(panel, None, types.SimpleNamespace())
+        rows = self._rows(panel.log)
+        self.assertEqual({(r[2], r[3]) for r in rows[:-1]},
+                         {(r_id, z_id) for z_id, *_a in rz.ZOOMS for r_id, *_b in rz.REGIONS})
+        self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
+
+    def test_the_panels_follow_the_reframe_panels_places(self):
+        src = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
+        for name, tail in (("BFACW_PT_zoom_to_sidebar", "places.sidebar_poll(context.space_data, re_entries.PREVIEW_VIEWS)"),
+                           ("BFACW_PT_zoom_to_toolshelf", "places.shelf_poll(context.space_data, re_entries.PREVIEW_VIEWS)")):
+            body = src[src.index("class " + name):]
+            self.assertIn(tail, body[:body.index("def draw(")], name)
+
+
 class TestWhereItIs(unittest.TestCase):
 
     def test_the_menu_entries_all_have_icons_and_only_the_dialog_one_has_dots(self):
+        # #742: the submenu and the Zoom To panels draw the same presets (``preset_rows``)
+        icons = (_ROOT / "tests" / "data" / "blender_icons.txt").read_text(encoding="utf-8").split()
+        rows = [row for row in rz.preset_rows() if row is not None]
+        self.assertEqual(len(rows), 11)
+        for label, _region, _zoom, icon_name in rows:
+            self.assertIn(icon_name, icons, label)
+        self.assertEqual([r[0] for r in rows if r[0].endswith("...")], ["Zoom To..."])
         src = (_ADDON / "reframe_zoom.py").read_text(encoding="utf-8")
         menu = src[src.index("class BFACW_MT_reframe_zoom_to"):src.index("_CLASSES =")]
-        self.assertEqual(len(re.findall(r"layout\.operator\(", menu)), 2)
-        self.assertEqual(len(re.findall(r"icon=icon\(", menu)), 2)
-        self.assertEqual(menu.count("Zoom To..."), 1)
+        self.assertEqual(len(re.findall(r"layout\.operator\(", menu)), 0)       # drawn through the buttons
+        self.assertIn("button.draw(layout, as_icon=False)", menu)
+        self.assertIn("icon=icon(self.icon)", src[src.index("class ZoomButton"):src.index("def buttons")])
 
     def test_every_region_and_zoom_has_a_tooltip_and_a_blender_icon(self):
         icons = (_ROOT / "tests" / "data" / "blender_icons.txt").read_text(encoding="utf-8").split()
@@ -519,9 +591,10 @@ class TestWhereItIs(unittest.TestCase):
             self.assertTrue(label and tip and icon in icons, (ident, icon))
 
     def test_the_reframe_menu_lists_zoom_to_before_reset_framing(self):
-        src = (_ADDON / "reframe.py").read_text(encoding="utf-8")
-        menu = src[src.index("class BFACW_MT_reframe(Menu)"):src.index("_CLASSES = (BFACW_OT_make_vertical")]
-        self.assertLess(menu.index("BFACW_MT_reframe_zoom_to"), menu.index("Reset Framing"))
+        entries = R._import("wand.reframe_entries")
+        ids = [e.id for e in entries.rows("reframe", "x") if e is not entries.SEPARATOR]
+        self.assertLess(ids.index("zoom_to"), ids.index("reset"))
+        self.assertEqual(next(e for e in entries.ENTRIES if e.id == "zoom_to").menu, "BFACW_MT_reframe_zoom_to")
 
     def test_registered_with_reframe(self):
         src = (_ADDON / "reframe.py").read_text(encoding="utf-8")

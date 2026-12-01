@@ -39,6 +39,7 @@ __all__ = (
     "free_channel",
     "is_split_part",
     "layouts_of",
+    "nudge_inside",
     "partners_of",
     "plan_channel",
     "inside_of",
@@ -46,6 +47,7 @@ __all__ = (
     "set_inside",
     "swap_parts",
     "tag_of",
+    "zoom_inside",
 )
 
 from typing import Any, Callable
@@ -701,3 +703,87 @@ def set_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: f
                            ("".join(" ('{:s}' {:s})".format(s["strip"], s["reason"]) for s in skipped[:2]))}
     return {"status": "ok", "changed": done, "skipped": skipped,
             "message": "Framed inside {:d} part{:s}".format(len(done), "" if len(done) == 1 else "s")}
+
+
+# -- Pan, Zoom, Zoom To and Reset Framing on a part (#741) -----------------------------------
+
+_NUDGE_WORDS = {"LEFT": "Panned", "RIGHT": "Panned", "UP": "Panned", "DOWN": "Panned", "ZOOM_IN": "Zoomed", "ZOOM_OUT": "Zoomed"}
+FOLLOW_KEYED = "is keyed to follow a subject: Reset Framing first, then frame it"
+
+
+def _inside_result(word: str, done: list[str], skipped: list[dict]) -> dict[str, Any]:
+    if not done:
+        return {"status": "nothing", "changed": [], "skipped": skipped,
+                "message": "Nothing to frame: select the parts of a split" +
+                           ("".join(" ('{:s}' {:s})".format(s["strip"], s["reason"]) for s in skipped[:2]))}
+    return {"status": "ok", "changed": done, "skipped": skipped,
+            "message": "{:s} inside {:d} part{:s}".format(word, len(done), "" if len(done) == 1 else "s")}
+
+
+def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, action: str,
+                 step: float = 0.1) -> dict[str, Any]:
+    """Strip > Reframe > Pan / Zoom on split parts: one step of *action* (``LEFT`` .. ``ZOOM_OUT``) of the Frame Inside values
+    of each part named, the strip itself (its partner is not touched).  The step is the plain strip's: a share of the room
+    the picture leaves (pan), a factor of ``1 + step`` (zoom).  A part with Frame Inside keys: a pan keys the current frame
+    (the anchor is added or replaced), a zoom rescales every key and adds none.  A part keyed by Follow Subject or Track
+    All is refused: Reset Framing first."""
+    found = _by_name(strips)
+    done: list[str] = []
+    skipped: list[dict] = []
+    frame = int(backend.current_frame(scene))
+    for name in [str(n) for n in names]:
+        strip = found.get(name)
+        if strip is None:
+            skipped.append({"strip": name, "reason": "no strip of that name here"})
+            continue
+        why = _problem(strip)
+        if why:
+            skipped.append({"strip": name, "reason": why})
+            continue
+        try:
+            layout_id, index, rect, sw, sh = _inside_context(strip, backend, scene)
+            fw, fh = backend.canvas_size(scene)
+            anchors = dict(backend.anchors(strip))
+            if backend.has_keys(scene, strip) and not anchors:
+                raise LayoutError(FOLLOW_KEYED)
+            now = ri.inside_from_framing(_framing(strip, layout_id, index, sw, sh, fw, fh), rect, sw, sh)
+            wanted = ri.nudged(now, action, float(step))
+            if anchors and action in ("ZOOM_IN", "ZOOM_OUT"):
+                anchors = ri.zoom_anchors(anchors, action, float(step), rect, sw, sh)
+                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
+            elif anchors:
+                framing = ri.framing_from_inside(wanted, rect, sw, sh)
+                anchors[frame] = (framing.u, framing.v, framing.zoom)
+                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
+            else:
+                _show(strip, layout_id, index, ri.framing_from_inside(wanted, rect, sw, sh), sw, sh, fw, fh)
+        except (LayoutError, ValueError) as ex:
+            skipped.append({"strip": name, "reason": str(ex)})
+            continue
+        done.append(name)
+    return _inside_result(_NUDGE_WORDS.get(action, "Framed"), done, skipped)
+
+
+def zoom_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float, y: float,
+                zoom: float) -> dict[str, Any]:
+    """Zoom To on split parts: the region (*x*, *y* as Frame Inside's: -1 .. 1, a corner is +-1 +-1) at *zoom* inside each
+    part named, the way Zoom To frames a plain strip: whatever keys the part had go, the framing is the preset's.  Static
+    only (no Punch In)."""
+    found = _by_name(strips)
+    done: list[str] = []
+    skipped: list[dict] = []
+    for name in [str(n) for n in names]:
+        strip = found.get(name)
+        why = "no strip of that name here" if strip is None else _problem(strip)
+        if why:
+            skipped.append({"strip": name, "reason": why})
+            continue
+        try:
+            _inside_context(strip, backend, scene)
+        except LayoutError as ex:
+            skipped.append({"strip": name, "reason": str(ex)})
+            continue
+        backend.clear_keys(scene, strip)
+        set_inside(scene, strips, [name], backend, x=x, y=y, zoom=zoom)
+        done.append(name)
+    return _inside_result("Zoomed", done, skipped)

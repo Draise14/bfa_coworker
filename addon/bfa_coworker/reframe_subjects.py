@@ -16,6 +16,8 @@ worker is done a timer applies the result on the main thread:
 * two subjects apart (or ``layout="split"``): the strip becomes a *Track All* split (``reframe_layouts``:
   two ordinary strips of the same footage, top and bottom) and each part is keyed to its own subject:
   scale, offset and crop, so each part shows its subject at its usual size;
+* a selected part of a Half and Half or bias split (#741): that part alone is keyed to the main subject (Frame Inside's
+  framing, the other part untouched);
 * nothing found: the shot keeps its centre crop and the message says so.
 
 A face camera (a small picture in a corner that changes a little all the time, seen in a third picture a second later, #732) is
@@ -79,6 +81,7 @@ class _Job:
     def __init__(self, name: str, fps: float) -> None:
         self.name = name
         self.fps = fps
+        self.part = False                                    # a part of a Half and Half / bias split: one crop of its own (#741)
         self.moments: list[tuple[int, Any, Any, str]] = []   # (frame, grid, later grid, png of the frame)
         self.slow: dict[int, Any] = {}                       # frame -> grid about SLOW_S later (only the camera finder uses it)
 
@@ -91,6 +94,12 @@ def last_result() -> dict[str, Any]:
 def take_ready(name: str) -> Any:
     """The analysis waiting for strip *name*'s split (taken once), else ``None``."""
     return _READY.pop(name, None)
+
+
+def _is_fixed_part(strip: Any) -> bool:
+    """A part of Half and Half, Top Bias or Bottom Bias (not Track All's, which Follow Subject keys as a split)."""
+    tag = ra.tag_of(strip)
+    return tag is not None and tag["layout"] != "track_all" and bool(rl.layout(tag["layout"]).parts[1:])
 
 
 # -- pictures -------------------------------------------------------------------------------------
@@ -153,6 +162,7 @@ def _moments(strip: Any, scene: Any, outdir: str, count: int) -> _Job:
     wanted = sorted(set(frames) | set(later) | {x for x in slow if x is not None})
     rendered = dict(reframe.render_samples(strip, wanted, outdir))
     job = _Job(strip.name, fps)
+    job.part = _is_fixed_part(strip)
     for f, g, x in zip(frames, later, slow):
         if f in rendered and g in rendered:
             job.moments.append((f, _grid(rendered[f]), _grid(rendered[g]), rendered[f]))
@@ -186,7 +196,7 @@ def _work(jobs: list[_Job], follow: str, layout: str, ask: Any, state: dict[str,
                         state["faces_lost"] = str(ex) or ex.__class__.__name__
                 samples.append(sf.Sample(frame, grid, later, tuple(faces), tuple(people), job.slow.get(frame)))
                 state["done"] += 1
-            out[job.name] = sf.analyse(samples, job.fps, layout, _KINDS.get(follow))
+            out[job.name] = sf.analyse(samples, job.fps, "single" if job.part else layout, _KINDS.get(follow))
         state["results"] = out
     except Exception as ex:  # pylint: disable=broad-exception-caught
         state["error"] = str(ex)
@@ -307,14 +317,15 @@ def _begin() -> None:
 
 
 def _targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[str]]:
-    """Strips Follow Subject can work on: a Make Vertical centre crop, or a part of a Track All split (the top one).
-    The other splits (half, top or bottom bias) keep their fixed crops and are skipped with the reason."""
+    """Strips Follow Subject can work on: a Make Vertical centre crop, a part of a Track All split (the top one: the run
+    keys both) or a part of the other splits (half, top or bias: that part alone, #741)."""
     ok, skipped = [], []
     level = list(scene.sequence_editor.strips_all) if scene.sequence_editor else []
     for s in strips:
         tag = ra.tag_of(s)
-        if tag is not None and tag["layout"] != "track_all" and rl.layout(tag["layout"]).parts[1:]:
-            skipped.append("{:s} (a {:s} split has fixed crops: use Track All)".format(s.name, rl.layout(tag["layout"]).short))
+        if _is_fixed_part(s):
+            if s not in ok:
+                ok.append(s)
             continue
         if tag is not None and tag["layout"] == "track_all":
             base = s if tag["part"] == 0 else ra.find_partner(level, s)
@@ -344,8 +355,8 @@ def clear_strip_keys(scene: Any, strip: Any) -> int:
 
 
 def _key_part(scene: Any, strip: Any, index: int, tracks: list, fps: float, sw: int, sh: int,
-              fw: int, fh: int) -> int:
-    rect = rl.part_rects("track_all", fw, fh)[index]
+              fw: int, fh: int, layout_id: str = "track_all") -> int:
+    rect = rl.part_rects(layout_id, fw, fh)[index]
     keys, zoom = sf.part_framing(tracks, rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps)
     clear_strip_keys(scene, strip)
     if not keys:
@@ -383,6 +394,25 @@ def apply_split(scene: Any, base_name: str, analysis: Any) -> str:
     return split_status(base_name, analysis, second, top_keys, bottom_keys)
 
 
+def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any) -> str:
+    """Key *strip*, a part of Half and Half or a bias split, to follow the main subject (#741): the part's own Frame Inside
+    framing, the way Track All keys its top part; the other part is untouched.  The status text."""
+    if not analysis.primary:
+        return "{:s}: no subject found, the part keeps its framing".format(strip.name)
+    from . import reframe_layouts
+    backend = reframe_layouts.BlenderBackend(scene)
+    try:
+        sw, sh = backend.source_size(strip)
+    except ra.LayoutError as ex:
+        return "{:s}: {!s}".format(strip.name, ex)
+    fw, fh = backend.canvas_size(scene)
+    fps = scene.render.fps / (scene.render.fps_base or 1.0)
+    backend.clear_keys(scene, strip)                                # its Frame Inside keys go with the old framing
+    keys = _key_part(scene, strip, tag["part"], list(analysis.primary), fps, sw, sh, fw, fh, tag["layout"])
+    return "{:s}: this part follows the {:s} ({:d} keys); the other part is untouched. Reset Framing gives it back".format(
+        strip.name, analysis.primary[0].kind, keys)
+
+
 def split_status(base_name: str, analysis: Any, second: list, top_keys: int, bottom_keys: int) -> str:
     """The status text of a keyed split: what each part follows, or which of the two was not found (#732)."""
     if not second:
@@ -418,9 +448,8 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
         if strip is None:
             continue
         tagged = ra.tag_of(strip)
-        if tagged is not None and tagged["layout"] != "track_all" and rl.layout(tagged["layout"]).parts[1:]:
-            lines.append("{:s}: a {:s} split has fixed crops, left alone (use Track All)".format(
-                name, rl.layout(tagged["layout"]).short))
+        if _is_fixed_part(strip):
+            lines.append(follow_part(scene, strip, tagged, analysis))
             continue
         in_split = tagged is not None and tagged["layout"] == "track_all"
         if not analysis.primary:

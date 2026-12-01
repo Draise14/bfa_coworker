@@ -878,9 +878,11 @@ class TestOtherEntries(unittest.TestCase):
         make = text[text.index("def make_vertical"):text.index("# -- Nudge / mode / reset")]
         self.assertIn("left_alone", make)
         self.assertIn("_layouts.is_split_part(s)", make)
+        # #741: the operator hands a part to apply_reframe (Frame Inside) instead of refusing it; the refusals are
+        # per strip (test_reframe_part_741)
         operator = text[text.index("class BFACW_OT_reframe(Operator)"):text.index("class BFACW_OT_reframe_follow_subject")]
         self.assertIn("is_split_part", operator)
-        self.assertIn("part of a split", operator)
+        self.assertIn("apply_reframe(scene, s, self.action, self.step)", operator)
 
     def test_the_tag_cleared_before_the_modifier_is_made(self):
         # reframe_strip refuses a tagged part, so a layout change clears the tag first.

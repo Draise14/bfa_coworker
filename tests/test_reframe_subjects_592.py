@@ -75,17 +75,21 @@ def analysis(primary=True, secondary=False, layout="single"):
 
 
 class TestTargets(unittest.TestCase):
-    def test_a_bias_split_is_skipped_with_the_reason(self):
-        s = Strip("A", "split_top", 0, "B")
+    def test_a_part_of_a_bias_split_is_a_target_on_its_own(self):
+        # #741: the selected part is followed, not its partner
+        s = Strip("A", "split_top", 1, "B")
         ok, why = rs._targets(scene_of(s), [s])
-        self.assertEqual(ok, [])
-        self.assertEqual(len(why), 1)
-        self.assertIn("Track All", why[0])
+        self.assertEqual(ok, [s])
+        self.assertEqual(why, [])
 
     def test_half_and_bottom_splits_too(self):
         for lid in ("split_half", "split_bottom"):
             s = Strip("A", lid, 0, "B")
-            self.assertEqual(rs._targets(scene_of(s), [s])[0], [])
+            self.assertEqual(rs._targets(scene_of(s), [s])[0], [s])
+
+    def test_two_parts_selected_are_two_targets(self):
+        a, b = Strip("A", "split_half", 0, "B"), Strip("B", "split_half", 1, "A")
+        self.assertEqual(rs._targets(scene_of(a, b), [a, b])[0], [a, b])
 
     def test_a_track_all_part_is_a_target(self):
         s = Strip("A", "track_all", 0, "B")
@@ -109,11 +113,45 @@ class TestRouting(unittest.TestCase):
             lines = rs.apply_results(scene_of(strip), {"A": result}, layout)
         return lines, split, single
 
-    def test_a_top_bias_split_is_left_alone(self):
-        lines, split, single = self.run_apply(Strip("A", "split_top", 0, "B"), analysis(secondary=True, layout="split"))
+    def test_a_part_of_a_top_bias_split_follows_the_main_subject_on_its_own(self):
+        # #741: one crop of the part, the second subject and the Track All build are not used
+        strip = Strip("A", "split_top", 1, "B")
+        with mock.patch.object(rs, "follow_part", return_value="part keyed") as part:
+            lines, split, single = self.run_apply(strip, analysis(secondary=True, layout="split"))
+        part.assert_called_once()
+        self.assertEqual(part.call_args[0][1:3], (strip, strip.get(ra.TAG)))
         split.assert_not_called()
         single.assert_not_called()
-        self.assertIn("fixed crops", lines[0])
+        self.assertEqual(lines, ["part keyed"])
+
+    def test_the_analysis_of_a_part_is_always_one_crop(self):
+        self.assertTrue(rs._is_fixed_part(Strip("A", "split_half", 0, "B")))
+        self.assertFalse(rs._is_fixed_part(Strip("A", "track_all", 0, "B")))
+        self.assertFalse(rs._is_fixed_part(Strip("A")))
+
+    def test_follow_part_keys_that_part_with_its_layouts_rectangle(self):
+        strip = Strip("A", "split_bottom", 1, "B")
+        backend = mock.MagicMock()
+        backend.source_size.return_value = (1920, 1080)
+        backend.canvas_size.return_value = (1080, 1920)
+        self.fake_layouts.BlenderBackend = lambda scene: backend
+        scene = SimpleNamespace(render=SimpleNamespace(fps=25, fps_base=1.0))
+        with mock.patch.object(rs, "_key_part", return_value=7) as key:
+            text = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis())
+        args = key.call_args[0]
+        self.assertEqual((args[1], args[2]), (strip, 1))                    # the part's own index
+        self.assertEqual(args[-1], "split_bottom")                          # the layout's rectangle, not Track All's
+        backend.clear_keys.assert_called_once()                             # its Frame Inside keys go first
+        self.assertIn("this part follows the face", text)
+        self.assertIn("7 keys", text)
+        self.assertIn("other part is untouched", text)
+
+    def test_follow_part_without_a_subject_keeps_the_framing(self):
+        strip = Strip("A", "split_half", 0, "B")
+        with mock.patch.object(rs, "_key_part") as key:
+            text = rs.follow_part(scene_of(strip), strip, strip.get(ra.TAG), analysis(primary=False))
+        key.assert_not_called()
+        self.assertIn("no subject found", text)
 
     def test_a_track_all_part_is_keyed_as_a_split(self):
         lines, split, single = self.run_apply(Strip("A", "track_all", 0, "B"), analysis())

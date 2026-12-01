@@ -34,6 +34,8 @@ __all__ = (
     "bake",
     "framing_from_inside",
     "inside_from_framing",
+    "nudged",
+    "zoom_anchors",
 )
 
 from typing import NamedTuple
@@ -78,6 +80,37 @@ def inside_from_framing(framing: rl.Framing, rect: rl.Rect, sw: int, sh: int) ->
     x = _clamp((float(framing.u) - 0.5) / room_u, -1.0, 1.0) if room_u > 1e-9 else 0.0
     y = _clamp((float(framing.v) - 0.5) / room_v, -1.0, 1.0) if room_v > 1e-9 else 0.0
     return Inside(x, y, zoom)
+
+
+def nudged(now: Inside, action: str, step: float) -> Inside:
+    """*now* after one Pan / Zoom step of Reframe (#741): the same steps as on a plain strip.  A pan moves *step* of the room
+    the picture leaves (``LEFT`` / ``DOWN`` negative), a zoom multiplies by ``1 + step`` (or divides); the limits are the
+    sliders' (-1 .. 1, 1 .. ``MAX_ZOOM``).  ``ValueError`` for another action."""
+    x, y, zoom = float(now.x), float(now.y), float(now.zoom)
+    if action in ("LEFT", "RIGHT"):
+        x = _clamp(x + (step if action == "RIGHT" else -step), -1.0, 1.0)
+    elif action in ("UP", "DOWN"):
+        y = _clamp(y + (step if action == "UP" else -step), -1.0, 1.0)
+    elif action in ("ZOOM_IN", "ZOOM_OUT"):
+        zoom = _clamp(zoom * ((1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step)), 1.0, MAX_ZOOM)
+    else:
+        raise ValueError("not a pan or zoom action: {!r}".format(action))
+    return Inside(x, y, zoom)
+
+
+def zoom_anchors(anchors: dict[int, tuple[float, float, float]], action: str, step: float, rect: rl.Rect, sw: int,
+                 sh: int) -> dict[int, tuple[float, float, float]]:
+    """The artist's keyed *anchors* after a zoom step: every key zooms, none is added (as a keyed plain strip's zoom rescales
+    its keys and adds no key).  Each key keeps the point of the picture it looks at, moved in only as far as the new zoom
+    needs to stay inside the picture."""
+    out: dict[int, tuple[float, float, float]] = {}
+    for frame, (u, v, zoom) in anchors.items():
+        was = inside_from_framing(rl.Framing(float(u), float(v), float(zoom)), rect, sw, sh)
+        target = nudged(Inside(0.0, 0.0, was.zoom), action, step).zoom
+        now = inside_from_framing(rl.Framing(float(u), float(v), target), rect, sw, sh)
+        framing = framing_from_inside(now, rect, sw, sh)
+        out[frame] = (framing.u, framing.v, framing.zoom)
+    return out
 
 
 def bake(anchors: dict[int, tuple[float, float, float]]) -> list[tuple[int, rl.Framing]]:

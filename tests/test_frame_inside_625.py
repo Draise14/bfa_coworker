@@ -148,9 +148,10 @@ class TestBake(unittest.TestCase):
         out = ri.bake({50: (0.7, 0.5, 1.5), 1: (0.7, 0.5, 1.5)})
         self.assertEqual([f for f, _ in out], [1, 50])
 
-    def test_a_pan_at_one_zoom_keys_every_frame(self):
+    def test_a_pan_at_one_zoom_is_the_two_anchor_keys(self):
+        # #741: a keyed part has a pixel of margin, so a straight line between two keys of one zoom stays covered
         out = ri.bake({50: (0.7, 0.5, 1.5), 1: (0.3, 0.5, 1.5)})
-        self.assertEqual([f for f, _ in out], list(range(1, 51)))
+        self.assertEqual([f for f, _ in out], [1, 50])
 
     def test_a_zoom_move_keys_every_frame_between(self):
         out = ri.bake({1: (0.3, 0.5, 1.0), 11: (0.7, 0.5, 3.0), 21: (0.7, 0.5, 3.0)})
@@ -186,26 +187,28 @@ class TestBake(unittest.TestCase):
         self.assertEqual(len(baked), 21)
         self.assertLess(self._worst_gap(baked, rect, 1920, 1080), 0.5)
 
-    def test_a_pan_at_one_zoom_stays_covered_with_the_crop_rounded(self):
+    def test_a_pan_at_one_zoom_stays_covered_with_the_crop_rounded_by_the_margin(self):
         for layout_id in SPLITS:
             for zoom in (1.0, 2.0, 4.0):
                 for index, rect in enumerate(rl.part_rects(layout_id, 1080, 1920)):
-                    rows = ri.bake({1: (0.2, 0.2, zoom), 40: (0.8, 0.8, zoom)})
-                    keys = [(f, fr) for f, fr in rows]
+                    keys = ri.bake({1: (0.2, 0.2, zoom), 40: (0.8, 0.8, zoom)})
+                    self.assertEqual([f for f, _fr in keys], [1, 40])
+                    parts = [(f, rl.part_for(index, rect, 1920, 1080, 1080, 1920, fr, margin=True)) for f, fr in keys]
                     worst = 0.0
-                    for (f0, _a), (f1, _b) in zip(keys, keys[1:]):                 # every frame is keyed: no line between
-                        self.assertEqual(f1 - f0, 1)
-                    for _f, fr in keys:
-                        part = rl.part_for(index, rect, 1920, 1080, 1080, 1920, fr)
-                        part = rl.Part(index, rect, part.scale, part.offset, tuple(round(c) for c in part.crop), rl.DEFAULT_FRAMING)
+                    for frame in range(1, 41):
+                        t = (frame - 1) / 39.0
+                        p0, p1 = parts[0][1], parts[1][1]
+                        part = rl.Part(index, rect, p0.scale + (p1.scale - p0.scale) * t,
+                                       tuple(a + (b - a) * t for a, b in zip(p0.offset, p1.offset)),
+                                       tuple(round(a + (b - a) * t) for a, b in zip(p0.crop, p1.crop)), rl.DEFAULT_FRAMING)
                         vis = rl.visible_rect(part, 1920, 1080, 1080, 1920)
                         worst = max(worst, vis[0] - rect[0], vis[1] - rect[1], rect[2] - vis[2], rect[3] - vis[3])
-                    self.assertLess(worst, 0.5, (layout_id, zoom, index))
+                    self.assertLess(worst, 1e-6, (layout_id, zoom, index))
 
-    def test_two_keys_of_a_same_zoom_pan_leave_a_gap_with_the_crop_rounded(self):
+    def test_two_keys_of_a_same_zoom_pan_leave_a_gap_with_the_crop_rounded_and_no_margin(self):
         rect = rl.part_rects("split_half", 1080, 1920)[0]
         a, b = (1, rl.Framing(0.2, 0.2, 4.0)), (40, rl.Framing(0.8, 0.8, 4.0))
-        self.assertGreater(self._worst_gap([a, b], rect, 1920, 1080), 0.5)        # why a pan is keyed every frame
+        self.assertGreater(self._worst_gap([a, b], rect, 1920, 1080), 0.5)        # why a keyed part has a margin
 
 
 class TestSetInside(unittest.TestCase):
@@ -262,7 +265,7 @@ class TestSetInside(unittest.TestCase):
         top.keys = {1: None}                                     # keyed by Track All: no anchors
         out = ra.set_inside(None, strips, ["clip"], backend, x=1.0)
         self.assertEqual(out["status"], "nothing")
-        self.assertIn("Track All", out["skipped"][0]["reason"])
+        self.assertIn(ra.FOLLOW_KEYED, out["skipped"][0]["reason"])
 
     def test_key_makes_the_first_key_at_the_current_frame(self):
         strips, top, _b, backend = _split()

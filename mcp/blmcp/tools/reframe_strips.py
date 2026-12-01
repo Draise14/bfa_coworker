@@ -72,8 +72,8 @@ def register(mcp: FastMCP) -> None:
                 part that already has keys is keyed by any pan or zoom you set.
             zoom_to: Zoom each strip into a region of its picture (Zoom To), after the layout: ``centre``,
                 ``top_left``, ``top_right``, ``bottom_left`` or ``bottom_right``, by the factor ``zoom``. The shot
-                stays covered (no black edges). Empty: no zoom. Reset Framing undoes it. A split's parts and strips
-                that follow a subject are skipped (``skipped`` says why). Cannot be combined with ``pan_x``,
+                stays covered (no black edges). Empty: no zoom. Reset Framing undoes it. On a split's part it zooms
+                inside that part (no ``punch_in``); strips that follow a subject are skipped (``skipped`` says why). Cannot be combined with ``pan_x``,
                 ``pan_y`` or ``key`` (those frame the picture inside a split's part): the call is refused.
             punch_in: With ``zoom_to``: key the zoom over each strip's range instead of setting it: it eases in,
                 holds and eases out to the framing the strip had (for tutorials).

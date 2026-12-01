@@ -318,6 +318,12 @@ class BlenderBackend(ra.Backend):
         if parts:                                                  # the strip shows the framing of the current frame
             ra.set_part(strip, min(parts, key=lambda row: abs(row[0] - scene.frame_current))[1])
 
+    def set_active(self, scene: Any, strip: Any) -> None:
+        try:
+            scene.sequence_editor.active_strip = strip
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+
     def current_frame(self, scene: Any) -> int:
         return int(scene.frame_current)
 

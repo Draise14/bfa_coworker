@@ -36,6 +36,9 @@ possible; vertical output only for now.
 5. **Section headers** (a `label` that names a group of controls) carry an icon, and say what
    the group is for, not only what it is (`Style: how the captions look`). A label that only
    continues the line above it (a second line of a message) has none.
+   A **panel's own header** carries no icon: the Coworker Chat panel (a GPU panel) is the only
+   exception. Operator buttons are drawn in one place: the left toolshelf where it has tabs,
+   else the sidebar (section 4).
 6. **Destructive** buttons are never the default of a dialog, never first, and always one undo.
 
 ## 3. The tooltip
@@ -63,7 +66,7 @@ toolshelf's blank (measured, #606): the sidebar then uses the Blender fallback i
 |---|---|---|
 | Transcript panel (Text Editor sidebar) | `Wands` header with no icon; Remove Filler Words and Remove Silences above Make Captions | Header with the wand icon; Make Captions first, the two removals last |
 | Reframe menu | `Reset Framing` in the middle, Follow Subject last | Reset Framing last, after a divider |
-| Reframe sidebar box | `One picture` / `Split in two` headers without icons | Headers with icons |
+| Reframe sidebar box | `One picture` / `Split in two` headers without icons | Headers with icons (the panel header itself has none) |
 | Reframe and Make Vertical drop-downs (resolution, mode, action, layout) | Entries without icons | Every entry has an icon |
 
 Captions already followed the rules (icons on every style, animation, easing, speed, position,

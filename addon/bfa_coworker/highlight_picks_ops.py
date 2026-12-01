@@ -145,7 +145,8 @@ def check(scene: Any) -> tuple[dict[str, int] | None, str]:
         return None, "Couldn't read the edit: {!s}".format(ex)
     if not got["sentences"]:
         return None, "No speech to place the picks in: " + " ".join(got["report"]["messages"])
-    counts = hp.place_all(store, got["sentences"], _wand._fps(scene))      # pylint: disable=protected-access
+    counts = hp.place_all(store, got["sentences"], _wand._fps(scene),      # pylint: disable=protected-access
+                          got.get("revisions"))
     store["found"] = dict(store["found"], edit=edit_signature(scene))
     if store["markers_on"]:
         sync_markers(scene, store)
@@ -270,7 +271,7 @@ def _job_tick() -> float | None:
         # a search the agent started has no step of its own while its chat turn is open (the turn's step holds the picks)
         if _JOB["source"] == "panel" or not coworker_api.any_turn_open():
             _wand._push_undo("Find Highlights")      # pylint: disable=protected-access
-        notes = " ".join(out["report"].get("messages") or [])
+        notes = " ".join(list(out["report"].get("messages") or []) + list(box.get("notes") or []))
         _JOB.update(report=out["report"], message=(hp.summary(store, _wand._fps(scene), scene.frame_start).splitlines()[0] + " " + notes).strip(),   # pylint: disable=protected-access
                     level="ok" if found else "warn", summary=hp.summary(store, _wand._fps(scene), scene.frame_start))   # pylint: disable=protected-access
         _PROGRESS.finish(("stopped after {elapsed}: " if stopped else "done in {elapsed}: ")
@@ -330,7 +331,8 @@ def start_search(scene: Any, seconds: Any, kind: str, count: int, source: str = 
         raise SearchError(str(ex), ex.kind) from ex
     # the edit's signature belongs to the sentences read now, not to the edit as it is when the search ends
     box: dict[str, Any] = {"sentences": got["sentences"], "seconds": seconds, "kind": kind,
-                           "count": count, "edit": edit_signature(scene)}
+                           "count": count, "edit": edit_signature(scene),
+                           "notes": [m for m in got["report"]["messages"] if m.startswith("Not transcribed")]}
     opts = {"fps": _wand._fps(scene), "kind": kind, "seconds": float(seconds),      # pylint: disable=protected-access
             "count": int(count), "context": scene_reader_ops.context_tokens()}
     stop = threading.Event()
@@ -663,6 +665,7 @@ class BFACW_OT_highlights_markers(Operator):
 
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The Find dialog: options in boxes with a header each, then where the transcript text goes."""
+    _note_untranscribed(layout, 56)
     box = layout.box()
     box.label(text="Length: the longest a short may be", icon=safe_icon("TIME"))
     box.prop(op, "seconds", expand=True)
@@ -676,6 +679,13 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box = layout.box()
     box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind == "local" else "WORLD"))
     _wrapped(box, text, 56)
+
+
+def _note_untranscribed(layout: Any, width: int) -> None:
+    """Strips of the edit whose part is not transcribed (#739): the one sentence every reader of the edit says."""
+    text = scene_reader_ops.not_transcribed_text(_seq.sequencer_scene(bpy.context) or bpy.context.scene)
+    if text:
+        _wrapped(layout, text, width, "ERROR")
 
 
 def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE", lines: int = 0) -> None:
@@ -726,6 +736,7 @@ def _draw_panel(layout: Any, context: Any) -> None:
     main = layout.row()
     main.scale_y = 1.4
     main.operator("bfacw.highlights_find", icon=safe_icon("VIEWZOOM"))
+    _note_untranscribed(layout, width)
     if _JOB["running"]:
         # the same line as the status bar (#694), wrapped so its number is never cut off; Stop under it
         _wrapped(layout, _PROGRESS.line() or _JOB["progress"] or "Searching...", width, "SORTTIME", lines=3)

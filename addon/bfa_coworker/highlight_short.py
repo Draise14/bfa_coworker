@@ -369,6 +369,7 @@ def build(scene: Any, pick: dict[str, Any], steps: dict[str, bool], window: Any 
     if ops.edit_signature(scene) != before:
         lines.append("Warning: the long edit's strips changed while the short was made. Press Ctrl+Z.")
     _show(window, scene, short)
+    lines = lines + [m for m in (got.get("report") or {}).get("messages", []) if m.startswith("Not transcribed")]
     return {"scene": short, "first": first, "last": last, "lines": lines}
 
 

@@ -10,7 +10,7 @@ menu, next to Remove Silences), its dialog, and **Remove Levelling** (its own en
 
 It is a wand (``_misc/wand_panel_rules.md``): the options are in its dialog, in boxes with a header each, with two
 lines worked out before anything is applied ("Whole strip: +19 dB to reach Podcast (-16). Room noise comes up by the
-same." and "Sentence by sentence: 312 sentences evened out, 14 held at the limit, 4 limited by a peak."); one report
+same." and "Sentence by sentence: 312 sentences evened out, 14 held at the limit, 4 held back by the headroom ..."); one report
 line says what it did; one undo step.
 
 Reading a long sound takes a while, so the wand reads it in a small modal operator first
@@ -49,7 +49,6 @@ SCOPES = (("SELECTED", "Selected Strips", "Level the selected sound strips (a se
            "RESTRICT_SELECT_OFF", 0),
           ("EDIT", "Whole Edit", "Level every sound strip of the edit", "SEQUENCE", 1))
 _TARGET_ICONS = {"VIDEO": "FILE_MOVIE", "PODCAST": "SPEAKER", "QUIET": "PLAY_SOUND"}
-_HEADROOM_ICONS = {"STANDARD": "SOUND", "SAFE": "CHECKMARK", "EXTRA": "LOCKED"}
 # What the dialog starts from, and what "Reset to Defaults" puts back (the scope follows the selection, so it is not here).
 DEFAULTS = {"target": "PODCAST", "strength": 100.0, "max_change": lp.MAX_CHANGE_DB, "raise_whole": True, "headroom": "STANDARD"}
 _STATE: dict[str, Any] = {"prepared": None, "key": None, "computed": None, "settings": None, "quiet": False,
@@ -58,7 +57,7 @@ _STATE: dict[str, Any] = {"prepared": None, "key": None, "computed": None, "sett
 
 def _clear_state(*_args: Any) -> None:
     """Forget what was read for the dialog (a file was loaded, an undo or redo happened: its strips may be gone)."""
-    _STATE.update(prepared=None, key=None, computed=None, settings=None, reading=False, pending=0.0)
+    _STATE.update(prepared=None, key=None, computed=None, settings=None, reading=False, pending=0.0, dialog_scope=None)
 
 
 # -- what to level -------------------------------------------------------------------------------------
@@ -137,7 +136,7 @@ def _target_db(ident: str) -> float:
 
 
 def _headroom_items() -> list[tuple]:
-    return [(ident, "{:s} ({:g} dB)".format(label, value), tip, _HEADROOM_ICONS[ident], n)
+    return [(ident, "{:s} ({:g} dB)".format(label, value), tip, "", n)           # no icons: three of a kind would read as chosen / locked
             for n, (ident, label, value, tip) in enumerate(lp.HEADROOMS)]
 
 
@@ -171,8 +170,16 @@ def _recall_into(op: Any, scene: Any) -> None:
     """Open with the settings the scene remembers (the last run in this file): the session's own memory covers a scene
     that has none yet."""
     for name, value in level.recall(scene).items():
-        if name in DEFAULTS and _valid(name, value):
+        if name in DEFAULTS and _valid(name, value) and not _given(op, name):
             setattr(op, name, value)
+
+
+def _given(op: Any, name: str) -> bool:
+    """Was option *name* passed by the caller (``bpy.ops.bfacw.level_voice(headroom='SAFE')``)?  Those are kept."""
+    try:
+        return bool(op.properties.is_property_set(name))
+    except (AttributeError, TypeError, ReferenceError):
+        return False
 
 
 def _reset_defaults(self: Any, _context: Any) -> None:
@@ -203,14 +210,15 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box = layout.box()
     box.label(text="Headroom: how far under full scale", icon=safe_icon("SOUND"))
     box.prop(op, "headroom", expand=True)
-    _wrapped(box, "The Sequencer's waveform adds both channels, so it shows red up to 6 dB before the sound really "
-                  "clips.", 52)
+    prepared = _STATE["prepared"]
+    if prepared is not None and any(i.get("stereo") and not i.get("summed") for i in prepared.items):
+        _wrapped(box, "A stereo strip's waveform can show red up to 6 dB before the mix clips.", 52)
     box = layout.box()
     box.label(text="How far: sentence against sentence", icon=safe_icon("SORTSIZE"))
     box.prop(op, "strength")
     box.prop(op, "max_change")
     layout.prop(op, "reset_defaults", toggle=True)
-    prepared = _STATE["prepared"]
+    _STATE["dialog_scope"] = op.scope
     box = layout.box()
     if prepared is None:
         if _STATE["pending"] > 0:
@@ -229,9 +237,11 @@ def _draw_dialog(layout: Any, op: Any) -> None:
         if stats["measured"] and stats["at_limit"] >= 0.2 * stats["measured"] and stats["at_limit"] >= 2:
             _wrapped(box, "Many sentences are held at the limit: raise Largest Change to even them out more (the room "
                           "noise of the quiet ones comes up with them).", 52)
-        if stats["measured"] and stats["limited_peak"] >= 0.2 * stats["measured"] and stats["limited_peak"] >= 2:
+        stopped = stats["limited_peak"] + stats.get("over_headroom", 0)
+        if stats["measured"] and stopped >= 0.2 * stats["measured"] and stopped >= 2:
+            smaller = " or a smaller Headroom" if stats.get("headroom", 1.0) > lp.DEFAULT_HEADROOM_DB else ""
             _wrapped(box, "Loud peaks stop many sentences short of the target (the Sequencer has no limiter): the "
-                          "strip will read lower than the target. Choose Quiet or a smaller Headroom, or accept the lower level.", 52)
+                          "strip will read lower than the target. Choose Quiet{:s}, or accept the lower level.".format(smaller), 52)
         box.label(text="{:d} volume key{:s} on {:d} strip{:s}".format(
             stats["keys"], "" if stats["keys"] == 1 else "s", len(prepared.items),
             "" if len(prepared.items) == 1 else "s"), icon=safe_icon("KEYFRAME"))
@@ -241,7 +251,7 @@ def _draw_dialog(layout: Any, op: Any) -> None:
         _wrapped(box, why, 52)
     if any(i["kind"] == "ours" for i in prepared.items):
         layout.separator()
-        layout.operator("bfacw.level_remove", icon=safe_icon("X"))
+        layout.operator("bfacw.level_remove", icon=safe_icon("X")).scope = op.scope
 
 
 class BFACW_OT_level_voice(Operator):
@@ -261,21 +271,24 @@ class BFACW_OT_level_voice(Operator):
         name="Which", description="Which sound strips to level", items=list(SCOPES), default="SELECTED",
         update=_scope_changed)
     target: EnumProperty(  # type: ignore[valid-type]
-        name="Target", description="How loud the speech of each strip ends up", items=_target_items(), default="PODCAST")
+        name="Target", description="How loud the speech of each strip ends up", items=_target_items(), default="PODCAST",
+        options={'SKIP_SAVE'})
     raise_whole: BoolProperty(  # type: ignore[valid-type]
-        name="Raise the whole strip to the target", default=True,
+        name="Raise the whole strip to the target", default=True, options={'SKIP_SAVE'},
         description="First move the whole strip to the target loudness (a quiet recording comes up, its room noise "
                     "with it). Off: only even out the sentences around the strip's present loudness")
     strength: FloatProperty(  # type: ignore[valid-type]
         name="Strength", description="How far each sentence goes towards the strip's level (0 changes nothing, 100 all "
-                                     "the way)", default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE', precision=0)
+                                     "the way)", default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE', precision=0,
+        options={'SKIP_SAVE'})
     max_change: FloatProperty(  # type: ignore[valid-type]
         name="Largest Change", description="The most a sentence is moved up or down around the strip's level, so one "
                                            "whispered aside does not drag the room noise far up",
-        default=lp.MAX_CHANGE_DB, min=0.0, max=30.0, precision=1)
+        default=lp.MAX_CHANGE_DB, min=0.0, max=30.0, precision=1, options={'SKIP_SAVE'})
     headroom: EnumProperty(  # type: ignore[valid-type]
-        name="Headroom", description="How far under full scale the loudest sound of a strip stays (the Sequencer has no "
-                                     "limiter: a louder voice leaves less room)", items=_headroom_items(), default="STANDARD")
+        name="Headroom", description="How far under full scale Level Voice may raise the loudest sound of a strip (a sound "
+                                     "already louder is left as it is: nothing is turned down for it)",
+        items=_headroom_items(), default="STANDARD", options={'SKIP_SAVE'})
     reset_defaults: BoolProperty(  # type: ignore[valid-type]
         name="Reset to Defaults", default=False, options={'SKIP_SAVE'}, update=_reset_defaults,
         description="Put Target, Headroom, Strength, Largest Change and the whole-strip switch back to their defaults")
@@ -317,6 +330,9 @@ class BFACW_OT_level_voice(Operator):
     def draw(self, _context: Any) -> None:
         self.layout.use_property_split = False
         _draw_dialog(self.layout, self)
+
+    def cancel(self, _context: Any) -> None:
+        _STATE["dialog_scope"] = None
 
     def execute(self, context: Any) -> set[str]:
         scene = _scene(context)
@@ -422,18 +438,24 @@ class BFACW_OT_level_remove(Operator):
         "put their volume back as it was. Volume keys you made yourself stay. Greyed out when no selected strip has one.")
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Which", items=list(SCOPES), default="SELECTED", options={'SKIP_SAVE'},
+        description="Which sound strips to take the levelling off (the dialog passes its own)")
+
     @classmethod
     def poll(cls, context: Any) -> bool:
         if not _seq.poll(cls, context):
             return False
-        if level.has_levelling(_scene(context)):
+        scene = _scene(context)
+        # A poll cannot see the operator's scope: the dialog, while it is open, says which one it shows.
+        if level.has_levelling(scene, whole_edit=_STATE.get("dialog_scope") == "EDIT"):
             return True
         cls.poll_message_set(NOTHING_TO_REMOVE)
         return False
 
     def execute(self, context: Any) -> set[str]:
         scene = _scene(context)
-        sounds = _sounds(context, "SELECTED")
+        sounds = _sounds(context, self.scope)
         done = [s.name for s in sounds if level.remove(scene, s)]
         _clear_state()
         if not done:
@@ -461,6 +483,7 @@ def _persistent(fn: Any) -> Any:
 
 
 _clear_state = _persistent(_clear_state)
+_forget_session = _persistent(level.forget_session)
 
 
 def register() -> None:
@@ -471,9 +494,15 @@ def register() -> None:
         handlers = getattr(bpy.app.handlers, name, None)
         if handlers is not None and _clear_state not in handlers:
             handlers.append(_clear_state)
+    loads = getattr(bpy.app.handlers, "load_pre", None)
+    if loads is not None and _forget_session not in loads:
+        loads.append(_forget_session)
 
 
 def unregister() -> None:
+    loads = getattr(bpy.app.handlers, "load_pre", None)
+    while loads is not None and _forget_session in loads:
+        loads.remove(_forget_session)
     for name in _HANDLERS:
         handlers = getattr(bpy.app.handlers, name, None)
         while handlers is not None and _clear_state in handlers:

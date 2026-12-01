@@ -320,6 +320,7 @@ class TestExecute(unittest.TestCase):
         self.reports.clear()
         remove = OPS.BFACW_OT_level_remove.__new__(OPS.BFACW_OT_level_remove)
         remove.report = lambda kind, text: self.reports.append((kind, text))
+        remove.scope = "SELECTED"
         self.assertEqual(remove.execute(types.SimpleNamespace()), {'FINISHED'})
         self.assertIn("Took the levelling off “voice”", self.reports[0][1])
         self.assertEqual(remove.execute(types.SimpleNamespace()), {'CANCELLED'})

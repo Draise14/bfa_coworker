@@ -97,6 +97,7 @@ class Scene:
             layers=[types.SimpleNamespace(strips=[part])]))
         self.strips = []
         self._props = {}
+        LV.forget_session()                       # the session copy of Level Voice's settings is per test
 
     def get(self, key, default=None):
         return self._props.get(key, default)

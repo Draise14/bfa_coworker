@@ -131,6 +131,7 @@ CHUNK_S = 20.0        # seconds read at a time
 _ENVELOPES: dict[tuple, list[float]] = {}
 _UNREAD: dict[tuple, list[tuple]] = {}   # the stretches of a sound that could not be read (#692), same keys
 _PEAKS: dict[tuple, list[float]] = {}    # the largest sample per window, same keys: only Level Voice reads them (#697)
+_PEAKS_SUM: dict[tuple, list[float]] = {}  # the largest sample of the channels ADDED per window, same keys: what a Mono sound or a mono mix plays (#748)
 _MIX: dict[tuple, float] = {}            # dB the mono mix reads above the channels' own power (0 for a mono sound, 3 for the same sound on both channels)
 _ENVELOPE_LIMIT = 16
 _PREVIEW: dict[str, Any] = {"groups": []}
@@ -412,6 +413,8 @@ def _envelope_steps(factory: Any, start_s: float, end_s: float, gaps: list | Non
             if mix is not None and np is not None and len(raw):
                 every = np.asarray(raw, dtype=np.float64)
                 if every.ndim == 2:
+                    mix.setdefault("sum_peaks", []).extend(_native_peaks(
+                        every.sum(axis=1)[:, None], first, len(out) - first, t, start_s, native_rate, np))
                     mix["mono"] = mix.get("mono", 0.0) + float((every.sum(axis=1) ** 2).sum())
                     mix["channels"] = mix.get("channels", 0.0) + float((every ** 2).sum())
         yield stop - start_s
@@ -421,6 +424,9 @@ def _envelope_steps(factory: Any, start_s: float, end_s: float, gaps: list | Non
     if peaks is not None:
         del peaks[len(out):]
         peaks.extend([1.0] * (len(out) - len(peaks)))
+        if mix is not None and "sum_peaks" in mix:
+            del mix["sum_peaks"][len(out):]
+            mix["sum_peaks"].extend([1.0] * (len(out) - len(mix["sum_peaks"])))
     return out
 
 
@@ -518,15 +524,21 @@ def _remember(key: tuple, env: list[float], gaps: list[tuple], peaks: list[float
         old = next(iter(_ENVELOPES))
         _UNREAD.pop(old, None)
         _PEAKS.pop(old, None)
+        _PEAKS_SUM.pop(old, None)
         _MIX.pop(old, None)
         _ENVELOPES.pop(old)
     _ENVELOPES[key] = env
     _UNREAD[key] = gaps
     if peaks is None:
         _PEAKS.pop(key, None)
+        _PEAKS_SUM.pop(key, None)
         _MIX.pop(key, None)
     else:
         _PEAKS[key] = peaks
+        if mix and mix.get("sum_peaks"):
+            _PEAKS_SUM[key] = mix["sum_peaks"]
+        else:
+            _PEAKS_SUM.pop(key, None)         # a mono sound: its one channel is the sum
         _MIX[key] = _mix_db(mix)
 
 
@@ -602,6 +614,7 @@ def _analyse(scene: Any, sounds: list, context: Any = None, report_progress: boo
                           "content_start": _content_start(sound), "offset": getattr(sound, "sound_offset", 0.0),
                           "left": _shown(scene, sound)[0], "right": _shown(scene, sound)[1], "name": sound.name,
                           "gaps": list(unread), "peaks": _PEAKS.get(key) if peaks else None,
+                          "peaks_sum": _PEAKS_SUM.get(key) if peaks else None,
                           "mix_db": _MIX.get(key, 0.0) if peaks else 0.0})
     finally:
         if wm is not None and plans:
@@ -1841,11 +1854,10 @@ class COWORKER_PT_sequencer_toolshelf(Panel):  # type: ignore[misc]
 
     def draw(self, context):
         try:
-            from bl_ui.space_toolsystem_common import draw_entries  # pylint: disable=import-error
+            from bl_ui.space_toolsystem_common import Separator, draw_entries  # pylint: disable=import-error
         except ImportError:
-            draw_entries = None
-        if draw_entries is not None:
-            from bl_ui.space_toolsystem_common import Separator  # pylint: disable=import-error
+            draw_entries = Separator = None
+        if draw_entries is not None and Separator is not None:
             draw_entries(self.layout, context, _entries(Separator))
             return
         col = self.layout.column(align=True)
@@ -1983,6 +1995,7 @@ def unregister() -> None:
     _ENVELOPES.clear()
     _UNREAD.clear()
     _PEAKS.clear()
+    _PEAKS_SUM.clear()
     _MIX.clear()
     _PREVIEW["groups"] = []
     icons.free()

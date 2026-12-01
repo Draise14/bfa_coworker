@@ -42,6 +42,7 @@ from bpy.props import EnumProperty, FloatProperty  # pylint: disable=import-erro
 from bpy.types import Menu, Operator, Panel  # pylint: disable=import-error
 
 from . import reframe, reframe_subjects
+from .strip_file import movie_filepath
 from .shared import icon as safe_icon
 from .wand import icons as wand_icons
 from .wand import reframe_apply as ra
@@ -185,7 +186,7 @@ class BlenderBackend(ra.Backend):
         start = int(round(float(strip.content_start)))
         try:
             if strip.type == "MOVIE":
-                path = strip.filepath
+                path = movie_filepath(strip)
                 twin = strips.new_movie(name, bpy.path.abspath(path), channel, start)
             elif strip.type == "IMAGE":
                 directory = strip.directory

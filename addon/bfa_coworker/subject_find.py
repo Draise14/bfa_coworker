@@ -21,6 +21,11 @@ ones, a lone missing sample is bridged, positions are smoothed (``reframe_math.s
 the **layout** is chosen: one crop that follows the subject, or two crops, top and bottom, when two
 subjects are apart (:func:`choose_layout`); a layout has to hold for a minimum time before it counts.
 
+A **face camera** (#732) is a third thing: a compact region strictly in a corner that changes a little all the time, which
+shows only between two pictures a second apart (:func:`find_camera`, per stretch between cuts).  Alone it is a hint (the
+panel where the pointer works looks the same); it puts a split on a stretch only when a face the model found lies inside it, in
+*Faces and Screen* with layout Automatic.  Every other choice is exactly as without it.
+
 Coordinates: fractions of the picture, origin at the top-left, y down (the way an image is read);
 a framing's ``v`` is from the bottom, so ``v = 1 - cy``.
 """
@@ -38,6 +43,7 @@ __all__ = (
     "assign_slots",
     "choose_layout",
     "find_activity",
+    "find_camera",
     "hold_runs",
     "is_cut",
     "merge_faces",
@@ -63,6 +69,19 @@ POINTER_MAX = 0.12           # a pointer's box is at most this wide and tall
 CUT_CELLS = 0.6              # this share of cells changed between two samples: a cut
 PIP_AREA = 0.2               # a corner box up to this share of the picture is a camera overlay, not the screen
 PIP_CORNER = 0.3             # ... when its centre is this close to the picture's sides, both ways
+# #732: a facecam's picture changes a little all the time, too little between two frames an eighth of a second apart (measured on
+# a real tutorial: 0 to 6 of its cells over 0.08, median 0), but clearly between two a second apart.  The camera is found from the
+# cells that changed at all (this much), in this share of the pairs a second apart, in a corner.
+CAMERA_CHANGE = 0.02         # a cell changed a little when its grey differs by more than this (video noise is below 0.005)
+CAMERA_SHARE = 0.35          # ... in at least this share of the sampled pairs
+CAMERA_CELLS = 6             # a camera is at least this many such cells (a few cells are a pointer that stayed)
+CAMERA_PAIRS = 8             # and needs at least this many pairs to be judged
+CAMERA_ASPECT = 3.0          # a camera is compact: a long thin strip of changing cells (a menu bar, a header) is not one
+CAMERA_GROW = 2.0            # the cells that move are the face inside the ring: the box is grown to the camera's size
+CAMERA_SIDE = 0.2            # a camera's centre (the cells that move) is this close to a side edge ...
+CAMERA_TOPBOTTOM = 0.25      # ... and this close to the top or the bottom edge
+CAMERA_CORE = 1.3            # a face confirms the camera when its centre is in the cells that move (the face inside the ring), this much grown
+CAMERA_FACE_COVER = 0.5      # a face inside the camera box in this share of a segment's samples confirms the camera
 APART_DIST = 0.25            # two subjects are apart when their centres are this far (fraction of the picture)
 MIN_HOLD_S = 2.0             # a layout must hold this long (seconds) before it counts
 MIN_COVER = 0.25             # a track is kept when it was found in this share of its segment's samples
@@ -119,6 +138,7 @@ class Sample(NamedTuple):
     later: Grid | None = None
     faces: tuple[Box, ...] = ()
     people: tuple[Box, ...] = ()
+    slow: Grid | None = None        # the same picture about a second later: only the camera finder looks at it (#732)
 
 
 class Track(NamedTuple):
@@ -134,6 +154,8 @@ class Analysis(NamedTuple):
     secondary: tuple[Track | None, ...]     # per segment: a second subject apart from it, or None
     runs: tuple[tuple[str, int, int], ...]  # (layout, first sample, last sample) after the minimum hold
     layout: str                             # single / split / centre (nothing found)
+    camera: Box | None = None               # a face camera picture was found (#732), but it only splits when ``forced``
+    forced: bool = False                    # a face the model found inside the camera put a segment on a split
 
 
 # -- sampling ------------------------------------------------------------------------------
@@ -184,15 +206,8 @@ def _gap(a: Box, b: Box) -> float:
     return max(dx, dy)
 
 
-def find_activity(a: Grid, b: Grid, limit: int = 3) -> list[Subject]:
-    """The regions that changed between two grey grids: up to *limit*, the most changed first.
-
-    A region that is small and compact is the *pointer*, the others *screen* (what changes on a screen,
-    or a facecam box)."""
-    if not a or not b:
-        return []
-    h, w = len(a), len(a[0])
-    comps = _components(_mask(a, b))
+def _clusters(comps: list[dict], w: int, h: int) -> list[dict]:
+    """Join regions closer than ``MERGE_GAP`` into clusters ``{"box", "n"}`` (the biggest first)."""
     clusters: list[dict] = []
     for c in sorted(comps, key=lambda c: -c["n"]):
         box = Box(c["x0"] / w, c["y0"] / h, (c["x1"] + 1) / w, (c["y1"] + 1) / h)
@@ -219,6 +234,18 @@ def find_activity(a: Grid, b: Grid, limit: int = 3) -> list[Subject]:
                     break
             if merged:
                 break
+    return clusters
+
+
+def find_activity(a: Grid, b: Grid, limit: int = 3) -> list[Subject]:
+    """The regions that changed between two grey grids: up to *limit*, the most changed first.
+
+    A region that is small and compact is the *pointer*, the others *screen* (what changes on a screen,
+    or a facecam box)."""
+    if not a or not b:
+        return []
+    h, w = len(a), len(a[0])
+    clusters = _clusters(_components(_mask(a, b)), w, h)
     cells = float(w * h)
     found = []
     for cl in sorted(clusters, key=lambda c: -c["n"]):
@@ -229,6 +256,42 @@ def find_activity(a: Grid, b: Grid, limit: int = 3) -> list[Subject]:
         kind = "pointer" if small else "screen"
         found.append(Subject(kind, box, cl["n"] / cells))
     return found[:limit]
+
+
+def _in_corner(box: Box) -> bool:
+    return min(box.cx, 1.0 - box.cx) <= CAMERA_SIDE and min(box.cy, 1.0 - box.cy) <= CAMERA_TOPBOTTOM
+
+
+def _camera_cells(samples: Sequence[Sample]) -> tuple[Box, Box, float] | None:
+    """A facecam picture: a compact region strictly in a corner that changes a little in many of the *samples* (their grid
+    against ``slow``, a second later); a pair that is a cut is left out.  ``None`` when there is none (a still picture has none).
+    This alone proves nothing (a panel where the pointer works looks the same): it is a hint, and splits only when a face the
+    model found lies inside it (:func:`analyse`)."""
+    pairs = [(s.grid, s.slow) for s in samples if s.slow is not None and s.grid and not is_cut(s.grid, s.slow)]
+    if len(pairs) < CAMERA_PAIRS:
+        return None
+    h, w = len(pairs[0][0]), len(pairs[0][0][0])
+    need = CAMERA_SHARE * len(pairs)
+    mask = [[sum(abs(a[y][x] - b[y][x]) > CAMERA_CHANGE for a, b in pairs) >= need for x in range(w)] for y in range(h)]
+    best = None
+    for cl in _clusters(_components(mask), w, h):
+        raw = cl["box"]
+        wide, tall = max(raw.w * w, 1.0), max(raw.h * h, 1.0)
+        if max(wide, tall) / min(wide, tall) > CAMERA_ASPECT:
+            continue
+        box = raw.grown(CAMERA_GROW)
+        box = Box(max(0.0, box.x0), max(0.0, box.y0), min(1.0, box.x1), min(1.0, box.y1))
+        if cl["n"] < CAMERA_CELLS or box.w * box.h > PIP_AREA or not _in_corner(raw):
+            continue
+        if best is None or cl["n"] > best[0]:
+            best = (cl["n"], raw, box)
+    return None if best is None else (best[1], best[2], best[0] / float(w * h))
+
+
+def find_camera(samples: Sequence[Sample]) -> Subject | None:
+    """The face camera picture of *samples* as a ``pip`` subject (its box the camera, the moving cells grown), or ``None``."""
+    got = _camera_cells(samples)
+    return None if got is None else Subject("pip", got[1], got[2])
 
 
 def is_cut(a: Grid, b: Grid) -> bool:
@@ -248,8 +311,8 @@ def merge_faces(activity: list[Subject], faces: Sequence[Box], people: Sequence[
     region around a face (a facecam box) gives way to the face; a pointer inside a person stays."""
     out = [Subject("face", f, 1.0) for f in faces] + [Subject("person", p, 0.9) for p in people]
     for s in activity:
-        around = [f for f in faces if s.kind == "screen" and s.box.contains(f.cx, f.cy) and s.box.w * s.box.h <= 0.35]
-        inside = [f for f in faces if s.kind == "screen" and f.grown(2.5).contains(s.box.cx, s.box.cy)
+        around = [f for f in faces if s.kind in ("screen", "pip") and s.box.contains(f.cx, f.cy) and s.box.w * s.box.h <= 0.35]
+        inside = [f for f in faces if s.kind in ("screen", "pip") and f.grown(2.5).contains(s.box.cx, s.box.cy)
                   and s.box.w * s.box.h <= f.w * f.h * 6.0]
         if around or inside:
             continue
@@ -414,10 +477,24 @@ def analyse(samples: Sequence[Sample], fps: float, requested: str = "auto",
     primary: list[Track] = []
     secondary: list[Track | None] = []
     labels = [""] * len(samples)
+    camera_seen: Box | None = None
+    forced = False
     for i0, i1 in _segments(len(samples), cuts):
         found = sorted((_as_pip(t) for t in _tracks(frames, per_sample, i0, i1)),
                        key=lambda t: (RANK.get(t.kind, 9), -t.coverage))
-        first, second = assign_slots(found)
+        here_cam = _camera_cells(samples[i0:i1])
+        if here_cam is not None and camera_seen is None:
+            camera_seen = here_cam[1]
+        confirmed = None
+        if here_cam is not None and requested == "auto" and kinds is None:    # Faces and Screen, Automatic
+            inside = [t for t in found if t.kind == "face" and t.coverage >= CAMERA_FACE_COVER
+                      and _median_box(t) is not None and here_cam[0].grown(CAMERA_CORE).contains(_median_box(t).cx, _median_box(t).cy)]
+            confirmed = max(inside, key=lambda t: t.coverage, default=None)
+        if confirmed is not None:
+            forced = True
+            first, second = confirmed, next((t for t in found if t is not confirmed and _apart(confirmed, t)), None)
+        else:
+            first, second = assign_slots(found)
         if first is None:
             for i in range(i0, i1):
                 labels[i] = "centre"
@@ -425,15 +502,17 @@ def analyse(samples: Sequence[Sample], fps: float, requested: str = "auto",
         primary.append(first)
         secondary.append(second)
         for i in range(i0, i1):
-            here = second is not None and second.points[i - i0][1] is not None and first.points[i - i0][1] is not None
+            # the face in a camera box goes on top whether or not the screen below moves (#732)
+            here = confirmed is not None or (second is not None and second.points[i - i0][1] is not None
+                                             and first.points[i - i0][1] is not None)
             labels[i] = "split" if here else "single"
     runs = tuple(hold_runs(labels, frames, fps))
-    have_second = any(s is not None for s in secondary)
+    have_second = forced or any(s is not None for s in secondary)
     if not primary:
         layout = "centre"
     else:
         layout = choose_layout(requested, runs, have_second)
-    return Analysis(frames, cuts, tuple(primary), tuple(secondary), runs, layout)
+    return Analysis(frames, cuts, tuple(primary), tuple(secondary), runs, layout, camera_seen, forced)
 
 
 # -- from tracks to numbers ----------------------------------------------------------------------

@@ -427,5 +427,60 @@ class TestBridgeHonoursMarkerForToolcodeOnly(unittest.TestCase):
             self.assertIn("[Preflight]", result.response.get("message", ""))
 
 
+class TestUnansweredCard(unittest.TestCase):
+    """#730: a card nobody answers ends its call before the client's 300 s, says so, and goes away."""
+
+    def setUp(self):
+        rs.APPROVALS.end_session()
+        rs.auto_declines[0] = False
+        self.ran = []
+
+    def _execute(self, code, strict):
+        self.ran.append(code)
+        return _Result({"status": "ok"})
+
+    def test_unanswered_card_ends_the_call_and_is_taken_down(self):
+        now = [1000.0]
+        with mock.patch.object(rs.time, "monotonic", lambda: now[0]):
+            _r, check = rs.wrap("bpy.ops.wm.save_mainfile()", True, "save the .blend file", self._execute)
+            now[0] += rs.ANSWER_WAIT_S - 1
+            self.assertIsNone(check())                             # still waiting
+            self.assertIsNotNone(rs.APPROVALS.current())
+            now[0] += 2
+            result = check()
+        self.assertEqual(result["status"], "error")
+        self.assertIn("Not run: the approval card was not answered in 270 s.", result["message"])
+        self.assertIn("Nothing was changed", result["message"])
+        low = result["message"].lower()
+        self.assertNotIn("busy", low)
+        self.assertNotIn("timed out", low)
+        self.assertIsNone(rs.APPROVALS.current())                  # the card is gone
+        self.assertFalse(rs.APPROVALS.answer("once"))              # a late click finds nothing
+        self.assertEqual(self.ran, [])
+
+    def test_answered_in_time_is_unchanged(self):
+        _r, check = rs.wrap("os.remove(p)", True, "delete or move files", self._execute)
+        rs.APPROVALS.answer("once")
+        self.assertEqual(check(), {"status": "ok"})
+
+    def test_it_is_not_a_busy_timeout_for_the_controller(self):
+        text = (_ADDON / "agent_controller.py").read_text(encoding="utf-8")
+        ns = {}
+        exec(text[text.index("def _step_may_still_run"):text.index("def _step_refused")], ns)
+        message = json.dumps(rs.unanswered_response())
+        self.assertFalse(ns["_step_may_still_run"](message))
+        self.assertFalse(ns["_step_may_still_run"]("Error executing tool x: " + message))
+        start = text.index("def _step_refused")
+        ns2 = {}
+        exec(text[start:text.index("\ndef ", start + 5)], ns2)
+        self.assertTrue(ns2["_step_refused"](message))             # "Not run:": nothing ran, nothing to undo
+
+    def test_wait_stays_under_the_clients_socket_timeout(self):
+        conn = Path(__file__).resolve().parents[1] / "mcp" / "blmcp" / "tools_helpers" / "connection.py"
+        import re
+        limit = float(re.search(r"^_TIMEOUT = ([\d.]+)", conn.read_text(encoding="utf-8"), re.M).group(1))
+        self.assertLess(rs.ANSWER_WAIT_S, limit)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1608,6 +1608,7 @@ def _execute_code_from_request(
     from . import threads
     _thread = threads.tag(str(request.get("thread") or ""))
     from . import risky_steps as _risky
+    from . import approvals as _approvals
     _ran_key = str(request.get("session") or "") + "/" + _thread       # #682
     # #637: a web read whose address can't be told (or holds a key) is never asked and never run.
     _web_refused = "" if _internal else _risky.web_refusal(_tool, request.get("args"))
@@ -1684,7 +1685,8 @@ def _execute_code_from_request(
         if _kind:
             from . import risky_steps
             _response, _check = risky_steps.wrap(code, strict_json, _why, _execute, tool=_tool, kind=_kind,
-                                                  thread=_thread, inputs=request.get("args"))
+                                                  thread=_thread, inputs=request.get("args"),
+                                                  deadline=_started + _approvals.ANSWER_WAIT_S)
             return _ExecResult(_response, _check)
         return _execute(code, strict_json)
 
@@ -1736,7 +1738,8 @@ def _execute_code_from_request(
                                          thread=_thread,
                                          shown=risky_steps.card_args(_tool, code, request.get("args")),
                                          # #499: a Harness client's chat is outside Blender: no one answers a card.
-                                         can_ask=_engine != "EXTERNAL_HARNESS")
+                                         can_ask=_engine != "EXTERNAL_HARNESS",
+                                         deadline=_started + _approvals.ANSWER_WAIT_S)
         if _repeat is not None:
             exec_result = _ExecResult(*_repeat)
         else:

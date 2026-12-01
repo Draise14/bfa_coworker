@@ -298,3 +298,114 @@ class TestFraming(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# -- #732: a face camera on a real tutorial recording ------------------------------------------------------------
+
+import subject_frames_732 as REAL    # noqa: E402  pylint: disable=wrong-import-position
+
+
+def _real(piece, level=0.5):
+    """The recorded corner changes of *piece* as sample grids: a flat picture, and the same a second later with the recorded change
+    in the corner window (the rest of the picture still)."""
+    x0, y0, x1, y1 = REAL.WINDOW
+    out = []
+    for i, moment in enumerate(piece):
+        a = [[level] * 96 for _ in range(54)]
+        b = [[level] * 96 for _ in range(54)]
+        for dy, row in enumerate(moment):
+            for dx, v in enumerate(row):
+                b[y0 + dy][x0 + dx] = level + v / 100.0
+        out.append(sf.Sample(i * 72, a, a, (), (), b))
+    return out
+
+
+class TestFaceCameraOnARealRecording(unittest.TestCase):
+    """#732: the camera barely changes in an eighth of a second (0 to 6 of its cells over 0.08 on the real clip, median 0), so the
+    finder looks at a picture a second later too."""
+
+    def test_the_old_pair_alone_finds_nothing_on_the_real_camera(self):
+        # the same moments without the slow picture: nothing is found (what the hand pass saw)
+        for piece in (REAL.PIECE_A, REAL.PIECE_B):
+            samples = [s._replace(slow=None) for s in _real(piece)]
+            self.assertEqual(sf.analyse(samples, FPS, "auto", ("pip", "screen", "pointer")).layout, "centre")
+
+    def test_the_camera_is_found_in_the_top_right_corner_on_both_pieces(self):
+        for piece in (REAL.PIECE_A, REAL.PIECE_B):
+            camera = sf.find_camera(_real(piece))
+            self.assertIsNotNone(camera)
+            self.assertEqual(camera.kind, "pip")
+            self.assertTrue(near(camera.box.cx, 0.9, 0.06) and near(camera.box.cy, 0.17, 0.1), camera)
+
+    def test_screen_only_with_automatic_puts_the_camera_on_top_and_the_screen_stays_centred(self):
+        for piece in (REAL.PIECE_A, REAL.PIECE_B):
+            out = sf.analyse(_real(piece), FPS, "auto", ("pip", "screen", "pointer"))
+            self.assertEqual(out.layout, "split")
+            self.assertEqual(out.primary[0].kind, "pip")
+            self.assertIsNone(out.secondary[0])          # the recorded window holds no screen activity: the bottom stays put
+
+    def test_the_screen_below_follows_its_activity_when_there_is(self):
+        samples = []
+        for s in _real(REAL.PIECE_A):
+            later = [row[:] for row in s.grid]
+            for y in range(27, 38):                      # a changing area on the screen, left of the camera
+                for x in range(19, 29):
+                    later[y][x] += 0.4
+            samples.append(s._replace(later=later))
+        out = sf.analyse(samples, FPS, "auto", ("pip", "screen", "pointer"))
+        self.assertEqual(out.layout, "split")
+        self.assertEqual((out.primary[0].kind, out.secondary[0].kind), ("pip", "screen"))
+
+    def test_a_clip_where_nothing_moves_still_finds_no_subject(self):
+        flat = [[0.4] * 96 for _ in range(54)]
+        samples = [sf.Sample(i * 72, flat, flat, (), (), flat) for i in range(10)]
+        out = sf.analyse(samples, FPS, "auto")
+        self.assertEqual(out.layout, "centre")
+        self.assertEqual(out.primary, ())
+        self.assertIsNone(sf.find_camera(samples))
+
+    def test_a_small_corner_change_seen_once_is_not_a_camera(self):
+        samples = _real(REAL.PIECE_A)
+        quiet = [s._replace(slow=s.grid) for s in samples]
+        for k in (0, 1):                                  # two moments of eight: below the share
+            quiet[k] = samples[k]
+        self.assertIsNone(sf.find_camera(quiet))
+
+    def test_a_long_thin_strip_of_changes_is_not_a_camera(self):
+        samples = []
+        for i in range(8):
+            a = [[0.4] * 96 for _ in range(54)]
+            b = [row[:] for row in a]
+            for x in range(70, 96):                       # a menu bar in the top right corner
+                b[2][x] = b[3][x] = 0.6
+            samples.append(sf.Sample(i * 72, a, a, (), (), b))
+        self.assertIsNone(sf.find_camera(samples))
+
+    def test_a_plain_talking_head_is_not_turned_into_a_split(self):
+        face = sf.Box(0.40, 0.15, 0.60, 0.55)
+        out = sf.analyse(_real_still_with_face(face), FPS, "auto")
+        self.assertEqual(out.layout, "single")
+        self.assertFalse(sf.is_corner_cam(out.primary[0]))
+
+    def test_a_small_face_in_a_corner_goes_on_top_even_when_the_screen_is_still(self):
+        face = sf.Box(0.87, 0.06, 0.95, 0.24)
+        out = sf.analyse(_real_still_with_face(face), FPS, "auto")
+        self.assertEqual(out.layout, "split")
+        self.assertEqual(out.primary[0].kind, "face")
+        self.assertIsNone(out.secondary[0])
+
+    def test_the_face_replaces_the_camera_found_around_it(self):
+        face = sf.Box(0.87, 0.06, 0.95, 0.24)
+        samples = [s._replace(faces=(face,)) for s in _real(REAL.PIECE_B)]
+        out = sf.analyse(samples, FPS, "auto")
+        self.assertEqual(out.layout, "split")
+        self.assertEqual([t.kind for t in out.primary], ["face"])
+
+    def test_faces_only_leaves_out_the_camera_box(self):
+        out = sf.analyse(_real(REAL.PIECE_A), FPS, "auto", ("face", "person"))
+        self.assertEqual(out.layout, "centre")
+
+
+def _real_still_with_face(face):
+    flat = [[0.4] * 96 for _ in range(54)]
+    return [sf.Sample(i * 72, flat, flat, (face,), (), flat) for i in range(8)]

@@ -56,10 +56,10 @@ class MenuPathTest(unittest.TestCase):
         label = _label(ADDON / "reframe_layouts.py", "BFACW_MT_reframe_layout")
         want = "Strip > " + label
         hits = [c for c in _constants(ADDON / "reframe.py") if "part of a split" in c or "(Strip >" in c]
-        self.assertGreaterEqual(len(hits), 2)       # #741: the three refusals of a part became one message
+        self.assertGreaterEqual(len(hits), 1)       # #741: the refusals of a part are gone; Make Vertical still names the path
         self.assertTrue(any(want in c for c in hits))
         text = "\n".join(_constants(ADDON / "reframe.py"))
-        self.assertGreaterEqual(text.count(want), 2)
+        self.assertGreaterEqual(text.count(want), 1)
 
     def test_scan_catches_splits_and_variants(self):
         import tempfile

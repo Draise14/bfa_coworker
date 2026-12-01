@@ -143,13 +143,19 @@ class TestNudgeInside(unittest.TestCase):
         backend.frame = 1
         ra.set_inside(None, strips, ["clip"], backend, x=-0.5, key=True)
         backend.frame = 30
+        shown = _now(strips, "clip", backend)["x"]                   # what frame 30 shows now: the pan starts from it
         ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)
         self.assertEqual(sorted(backend.anchors(top)), [1, 30])
-        self.assertAlmostEqual(backend.anchors(top)[30][0] - backend.anchors(top)[1][0], 0.0, 1)  # moved from the shown value
-        again = dict(backend.anchors(top))
-        ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)
-        self.assertEqual(sorted(backend.anchors(top)), [1, 30])                                    # same frame: replaced
-        self.assertGreater(backend.anchors(top)[30][0], again[30][0])
+        rect = rl.part_rects("split_half", 1080, 1920)[0]
+
+        def x_at(frame):
+            u, v, z = backend.anchors(top)[frame]
+            return ri.inside_from_framing(rl.Framing(u, v, z), rect, 1920, 1080).x
+        self.assertAlmostEqual(x_at(30), shown + STEP, 3)                # a step the right way
+        self.assertAlmostEqual(x_at(1), -0.5, 3)                         # the first key is kept
+        ra.nudge_inside(None, strips, ["clip"], backend, "LEFT", STEP)   # and back again, on the same frame
+        self.assertEqual(sorted(backend.anchors(top)), [1, 30])
+        self.assertAlmostEqual(x_at(30), shown, 3)
 
     def test_a_keyed_zoom_rescales_the_keys_and_adds_none(self):
         strips, top, _b, backend = _split("split_half")
@@ -237,9 +243,10 @@ class _Scene:
     frame_current = 1
 
 
-def _fake_layouts(backend):
+def _fake_layouts(backend, strips=None):
     mod = types.ModuleType(R._PKG + ".reframe_layouts")
     mod.BlenderBackend = lambda scene: backend
+    mod.build = lambda scene, layout, names: ra.apply_layout(None, strips, layout, names, backend)
     return mod
 
 
@@ -252,9 +259,12 @@ class TestReframeEntries(unittest.TestCase):
         _apply(self.strips, "split_half", ["clip"], self.backend)
         self.top = self.strips[0]
         self.bottom = next(s for s in self.strips if s.name == "clip (bottom)")
-        patcher = mock.patch.dict(sys.modules, {R._PKG + ".reframe_layouts": _fake_layouts(self.backend)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.patcher = mock.patch.dict(sys.modules, {R._PKG + ".reframe_layouts": _fake_layouts(self.backend, self.strips)})
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+
+    def tearDown_patch(self):
+        self.patcher.stop()
 
     def test_apply_reframe_pans_and_zooms_a_part(self):
         self.assertEqual(rf.apply_reframe(_Scene(), self.top, "RIGHT", STEP), "nudged")
@@ -269,16 +279,25 @@ class TestReframeEntries(unittest.TestCase):
         self.assertEqual(rf.apply_reframe(_Scene(), self.top, "RESET_FRAMING"), "reset")
         self.assertAlmostEqual(ra.inside_of(None, self.top, self.backend)["zoom"], 1.0, 3)
 
-    def test_centre_crop_and_blur_fill_name_the_button_in_one_text(self):
-        for action, mode, button in (("CROP", "CROP", "Full Frame"), ("BLUR_FILL", "BLUR_FILL", "Blur Fill")):
-            with self.assertRaises(rf.ReframeError) as via_apply:
-                rf.apply_reframe(_Scene(), self.top, action)
-            with self.assertRaises(rf.ReframeError) as via_strip:
-                rf.reframe_strip(_Scene(), self.top, mode)
-            self.assertEqual(str(via_apply.exception), str(via_strip.exception))
-            self.assertEqual(str(via_apply.exception), rf.whole_picture_message(self.top.name, mode))
-            self.assertIn("press " + button + " in Strip > Reframe Layout", str(via_apply.exception))
-            self.assertIn("whole picture", str(via_apply.exception))
+    def test_centre_crop_and_blur_fill_make_the_strip_one_picture_again(self):
+        for action, modifier in (("CROP", "CROP"), ("BLUR_FILL", "BLUR_FILL")):
+            self.setUp()
+            self.assertEqual(rf.apply_reframe(_Scene(), self.top, action), "single")
+            self.assertEqual([s.name for s in self.strips if s.type == "MOVIE"], ["clip"])     # the bottom part is gone
+            self.assertEqual(ra.tag_of(self.strips[0])["layout"], "full" if action == "CROP" else "full_blur")
+            self.assertEqual(self.strips[0].mod, modifier)
+            self.assertFalse(ra.is_split_part(self.strips[0]))
+            self.tearDown_patch()
+
+    def test_the_bottom_part_may_be_the_one_pressed(self):
+        self.assertEqual(rf.apply_reframe(_Scene(), self.bottom, "CROP"), "single")
+        self.assertEqual([s.name for s in self.strips if s.type == "MOVIE"], ["clip"])
+
+    def test_reframe_strip_itself_still_refuses_a_part_and_says_where_to_go(self):
+        with self.assertRaises(rf.ReframeError) as ctx:
+            rf.reframe_strip(_Scene(), self.top, "CROP")
+        self.assertIn("Strip > Reframe > Centre Crop", str(ctx.exception))
+        self.assertNotIn("Full Frame", str(ctx.exception))
 
     def test_an_unknown_action_on_a_part_is_an_error(self):
         with self.assertRaises(rf.ReframeError):
@@ -291,72 +310,266 @@ class TestReframeEntries(unittest.TestCase):
         self.assertIn("Reset Framing", str(ctx.exception))
 
 
+class Level(list):
+    """``scene.sequence_editor.strips_all``: a list with Blender's ``get``."""
+
+    def get(self, name):
+        return next((s for s in self if s.name == name), None)
+
+
 @unittest.skipIf(rf is None, "reframe.py could not be imported without Blender")
 class TestOperator(unittest.TestCase):
-    """The operator's report on a mixed selection (parts and plain strips): each by its own rule, one line."""
+    """The operator on parts and plain strips: which strips it changes, and the one report line."""
 
-    def run_op(self, strips, action, outcome):
+    def setUp(self):
+        self.backend = KeyedStand()
+        self.strips = Level(_edit(2))
+        _apply(self.strips, "split_half", ["clip1"], self.backend)
+        self.top = self.strips[0]
+        self.bottom = next(s for s in self.strips if s.name == "clip1 (bottom)")
+        self.plain = next(s for s in self.strips if s.name == "clip2")
+        patcher = mock.patch.dict(sys.modules, {R._PKG + ".reframe_layouts": _fake_layouts(self.backend, self.strips)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_op(self, action, selected, active=None):
+        for s in self.strips:
+            s.select = s.name in selected
         reports = []
         op = SimpleNamespace(action=action, step=STEP, report=lambda kind, text: reports.append((kind, text)))
-        scene = SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=strips))
-        calls = []
+        editor = SimpleNamespace(strips_all=self.strips, active_strip=next((s for s in self.strips if s.name == active), None))
+        scene = SimpleNamespace(sequence_editor=editor, frame_current=1)
+        real = rf.apply_reframe
 
-        def fake_apply(_scene, strip, act, _step):
-            calls.append(strip.name)
-            result = outcome(strip)
-            if isinstance(result, str):
-                raise rf.ReframeError(result)
-            return "nudged"
-        with mock.patch.object(rf, "sequencer_scene", lambda _c: scene), mock.patch.object(rf, "apply_reframe", fake_apply):
+        def apply(scene_, strip, act, step):             # a plain strip needs Blender's data: stand in for it
+            return real(scene_, strip, act, step) if ra.is_split_part(strip) else "nudged"
+        with mock.patch.object(rf, "sequencer_scene", lambda _c: scene), mock.patch.object(rf, "apply_reframe", apply):
             result = rf.BFACW_OT_reframe.execute(op, None)
-        return result, reports, calls
+        return result, reports
 
-    def _selected(self):
-        strips = _edit(2)
-        _apply(strips, "split_half", ["clip1"], KeyedStand())
-        for s in strips:
-            s.select = s.type == "MOVIE"
-        return strips
+    def x(self, name):
+        return ra.inside_of(None, next(s for s in self.strips if s.name == name), self.backend)["x"]
 
-    def test_a_mixed_selection_is_one_line_and_nothing_is_left_alone_that_works(self):
-        strips = self._selected()
-        result, reports, calls = self.run_op(strips, "RIGHT", lambda s: None)
+    def test_both_parts_selected_and_one_active_only_the_active_one_moves(self):
+        for active, moved, still in (("clip1", "clip1", "clip1 (bottom)"), ("clip1 (bottom)", "clip1 (bottom)", "clip1")):
+            self.setUp()
+            result, reports = self.run_op("RIGHT", {"clip1", "clip1 (bottom)"}, active)
+            self.assertEqual(result, {'FINISHED'})
+            self.assertAlmostEqual(self.x(moved), STEP, 3)
+            self.assertAlmostEqual(self.x(still), 0.0, 3)
+            self.assertEqual(len(reports), 1)
+            self.assertEqual(reports[0], ({'INFO'}, "Pan Right: {:s} part of 'clip1'".format("top" if moved == "clip1" else "bottom")))
+
+    def test_a_single_selected_part_is_the_one_changed_whoever_is_active(self):
+        result, reports = self.run_op("ZOOM_IN", {"clip1 (bottom)"}, "clip1")
         self.assertEqual(result, {'FINISHED'})
-        self.assertEqual(sorted(calls), ["clip1", "clip1 (bottom)", "clip2"])
+        self.assertAlmostEqual(ra.inside_of(None, self.bottom, self.backend)["zoom"], 1.1, 3)
+        self.assertAlmostEqual(ra.inside_of(None, self.top, self.backend)["zoom"], 1.0, 3)
+        self.assertIn("bottom part of 'clip1'", reports[0][1])
+
+    def test_both_selected_and_neither_active_both_change(self):
+        result, reports = self.run_op("RIGHT", {"clip1", "clip1 (bottom)"}, "clip2")
+        self.assertEqual(result, {'FINISHED'})
+        self.assertAlmostEqual(self.x("clip1"), STEP, 3)
+        self.assertAlmostEqual(self.x("clip1 (bottom)"), STEP, 3)
+        self.assertIn("top part of 'clip1', bottom part of 'clip1'", reports[0][1])
+        result, _ = self.run_op("RIGHT", {"clip1", "clip1 (bottom)"}, None)                # nothing active at all
+        self.assertAlmostEqual(self.x("clip1"), 2 * STEP, 3)
+
+    def test_reset_follows_the_same_rule(self):
+        self.run_op("RIGHT", {"clip1", "clip1 (bottom)"}, "clip2")
+        result, reports = self.run_op("RESET_FRAMING", {"clip1", "clip1 (bottom)"}, "clip1")
+        self.assertAlmostEqual(self.x("clip1"), 0.0, 3)
+        self.assertAlmostEqual(self.x("clip1 (bottom)"), STEP, 3)                           # the other part kept its pan
+        self.assertIn("Reset Framing: top part of 'clip1'", reports[0][1])
+
+    def test_a_mixed_selection_is_one_line_and_each_strip_follows_its_own_rule(self):
+        result, reports = self.run_op("RIGHT", {"clip1", "clip1 (bottom)", "clip2"}, "clip1")
+        self.assertEqual(result, {'FINISHED'})
         self.assertEqual(len(reports), 1)
-        kind, text = reports[0]
-        self.assertEqual(kind, {'INFO'})
-        self.assertIn("Pan Right: 3 strips", text)
-        self.assertIn("2 of them inside a part of a split", text)
-        self.assertNotIn("left alone", text)
+        self.assertEqual(reports[0][0], {'INFO'})
+        self.assertIn("Pan Right: 1 strip; Pan Right: top part of 'clip1'", reports[0][1])
+        self.assertNotIn("left alone", reports[0][1])
+        self.assertAlmostEqual(self.x("clip1 (bottom)"), 0.0, 3)
+
+    def test_centre_crop_on_both_parts_makes_the_strip_one_picture_once_and_reads_no_freed_strip(self):
+        # neither is active: both are asked for; the first one's build removes the other (a freed strip raises on any read)
+        result, reports = self.run_op("CROP", {"clip1", "clip1 (bottom)"}, "clip2")
+        self.assertEqual(result, {'FINISHED'})
+        self.assertEqual([s.name for s in self.strips if s.type == "MOVIE"], ["clip1", "clip2"])
+        self.assertEqual(reports, [({'INFO'}, "'clip1' is one picture again (Centre Crop)")])
+
+    def test_blur_fill_on_one_part_says_blur_fill(self):
+        result, reports = self.run_op("BLUR_FILL", {"clip1 (bottom)"}, "clip1 (bottom)")
+        self.assertEqual(result, {'FINISHED'})
+        self.assertEqual(self.strips[0].mod, "BLUR_FILL")
+        self.assertEqual(reports, [({'INFO'}, "'clip1' is one picture again (Blur Fill)")])
 
     def test_what_is_refused_is_said_and_the_rest_still_goes(self):
-        strips = self._selected()
-        result, reports, _calls = self.run_op(
-            strips, "CROP", lambda s: rf.whole_picture_message(s.name, "CROP") if rf._layouts.is_split_part(s) else None)
+        self.top.keys = {1: None}                                   # followed: refuses a pan
+        result, reports = self.run_op("RIGHT", {"clip1", "clip2"}, "clip2")
         self.assertEqual(result, {'FINISHED'})
-        self.assertEqual(len(reports), 1)
         self.assertEqual(reports[0][0], {'WARNING'})
-        self.assertIn("1 strip", reports[0][1])
-        self.assertIn("Not changed:", reports[0][1])
-        self.assertIn("press Full Frame in Strip > Reframe Layout", reports[0][1])
+        self.assertIn("Pan Right: 1 strip", reports[0][1])
+        self.assertIn("Not changed: 'clip1' is keyed to follow a subject", reports[0][1])
 
     def test_when_nothing_works_it_is_an_error_with_the_reason(self):
-        strips = self._selected()
-        for s in strips:
-            s.select = s.name == "clip1"
-        result, reports, _calls = self.run_op(strips, "CROP", lambda s: rf.whole_picture_message(s.name, "CROP"))
+        self.top.keys = {1: None}
+        result, reports = self.run_op("RIGHT", {"clip1"}, "clip1")
         self.assertEqual(result, {'CANCELLED'})
         self.assertEqual(reports[0][0], {'ERROR'})
-        self.assertIn("press Full Frame", reports[0][1])
+        self.assertIn("Reset Framing", reports[0][1])
 
-    def test_the_old_refusal_is_gone(self):
-        text = (R._ADDON / "reframe.py").read_text(encoding="utf-8")
-        op = text[text.index("class BFACW_OT_reframe(Operator)"):text.index("class BFACW_OT_reframe_follow_subject")]
-        self.assertNotIn("left alone: use the Reframe layouts", op)
-        self.assertNotIn("keep to the Reframe layouts", op)
-        self.assertNotIn("use the Reframe layouts (Strip > Reframe Layout) to change it",
-                         text[text.index("def reframe_strip"):text.index("def make_vertical")])
+
+class TestDrift(unittest.TestCase):
+    """Zoom steps no longer walk the picture toward the seam (the review's table): the framing a part was given is
+    remembered with the transform it produced, and read back from the transform only when the artist moved it."""
+
+    CASES = (((1080, 1920), (1080, 1920)), ((1440, 1080), (1080, 1350)), ((1920, 1080), (1920, 1080)),
+             ((1920, 1080), (1080, 1920)), ((3840, 1600), (1080, 1920)), ((1279, 721), (1081, 1921)))
+
+    def test_fifty_zoom_cycles_bring_y_back_within_a_source_pixel(self):
+        for layout_id in ("split_half", "split_top", "split_bottom"):
+            for src, canvas in self.CASES:
+                for name in ("clip", "clip (bottom)"):
+                    strips = _edit()
+                    backend = KeyedStand(source=src, canvas=canvas)
+                    _apply(strips, layout_id, ["clip"], backend)
+                    part = next(s for s in strips if s.name == name)
+                    ra.nudge_inside(None, strips, [name], backend, "ZOOM_IN", 0.5)                 # room to move in y
+                    ra.nudge_inside(None, strips, [name], backend, "UP", 0.3)
+                    start = ra.inside_of(None, part, backend)
+                    rect = rl.part_rects(layout_id, *canvas)[0 if name == "clip" else 1]
+                    for _ in range(50):
+                        for action in ("ZOOM_IN", "ZOOM_IN", "ZOOM_OUT", "ZOOM_OUT"):
+                            ra.nudge_inside(None, strips, [name], backend, action, 0.1)
+                    end = ra.inside_of(None, part, backend)
+                    half_v = ri._halves(rect, src[0], src[1], start["zoom"])[1]              # pylint: disable=protected-access
+                    pixels = abs(end["y"] - start["y"]) * (0.5 - half_v) * src[1]
+                    self.assertLessEqual(pixels, 1.0, (layout_id, src, canvas, name, start, end))
+                    self.assertAlmostEqual(end["zoom"], start["zoom"], 3)
+                    self.assertAlmostEqual(end["x"], start["x"], 3)
+
+    def test_the_sliders_do_not_drift_either(self):
+        for src, canvas in self.CASES[:4]:
+            strips = _edit()
+            backend = KeyedStand(source=src, canvas=canvas)
+            _apply(strips, "split_half", ["clip"], backend)
+            ra.set_inside(None, strips, ["clip"], backend, y=0.4, zoom=1.5)
+            start = ra.inside_of(None, strips[0], backend)
+            for _ in range(20):
+                for zoom in (1.1, 1.21, 1.1, 1.5):
+                    ra.set_inside(None, strips, ["clip"], backend, zoom=zoom)
+            end = ra.inside_of(None, strips[0], backend)
+            self.assertAlmostEqual(end["y"], start["y"], 3, (src, canvas))
+
+    def test_a_part_the_artist_moved_by_hand_is_read_from_its_transform(self):
+        strips = _edit()
+        backend = KeyedStand()
+        _apply(strips, "split_half", ["clip"], backend)
+        ra.nudge_inside(None, strips, ["clip"], backend, "ZOOM_IN", 0.5)
+        ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", 0.1)
+        top = strips[0]
+        assert ra.NOW in top.props
+        top.transform.offset_x += 40.0                                  # dragged in the preview
+        moved = ra.inside_of(None, top, backend)["x"]
+        self.assertNotAlmostEqual(moved, 0.1, 2)                        # not the remembered value
+        ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", 0.1)
+        self.assertAlmostEqual(ra.inside_of(None, top, backend)["x"], moved + 0.1, 2)   # a step from where it is now
+
+    def test_every_other_way_of_setting_the_transform_forgets_the_remembered_framing(self):
+        strips = _edit()
+        backend = KeyedStand()
+        _apply(strips, "split_half", ["clip"], backend)
+        ra.nudge_inside(None, strips, ["clip"], backend, "ZOOM_IN", 0.5)
+        self.assertIn(ra.NOW, strips[0].props)
+        ra.set_part(strips[0], rl.plan("split_half", 1920, 1080, 1080, 1920).parts[0])
+        self.assertNotIn(ra.NOW, strips[0].props)
+
+
+class TestFollowedParts(unittest.TestCase):
+
+    def test_zoom_to_on_a_followed_part_refuses_and_keeps_the_follow_keys(self):
+        strips, top, _b, backend = _split("split_half")
+        top.keys = {1: "a", 20: "b"}                                       # keyed by Follow Subject: no anchors
+        out = ra.zoom_inside(None, strips, ["clip"], backend, 1.0, 1.0, 2.0)
+        self.assertEqual(out["status"], "nothing")
+        self.assertEqual(out["skipped"][0]["reason"], ra.FOLLOW_KEYED)
+        self.assertEqual(top.keys, {1: "a", 20: "b"})
+        self.assertNotIn("Zoomed", out["message"])
+
+    def test_zoom_inside_reports_a_skip_from_set_inside_as_a_skip(self):
+        strips, _top, _b, backend = _split("split_half")
+        with mock.patch.object(ra, "set_inside", return_value={"status": "nothing", "changed": [], "message": "no",
+                                                               "skipped": [{"strip": "clip", "reason": "because"}]}):
+            out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 2.0)
+        self.assertEqual(out["status"], "nothing")
+        self.assertEqual(out["skipped"], [{"strip": "clip", "reason": "because"}])
+
+    def test_set_inside_says_the_same_as_pan(self):
+        strips, top, _b, backend = _split("split_half")
+        top.keys = {1: "a"}
+        for out in (ra.set_inside(None, strips, ["clip"], backend, x=0.5), ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)):
+            self.assertEqual(out["skipped"][0]["reason"], ra.FOLLOW_KEYED)
+
+    def test_swap_is_refused_when_a_part_follows_a_subject(self):
+        for which in ("clip", "clip (bottom)"):
+            strips, top, bottom, backend = _split("split_half")
+            part = top if which == "clip" else bottom
+            part.keys = {1: "a", 9: "b"}
+            before = (top.transform.offset_x, bottom.transform.offset_x)
+            out = ra.swap_parts(None, strips, ["clip"], backend)
+            self.assertEqual(out["status"], "nothing")
+            self.assertIn("Swap is not available", out["message"])
+            self.assertIn("Reset Framing on the part first", out["message"])
+            self.assertEqual(before, (top.transform.offset_x, bottom.transform.offset_x))
+
+    def test_swap_still_works_with_frame_inside_keys(self):
+        strips, top, _bottom, backend = _split("split_half")
+        backend.frame = 1
+        ra.set_inside(None, strips, ["clip"], backend, x=-0.5, key=True)
+        self.assertEqual(ra.swap_parts(None, strips, ["clip"], backend)["status"], "ok")
+
+
+class TestPickParts(unittest.TestCase):
+
+    def test_the_rule(self):
+        strips, _t, _b, _backend = _split("split_half")
+        both = ["clip", "clip (bottom)"]
+        self.assertEqual(ra.pick_parts(strips, both, "clip"), (["clip"], []))
+        self.assertEqual(ra.pick_parts(strips, both, "clip (bottom)"), (["clip (bottom)"], []))
+        self.assertEqual(ra.pick_parts(strips, both, "talk"), (both, []))
+        self.assertEqual(ra.pick_parts(strips, both, None), (both, []))
+        self.assertEqual(ra.pick_parts(strips, ["clip (bottom)"], "clip"), (["clip (bottom)"], []))
+        self.assertEqual(ra.pick_parts(strips, ["clip", "talk"], "talk"), (["clip", "talk"], []))
+
+    def test_follow_takes_one_part_or_refuses_the_pair(self):
+        strips, _t, _b, _backend = _split("split_half")
+        both = ["clip", "clip (bottom)"]
+        self.assertEqual(ra.pick_parts(strips, both, "clip", only_fixed=True), (["clip"], []))
+        self.assertEqual(ra.pick_parts(strips, both, "talk", only_fixed=True), ([], ["clip"]))
+        self.assertEqual(ra.pick_parts(strips, ["clip"], "talk", only_fixed=True), (["clip"], []))
+
+    def test_track_all_parts_are_not_touched_by_the_follow_rule(self):
+        strips, _t, _b, _backend = _split("track_all")
+        both = ["clip", "clip (bottom)"]
+        self.assertEqual(ra.pick_parts(strips, both, "talk", only_fixed=True), (both, []))
+
+    def test_a_split_makes_the_top_part_the_active_strip(self):
+        strips = _edit()
+        seen = []
+
+        class Active(KeyedStand):
+            def set_active(self, scene, strip):
+                seen.append(strip.name)
+        _apply(strips, "split_half", ["clip"], Active())
+        self.assertEqual(seen, ["clip"])
+        self.assertTrue(strips[0].select and next(s for s in strips if s.name == "clip (bottom)").select)
+
+    def test_the_part_label(self):
+        strips, top, bottom, _b = _split("split_half")
+        self.assertEqual(ra.part_label(top), "top part of 'clip'")
+        self.assertEqual(ra.part_label(bottom), "bottom part of 'clip'")
 
 
 if __name__ == "__main__":

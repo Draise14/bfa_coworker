@@ -249,6 +249,8 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
             len(outside), ", ".join(outside[:5]) + (", ..." if len(outside) > 5 else "")))
         targets = [s for s in targets if s.name not in outside]
     if not targets:
+        if len(skipped) == 1 and skipped[0].startswith("Select one part"):
+            raise reframe.ReframeError(skipped[0] + ".")
         raise reframe.ReframeError("Nothing to follow: " + ("; ".join(skipped) or "select strips that Make Vertical has framed"))
     ask = None
     note = ""
@@ -321,10 +323,20 @@ def _targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[str]]:
     keys both) or a part of the other splits (half, top or bias: that part alone, #741)."""
     ok, skipped = [], []
     level = list(scene.sequence_editor.strips_all) if scene.sequence_editor else []
+    strips = list(strips)
+    # Half and Half / bias parts: one part at a time.  Both selected and one of them active: that one; neither: refused (#741).
+    active = getattr(getattr(scene.sequence_editor, "active_strip", None), "name", None)
+    keep, pairs = ra.pick_parts(level, [s.name for s in strips], active, only_fixed=True)
+    if pairs:
+        skipped.append("Select one part to follow its subject, or use Track All for both")
+    strips = [s for s in strips if s.name in keep]
     for s in strips:
         tag = ra.tag_of(s)
         if _is_fixed_part(s):
-            if s not in ok:
+            why = ra._problem(s)                                  # pylint: disable=protected-access
+            if why:
+                skipped.append("{:s} ({:s})".format(s.name, why))
+            elif s not in ok:
                 ok.append(s)
             continue
         if tag is not None and tag["layout"] == "track_all":
@@ -355,8 +367,8 @@ def clear_strip_keys(scene: Any, strip: Any) -> int:
 
 
 def _key_part(scene: Any, strip: Any, index: int, tracks: list, fps: float, sw: int, sh: int,
-              fw: int, fh: int, layout_id: str = "track_all") -> int:
-    rect = rl.part_rects(layout_id, fw, fh)[index]
+              fw: int, fh: int) -> int:
+    rect = rl.part_rects("track_all", fw, fh)[index]
     keys, zoom = sf.part_framing(tracks, rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps)
     clear_strip_keys(scene, strip)
     if not keys:
@@ -394,7 +406,7 @@ def apply_split(scene: Any, base_name: str, analysis: Any) -> str:
     return split_status(base_name, analysis, second, top_keys, bottom_keys)
 
 
-def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any) -> str:
+def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any, layout: str = "single") -> str:
     """Key *strip*, a part of Half and Half or a bias split, to follow the main subject (#741): the part's own Frame Inside
     framing, the way Track All keys its top part; the other part is untouched.  The status text."""
     if not analysis.primary:
@@ -407,10 +419,17 @@ def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any) -> str:
         return "{:s}: {!s}".format(strip.name, ex)
     fw, fh = backend.canvas_size(scene)
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
-    backend.clear_keys(scene, strip)                                # its Frame Inside keys go with the old framing
-    keys = _key_part(scene, strip, tag["part"], list(analysis.primary), fps, sw, sh, fw, fh, tag["layout"])
-    return "{:s}: this part follows the {:s} ({:d} keys); the other part is untouched. Reset Framing gives it back".format(
-        strip.name, analysis.primary[0].kind, keys)
+    rect = rl.part_rects(tag["layout"], fw, fh)[tag["part"]]
+    found, zoom = sf.part_framing(list(analysis.primary), rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps)
+    if not found:
+        return "{:s}: no subject found, the part keeps its framing".format(strip.name)
+    # Frame Inside's own keying: every frame where the pan moves is a key (a straight line between two keys lets 1 px of black
+    # show at the seam: the crop is whole pixels), and the keys are the part's Frame Inside keys, so Pan and Zoom go on from them.
+    ra.key_inside(scene, strip, backend, {int(f): (u, v, zoom) for f, u, v in found})
+    keys = len(found)
+    note = " (the Layout choice is ignored: a part follows one subject)" if layout != "single" else ""
+    return "{:s}: this part follows the {:s} ({:d} keys); the other part is untouched. Reset Framing gives it back{:s}".format(
+        strip.name, analysis.primary[0].kind, keys, note)
 
 
 def split_status(base_name: str, analysis: Any, second: list, top_keys: int, bottom_keys: int) -> str:
@@ -449,7 +468,7 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
             continue
         tagged = ra.tag_of(strip)
         if _is_fixed_part(strip):
-            lines.append(follow_part(scene, strip, tagged, analysis))
+            lines.append(follow_part(scene, strip, tagged, analysis, layout))
             continue
         in_split = tagged is not None and tagged["layout"] == "track_all"
         if not analysis.primary:

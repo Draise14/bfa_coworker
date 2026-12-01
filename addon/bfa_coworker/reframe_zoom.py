@@ -200,11 +200,13 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
                 ease_s: float = DEFAULT_EASE_S) -> dict[str, Any]:
     """:func:`zoom_to` for each of *strips*: ``{"done": [names], "skipped": [{strip, reason}], "message": text}``."""
     from .reframe import ReframeError
-    done, skipped = [], []
+    done, skipped, parts = [], [], []
     for strip in strips:
         try:
             zoom_to(scene, strip, region, zoom, punch_in, ease_s)
             done.append(strip.name)
+            if _layouts.is_split_part(strip):
+                parts.append(_layouts.part_label(strip))
         except ReframeError as ex:
             skipped.append({"strip": strip.name, "reason": str(ex)})
     label = next((r[1] for r in REGIONS if r[0] == region), region)
@@ -212,6 +214,8 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
     if done:
         message = "Zoomed {:d} strip{:s} to {:s} at {:g}x{:s}".format(
             len(done), "" if len(done) == 1 else "s", label, float(zoom), " as a punch-in (eases in, holds, eases out)" if punch_in else "")
+        if parts:
+            message += " (inside the " + ", ".join(parts) + ")"
     if skipped:
         message += ("; " if message else "") + "left alone: " + "; ".join(s["reason"] for s in skipped[:3])
     return {"done": done, "skipped": skipped, "message": message or "Nothing to zoom"}
@@ -272,6 +276,9 @@ class BFACW_OT_reframe_zoom_to(Operator):
         if not strips:
             self.report({'WARNING'}, "Select movie, image or scene strips to zoom.")
             return {'CANCELLED'}
+        active = getattr(getattr(editor, "active_strip", None), "name", None)
+        names, _refused = _layouts.pick_parts(editor.strips_all, [s.name for s in strips], active)   # one part of a split (#741)
+        strips = [s for s in strips if s.name in names]
         out = zoom_strips(scene, strips, self.region, float(self.zoom), self.punch_in, self.ease)
         self.report({'INFO'} if out["done"] else {'WARNING'}, out["message"])
         return {'FINISHED'} if out["done"] else {'CANCELLED'}

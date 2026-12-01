@@ -262,7 +262,7 @@ class TestSetInside(unittest.TestCase):
         top.keys = {1: None}                                     # keyed by Track All: no anchors
         out = ra.set_inside(None, strips, ["clip"], backend, x=1.0)
         self.assertEqual(out["status"], "nothing")
-        self.assertIn("Track All", out["skipped"][0]["reason"])
+        self.assertIn(ra.FOLLOW_KEYED, out["skipped"][0]["reason"])
 
     def test_key_makes_the_first_key_at_the_current_frame(self):
         strips, top, _b, backend = _split()

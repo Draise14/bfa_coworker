@@ -575,14 +575,6 @@ def to_plain(scene: Any, strip: Any, from_blur: bool = False) -> bool:
     return True
 
 
-def whole_picture_message(name: str, mode: str) -> str:
-    """Why Centre Crop / Blur Fill do not go on a part of a split (#741): they frame the whole picture; the button to press."""
-    crop = mode != "BLUR_FILL"
-    return ("'{:s}' is part of a split, and {:s} frames the whole picture: press {:s} in Strip > Reframe Layout to give the "
-            "strip that (it replaces the split).".format(name, "Centre Crop" if crop else "Blur Fill",
-                                                         "Full Frame" if crop else "Blur Fill"))
-
-
 def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False) -> str:
     """Frame *strip* in *mode*; returns added / kept / reset / converted.
 
@@ -590,7 +582,8 @@ def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False) -> str
     modifier.  A Centre Crop modifier from before #632 is turned into the plain crop (``converted``,
     same framing) unless it is Blur Fill or keyed."""
     if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606)
-        raise ReframeError(whole_picture_message(strip.name, mode))
+        raise ReframeError("'{:s}' is part of a split: Strip > Reframe > {:s} makes it one picture again.".format(
+            strip.name, "Blur Fill" if mode == "BLUR_FILL" else "Centre Crop"))
     mod = find_modifier(strip)
     plain = plain_marker(strip) is not None
     if mode == "CROP":
@@ -782,9 +775,13 @@ _PART_ACTIONS = {"LEFT", "RIGHT", "UP", "DOWN", "ZOOM_IN", "ZOOM_OUT"}
 
 def _reframe_part(scene: Any, strip: Any, action: str, step: float) -> str:
     """Pan, zoom or reset the picture inside *strip*, a part of a split (#741): its Frame Inside values, the other part
-    untouched.  Centre Crop and Blur Fill frame the whole picture and are refused with the button to press."""
+    untouched.  Centre Crop and Blur Fill make the strip one picture again, as the layout buttons do (``single``)."""
     if action in {"CROP", "BLUR_FILL"}:
-        raise ReframeError(whole_picture_message(strip.name, action))
+        from . import reframe_layouts
+        out = reframe_layouts.build(scene, "full_blur" if action == "BLUR_FILL" else "full", [strip.name])
+        if out.get("status") != "ok":
+            raise ReframeError("'{:s}' {:s}".format(strip.name, out.get("message", "could not be made one picture")))
+        return "single"
     if action != "RESET_FRAMING" and action not in _PART_ACTIONS:
         raise ReframeError("Unknown Reframe action {!r}.".format(action))
     from . import reframe_layouts
@@ -1147,25 +1144,48 @@ class BFACW_OT_reframe(Operator):
         if not strips:
             self.report({'WARNING'}, "Select movie, image or scene strips to reframe.")
             return {'CANCELLED'}
-        done: list[str] = []
-        inside = 0
+        ed = scene.sequence_editor
+        active = getattr(getattr(ed, "active_strip", None), "name", None)
+        # the two parts of a split are connected strips: one click selects both, so the active one stands for its split
+        names, _refused = _layouts.pick_parts(ed.strips_all, [s.name for s in strips], active)
+        plain: list[str] = []
+        parts: list[str] = []
+        singles: list[str] = []
         refused: list[str] = []
-        for s in strips:
+        gone: set[str] = set()
+        for name in names:
+            s = ed.strips_all.get(name)
+            if s is None or name in gone:                  # made one picture with its partner a moment ago
+                continue
             part = _layouts.is_split_part(s)
+            label = _layouts.part_label(s) if part else name
+            base = (_layouts.tag_of(s) or {}).get("group") or name
+            if part and self.action in {"CROP", "BLUR_FILL"}:
+                partner = _layouts.find_partner(ed.strips_all, s)
+                gone.update([partner.name] if partner is not None else [])
             try:
-                apply_reframe(scene, s, self.action, self.step)
+                result = apply_reframe(scene, s, self.action, self.step)
             except ReframeError as ex:                  # each strip by its own rule; the others go on
                 refused.append(str(ex))
                 continue
-            done.append(s.name)
-            inside += bool(part)
-        if not done:
+            if result == "single":
+                singles.append(base)
+            elif part:
+                parts.append(label)
+            else:
+                plain.append(name)
+        if not (plain or parts or singles):
             self.report({'ERROR'}, refused[0] if len(refused) == 1 else "{:s} (and {:d} more)".format(refused[0], len(refused) - 1))
             return {'CANCELLED'}
         label = next((a[1] for a in _ACTIONS if a[0] == self.action), self.action)
-        line = "{:s}: {:d} strip{:s}".format(label, len(done), "" if len(done) == 1 else "s")
-        if inside:
-            line += ", {:d} of them inside a part of a split".format(inside)
+        pieces = []
+        if plain:
+            pieces.append("{:s}: {:d} strip{:s}".format(label, len(plain), "" if len(plain) == 1 else "s"))
+        if parts:
+            pieces.append("{:s}: {:s}".format(label, ", ".join(parts)))
+        for base in singles:
+            pieces.append("'{:s}' is one picture again ({:s})".format(base, label))
+        line = "; ".join(pieces)
         if refused:
             line += ". Not changed: " + refused[0] + (" (and {:d} more)".format(len(refused) - 1) if len(refused) > 1 else "")
         self.report({'WARNING'} if refused else {'INFO'}, line)

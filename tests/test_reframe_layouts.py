@@ -346,7 +346,7 @@ def _snap(strips):
         t, c = s.transform, s.crop
         out.append((s.name, s.type, s.channel, s.left_handle, s.right_handle,
                     (round(t.offset_x, 6), round(t.offset_y, 6), round(t.scale_x, 6), round(t.scale_y, 6)),
-                    (c.min_x, c.max_x, c.min_y, c.max_y), s.mod, s.keyed, repr(sorted(s.props.items()))))
+                    (c.min_x, c.max_x, c.min_y, c.max_y), s.mod, s.keyed, repr(sorted((k, v) for k, v in s.props.items() if k != ra.NOW))))      # the remembered framing is bookkeeping
     return out
 
 
@@ -668,6 +668,7 @@ class TestSwapAndReset(unittest.TestCase):
         out = ra.swap_parts(None, strips, ["clip"], Stand())
         self.assertEqual(out["status"], "nothing")
         self.assertIn("Swap is not available for Track All", out["message"])
+        self.assertIn("Reset Framing on the part first", out["message"])
         self.assertEqual(_snap(strips), before)
 
     def test_reset_of_full_frame_and_tracked(self):
@@ -878,11 +879,7 @@ class TestOtherEntries(unittest.TestCase):
         make = text[text.index("def make_vertical"):text.index("# -- Nudge / mode / reset")]
         self.assertIn("left_alone", make)
         self.assertIn("_layouts.is_split_part(s)", make)
-        # #741: the operator hands a part to apply_reframe (Frame Inside) instead of refusing it; the refusals are
-        # per strip (test_reframe_part_741)
-        operator = text[text.index("class BFACW_OT_reframe(Operator)"):text.index("class BFACW_OT_reframe_follow_subject")]
-        self.assertIn("is_split_part", operator)
-        self.assertIn("apply_reframe(scene, s, self.action, self.step)", operator)
+        # #741: the operator no longer drops the parts (test_reframe_part_741 runs it on parts)
 
     def test_the_tag_cleared_before_the_modifier_is_made(self):
         # reframe_strip refuses a tagged part, so a layout change clears the tag first.

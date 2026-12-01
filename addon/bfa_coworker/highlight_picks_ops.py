@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Highlights H4 (#614), the Blender side: the **Highlights** panel in the Sequencer's Coworker tab, the picks on
+Highlights H4 (#614), the Blender side: the **Highlights** panel in the Sequencer's Marker tab, the picks on
 the scene, Find, Preview, Check, Dismiss and the markers switch.  The store, the placing after a cut and the
 marker plan are ``highlight_picks.py`` (bpy-free).
 
@@ -30,6 +30,9 @@ __all__ = (
     "BFACW_OT_highlights_preview",
     "BFACW_OT_highlights_stop",
     "BFACW_PT_highlights",
+    "BFACW_PT_marker_sidebar",
+    "BFACW_PT_marker_toolshelf",
+    "marker_state",
     "register",
     "unregister",
 )
@@ -49,11 +52,13 @@ from . import highlight_picks as hp
 from . import scene_reader_ops
 from .shared import icon as safe_icon
 from .wand_progress import WandProgress
+from .wand import marker_entries
+from .wand import panel_places as places
 from .wand import scene as _seq
 from .wand import sequencer as _wand
 from .wand.spec import agent_line
 
-CATEGORY = "Coworker"
+CATEGORY = places.MARKER_CATEGORY
 PANEL_LABEL = "Highlights"
 VIEWS = frozenset({"SEQUENCER", "SEQUENCER_PREVIEW"})
 SECONDS = (("15", "15 s", "Short pieces: one quick idea", "TIME", 0),
@@ -145,7 +150,8 @@ def check(scene: Any) -> tuple[dict[str, int] | None, str]:
         return None, "Couldn't read the edit: {!s}".format(ex)
     if not got["sentences"]:
         return None, "No speech to place the picks in: " + " ".join(got["report"]["messages"])
-    counts = hp.place_all(store, got["sentences"], _wand._fps(scene))      # pylint: disable=protected-access
+    counts = hp.place_all(store, got["sentences"], _wand._fps(scene),      # pylint: disable=protected-access
+                          got.get("revisions"))
     store["found"] = dict(store["found"], edit=edit_signature(scene))
     if store["markers_on"]:
         sync_markers(scene, store)
@@ -190,9 +196,9 @@ def _idle_job() -> dict[str, Any]:
 
 _JOB: dict[str, Any] = _idle_job()
 # #694: the one line the status bar and the panel show while the search runs ("Find Highlights: reading part 2 of 4,
-# 14 s. Stop: Highlights panel.").  No Esc: a modal Esc takes the key for the whole window, and the search is
+# 14 s. Stop: Marker menu.").  No Esc: a modal Esc takes the key for the whole window, and the search is
 # something the artist watches while doing other things; the panel's Stop does it.
-_PROGRESS = WandProgress("Find Highlights", "Stop: Highlights panel.")
+_PROGRESS = WandProgress("Find Highlights", "Stop: Marker menu.")
 
 
 def _reset_job() -> None:
@@ -270,7 +276,7 @@ def _job_tick() -> float | None:
         # a search the agent started has no step of its own while its chat turn is open (the turn's step holds the picks)
         if _JOB["source"] == "panel" or not coworker_api.any_turn_open():
             _wand._push_undo("Find Highlights")      # pylint: disable=protected-access
-        notes = " ".join(out["report"].get("messages") or [])
+        notes = " ".join(list(out["report"].get("messages") or []) + list(box.get("notes") or []))
         _JOB.update(report=out["report"], message=(hp.summary(store, _wand._fps(scene), scene.frame_start).splitlines()[0] + " " + notes).strip(),   # pylint: disable=protected-access
                     level="ok" if found else "warn", summary=hp.summary(store, _wand._fps(scene), scene.frame_start))   # pylint: disable=protected-access
         _PROGRESS.finish(("stopped after {elapsed}: " if stopped else "done in {elapsed}: ")
@@ -330,7 +336,8 @@ def start_search(scene: Any, seconds: Any, kind: str, count: int, source: str = 
         raise SearchError(str(ex), ex.kind) from ex
     # the edit's signature belongs to the sentences read now, not to the edit as it is when the search ends
     box: dict[str, Any] = {"sentences": got["sentences"], "seconds": seconds, "kind": kind,
-                           "count": count, "edit": edit_signature(scene)}
+                           "count": count, "edit": edit_signature(scene),
+                           "notes": [m for m in got["report"]["messages"] if m.startswith("Not transcribed")]}
     opts = {"fps": _wand._fps(scene), "kind": kind, "seconds": float(seconds),      # pylint: disable=protected-access
             "count": int(count), "context": scene_reader_ops.context_tokens()}
     stop = threading.Event()
@@ -383,7 +390,7 @@ class BFACW_OT_highlights_find(Operator):
                 return {'FINISHED'} if level == 'INFO' else {'CANCELLED'}
             self.report({'ERROR'}, str(ex))
             return {'CANCELLED'}
-        self.report({'INFO'}, "Searching {:d} sentences. The Highlights panel shows the progress.".format(count))
+        self.report({'INFO'}, "Searching {:d} sentences. The Marker tab shows the progress.".format(count))
         return {'FINISHED'}
 
 
@@ -663,6 +670,7 @@ class BFACW_OT_highlights_markers(Operator):
 
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The Find dialog: options in boxes with a header each, then where the transcript text goes."""
+    _note_untranscribed(layout, 56)
     box = layout.box()
     box.label(text="Length: the longest a short may be", icon=safe_icon("TIME"))
     box.prop(op, "seconds", expand=True)
@@ -676,6 +684,15 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box = layout.box()
     box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind == "local" else "WORLD"))
     _wrapped(box, text, 56)
+
+
+def _note_untranscribed(layout: Any, width: int, scene: Any = None) -> None:
+    """Strips of the edit whose part is not transcribed (#739): the one sentence every reader of the edit says."""
+    if scene is None:
+        scene = _seq.sequencer_scene(bpy.context) or bpy.context.scene
+    text = scene_reader_ops.not_transcribed_text(scene)
+    if text:
+        _wrapped(layout, text, width, "ERROR")
 
 
 def _wrapped(layout: Any, text: str, width: int, icon: str = "NONE", lines: int = 0) -> None:
@@ -718,18 +735,36 @@ def _draw_pick(layout: Any, pick: dict[str, Any], fps: float, frame_start: int, 
     row.operator("bfacw.highlights_dismiss", text="Dismiss", icon=safe_icon("X")).pick = pick["id"]
 
 
+def marker_state(context: Any) -> tuple[bool, bool, bool]:
+    """``(a search runs, there are picks, the markers switch is on)``: what the Marker entries need (#742)."""
+    scene = _seq.sequencer_scene(context)
+    store = load(scene) if scene is not None else hp.empty()
+    return (bool(_JOB["running"]), bool(store["picks"]) and not store.get("elsewhere"), bool(store["markers_on"]))
+
+
+def _registered(cls_name: str) -> bool:
+    return getattr(bpy.types, cls_name, None) is not None
+
+
+def _hint(tabs: bool) -> str:
+    """The line of an empty panel: what Find Highlights does and where its button is."""
+    if tabs:
+        return "No highlights yet. Find Highlights is in the Marker menu and in the toolshelf's Marker tab."
+    return "No highlights yet. Find Highlights (above, or in the Marker menu) looks through the transcript for pieces that stand alone."
+
+
 def _draw_panel(layout: Any, context: Any) -> None:
+    """The picks panel (sidebar, Marker tab): the progress line, the message and the list of picks with their buttons.  The
+    buttons that start and stop the search (Marker menu, the toolshelf's Marker tab, or the panel above in Blender) are
+    ``wand/marker_entries.py``'s."""
     scene = _seq.sequencer_scene(context)
     store = load(scene)
     fps = _wand._fps(scene)       # pylint: disable=protected-access
     width = int((context.region.width - 64) / 7) if context.region else 40
-    main = layout.row()
-    main.scale_y = 1.4
-    main.operator("bfacw.highlights_find", icon=safe_icon("VIEWZOOM"))
+    _note_untranscribed(layout, width, scene)       # #744: strips whose part is not transcribed
     if _JOB["running"]:
-        # the same line as the status bar (#694), wrapped so its number is never cut off; Stop under it
+        # the same line as the status bar (#694), wrapped so its number is never cut off
         _wrapped(layout, _PROGRESS.line() or _JOB["progress"] or "Searching...", width, "SORTTIME", lines=3)
-        layout.operator("bfacw.highlights_stop", text="Stop", icon=safe_icon("CANCEL"))
     elif _JOB["message"]:
         _wrapped(layout, _JOB["message"], width, "ERROR" if _JOB["level"] != "ok" else "CHECKMARK")
     picks = store["picks"]
@@ -741,23 +776,18 @@ def _draw_panel(layout: Any, context: Any) -> None:
             _draw_pick(layout, pick, fps, scene.frame_start, width, not fits_problem(pick, scene))
         if stale:
             _wrapped(layout, "The edit changed since these were found.", width, "ERROR")
-        row = layout.row(align=True)
-        row.operator("bfacw.highlights_markers", text="Markers", icon=safe_icon("MARKER_HLT"),
-                     depress=bool(store["markers_on"]))
-        row.operator("bfacw.highlights_check", text="Check Picks", icon=safe_icon("FILE_REFRESH"), depress=False)
     elif not _JOB["running"] and not _JOB["message"]:
-        _wrapped(layout, "No highlights yet. Find Highlights looks through the transcript for pieces that stand "
-                         "alone.", width, "INFO")
+        _wrapped(layout, _hint(places.tabs_on(context.space_data)), width, "INFO")
 
 
 class BFACW_PT_highlights(Panel):
-    """The Highlights panel in the Sequencer's Coworker tab (Blender and Bforartists)"""
+    """The Highlights picks in the sidebar's Marker tab (the tab of the header's Marker menu)"""
     bl_label = PANEL_LABEL
     bl_idname = "BFACW_PT_highlights"
     bl_space_type = "SEQUENCE_EDITOR"
     bl_region_type = "UI"
-    bl_category = CATEGORY
-    bl_order = 1          # right under Reframe
+    bl_category = places.MARKER_CATEGORY
+    bl_order = places.MARKER_ORDER["highlights"]
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -772,11 +802,52 @@ class BFACW_PT_highlights(Panel):
         _draw_panel(self.layout, context)
 
 
+class BFACW_PT_marker_sidebar(Panel):
+    """The Marker entries as buttons in the sidebar's Marker tab, above the picks (Blender; Bforartists with its toolshelf
+    tabs off)"""
+    bl_label = "Highlights and Chapters"
+    bl_idname = "BFACW_PT_marker_sidebar"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = places.MARKER_CATEGORY
+    bl_order = places.MARKER_ORDER["buttons"]
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return places.sidebar_poll(context.space_data, VIEWS) and _seq.sequencer_scene(context) is not None
+
+    def draw(self, context: Any) -> None:
+        running, picks, markers_on = marker_state(context)
+        col = self.layout.column(align=True)
+        col.scale_y = 1.4
+        marker_entries.draw_section(col, marker_entries.rows(running, picks, _registered), markers_on)
+
+
+class BFACW_PT_marker_toolshelf(Panel):
+    """The Marker entries in Bforartists' toolshelf, tab Marker: a shorthand of the header's Marker menu section"""
+    bl_label = "Highlights and Chapters"
+    bl_idname = "BFACW_PT_marker_toolshelf"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "TOOLS"
+    bl_category = places.MARKER_CATEGORY
+    bl_order = places.MARKER_ORDER["buttons"]
+    bl_options = {"HIDE_BG"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return places.shelf_poll(context.space_data, VIEWS) and _seq.sequencer_scene(context) is not None
+
+    def draw(self, context: Any) -> None:
+        running, picks, markers_on = marker_state(context)
+        marker_entries.draw_toolshelf(self.layout, context, marker_entries.rows(running, picks, _registered), markers_on)
+
+
 # -- registration -----------------------------------------------------------------------------------
 
 _CLASSES = (BFACW_OT_highlights_find, BFACW_OT_highlights_stop, BFACW_OT_highlights_check,
             BFACW_OT_highlights_preview, BFACW_OT_highlights_make_short, BFACW_OT_highlights_dismiss,
-            BFACW_OT_highlights_markers, BFACW_PT_highlights)
+            BFACW_OT_highlights_markers, BFACW_PT_highlights, BFACW_PT_marker_sidebar)
+_TOOLSHELF = (BFACW_PT_marker_toolshelf,)             # Bforartists only: Blender refuses a TOOLS category
 _DONE: list[type] = []
 
 
@@ -799,7 +870,7 @@ def _on_load(*_args: Any) -> None:
 
 def register() -> None:
     importlib.import_module(__package__ + ".highlight_tools")      # #616: the bridge's tools find it among the loaded modules
-    for cls in _CLASSES:
+    for cls in _CLASSES + (_TOOLSHELF if _wand._has_toolshelf_tabs() else ()):  # pylint: disable=protected-access
         bpy.utils.register_class(cls)
         _DONE.append(cls)
     handlers = getattr(bpy.app.handlers, "load_pre", None)

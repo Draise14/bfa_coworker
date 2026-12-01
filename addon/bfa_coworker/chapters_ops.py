@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Make Chapters (#542), the Blender side: the **Make Chapters...** wand (the Sequencer's Video panel and Strip
-menu, the Transcript panel), its dialog, the search on a worker thread, and what it writes: timeline markers
+Make Chapters (#542), the Blender side: the **Make Chapters...** wand (the header's Marker menu and the Marker
+tabs, the Transcript panel), its dialog, the search on a worker thread, and what it writes: timeline markers
 (``CH1: Title``) and a text data-block with the list in the ``0:00 Title`` form video sites accept.  The checks and
 the texts are ``chapters.py`` (bpy-free).
 
@@ -176,7 +176,7 @@ def finish() -> tuple[set[str], str]:
         _PROGRESS.finish("stopped after {elapsed}: no answer")
     else:
         out = box["result"]
-        notes = " ".join(out["report"].get("messages") or [])
+        notes = " ".join(list(out["report"].get("messages") or []) + list(box.get("notes") or []))
         if out["chapters"]:
             info = apply(scene, out["chapters"], fps)
             _wand._push_undo("Make Chapters")      # pylint: disable=protected-access
@@ -231,7 +231,7 @@ def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
     if len(ed.meta_stack):
         return "Leave the meta strip first (Tab): the edit is read from its top level"
     try:
-        got = scene_reader_ops.read(scene, scene_reader_ops.context_tokens())
+        got = scene_reader_ops.read(scene, scene_reader_ops.context_tokens(), "Chapters")
     except Exception as ex:  # pylint: disable=broad-exception-caught
         return "Couldn't read the edit: {!s}".format(ex)
     if not got["sentences"]:
@@ -243,7 +243,8 @@ def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
             asker = ask_json.resolve_asker("Make Chapters")
         except ask_json.Unavailable as ex:
             return str(ex)
-    box: dict[str, Any] = {"sentences": got["sentences"]}
+    box: dict[str, Any] = {"sentences": got["sentences"],
+                           "notes": [m for m in got["report"]["messages"] if m.startswith("Not transcribed")]}
     opts = {"fps": _wand._fps(scene), "frame_start": int(scene.frame_start),       # pylint: disable=protected-access
             "end_frame": int(scene.frame_end) + 1, "count": int(count), "min_seconds": float(min_seconds),
             "context": scene_reader_ops.context_tokens()}
@@ -297,6 +298,9 @@ def _auto_text(scene: Any) -> str:
 
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The dialog: options in boxes with a header each, then where the transcript text goes, then what removes."""
+    text = scene_reader_ops.not_transcribed_text(_seq.sequencer_scene(bpy.context) or bpy.context.scene, "Chapters")
+    if text:
+        _wrapped(layout, text, 56, "ERROR")
     box = layout.box()
     box.label(text="Count: about how many chapters", icon=safe_icon("SORTSIZE"))
     box.prop(op, "count_auto")

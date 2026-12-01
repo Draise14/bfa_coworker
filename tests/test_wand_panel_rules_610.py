@@ -36,13 +36,16 @@ _BUTTON_SCOPES = (
     ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header", "_wand")),
     ("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
     ("reframe.py", ("BFACW_MT_reframe",)),
-    ("reframe_layouts.py", ("_layout_button", "_draw_buttons", "BFACW_MT_reframe_layout")),
-    ("wand/reframe_entries.py", ("LayoutEntry", "ActionEntry")),
-    ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu", "_draw_progress_box")),      # #694 the progress box
+    ("reframe_layouts.py", ("_draw_buttons", "BFACW_MT_reframe_layout")),
+    ("wand/reframe_entries.py", ("draw_entry", "ReframeButton")),                      # #742 the one list of entries
+    ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu", "_draw_progress_box", "_draw_marker_menu",
+                           "_draw_submenu")),
+    ("wand/marker_entries.py", ("draw_entry", "MarkerButton")),                                           # #742      # #694 the progress box
     ("wand/icons.py", ("operator", "menu")),
-    ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "_draw_dialog")),       # #614
+    ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "_draw_dialog", "BFACW_PT_marker_sidebar",
+                                "BFACW_PT_marker_toolshelf")),                     # #614, #742
     ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),                          # #542 Make Chapters
-    ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to",)),                               # #542 Zoom To
+    ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to", "ZoomButton", "draw_column")),                  # #542 Zoom To
     ("level_voice_ops.py", ("_draw_dialog",)),                                        # #697 Level Voice
 )
 # Panels whose labels that are plain text (not a formatted message) are section headers.
@@ -132,7 +135,7 @@ class LevelVoice(unittest.TestCase):
         self.assertIn("OTHERS[:1] + LAST", ast.unparse(rows))                              # Level Voice, then Remove Levelling
         draw = next(n for n in tree.body if getattr(n, "name", "") == "_draw_strip_menu")
         text = ast.unparse(draw)
-        self.assertLess(text.index("_rows()"), text.index("SUBMENUS"))
+        self.assertLess(text.index("_rows()"), text.rindex("SUBMENUS"))      # (the Preview-only branch has its own)
 
     def test_the_dialog_remove_button_comes_after_the_options(self) -> None:
         node = next(n for n in _tree("level_voice_ops.py").body if getattr(n, "name", "") == "_draw_dialog")
@@ -186,11 +189,18 @@ class DropDowns(unittest.TestCase):
 
 class Order(unittest.TestCase):
     def test_reset_framing_is_the_last_entry_of_the_reframe_menu(self) -> None:
+        # #742: the menu draws from the one list of entries; the list ends with Reset Framing (the one that throws
+        # framing away goes last)
+        pkg = types.ModuleType("bfacw_rules_610_order_pkg")
+        pkg.__path__ = [str(_ADDON)]
+        sys.modules[pkg.__name__] = pkg
+        entries = importlib.import_module(pkg.__name__ + ".wand.reframe_entries")
+        for place in ("reframe", "panel"):
+            rows = [r for r in entries.rows(place, "running") if r is not entries.SEPARATOR]
+            self.assertEqual(rows[-1].label, "Reset Framing", place)
         draw = next(f for c in _scoped(_tree("reframe.py"), ("BFACW_MT_reframe",)) for f in c.body
                     if getattr(f, "name", "") == "draw")
-        ops = [n for n in ast.walk(draw) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "operator"]
-        ops.sort(key=lambda n: (n.lineno, n.col_offset))
-        self.assertIn("Reset Framing", ast.unparse(ops[-1]))
+        self.assertTrue(draw.body)          # (the menu's own drawing is checked against the list in test_reframe_entries)
 
     def test_the_transcript_panels_wands_end_with_the_ones_that_remove(self) -> None:
         panel = _scoped(_tree("transcript_edit_ops.py"), ("BFACW_PT_transcript",))[0]

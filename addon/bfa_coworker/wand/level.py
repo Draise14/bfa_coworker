@@ -50,13 +50,13 @@ __all__ = (
 import hashlib
 import json
 import math
-import time
 from typing import Any, Callable, NamedTuple
 
 import bpy  # pylint: disable=import-error
 
 from . import level_plan as lp
 from . import sequencer as seq
+from .settings_memory import Memory
 
 TAG = "bfacw_level"          # custom property on a levelled strip: {"volume", "keys", "fp", "target"}
 SETTINGS_PROP = "bfacw_level_settings"   # the scene's custom property: the settings Level Voice was last run with (JSON, #748)
@@ -83,43 +83,25 @@ class Prepared(NamedTuple):
 
 # -- what the dialog remembers (#748) ---------------------------------------------------------------------
 
-_LAST_RUN = [0.0]
-_SESSION: dict[str, tuple[float, dict[str, Any]]] = {}   # scene name: (time of the run, settings), this session only
+_MEMORY = Memory(SETTINGS_PROP)         # the shared rules of what a dialog remembers (wand/settings_memory.py)
 
 
 def forget_session(*_args: Any) -> None:
     """A file was loaded: the session copy belongs to the scenes of the file before."""
-    _SESSION.clear()
+    _MEMORY.forget_session()
 
 
 def remember(scene: Any, values: dict[str, Any]) -> None:
     """Keep the settings of a run on the scene (saved with the file), like Highlights and Make Chapters keep theirs.  The
     property is part of the run's undo step, so Ctrl+Z takes it back; a copy in this session, with the time of the run,
     wins over an older scene property, so an undo does not roll the remembered settings back."""
-    stamp = max(time.time(), _LAST_RUN[0] + 1e-3)        # strictly later than the run before
-    _LAST_RUN[0] = stamp
-    _SESSION[getattr(scene, "name", "")] = (stamp, dict(values))
-    try:
-        scene[SETTINGS_PROP] = json.dumps(dict(values, _at=stamp), sort_keys=True)
-    except (TypeError, AttributeError):
-        pass
+    _MEMORY.remember(scene, values)
 
 
 def recall(scene: Any) -> dict[str, Any]:
     """The settings the scene remembers (the newer of the scene property and this session's copy), ``{}`` when it has
     none or they can't be read."""
-    data: dict[str, Any] = {}
-    try:
-        raw = scene.get(SETTINGS_PROP)
-        loaded = json.loads(str(raw)) if raw else {}
-        data = loaded if isinstance(loaded, dict) else {}
-    except (AttributeError, TypeError, ValueError):
-        data = {}
-    stamp = data.pop("_at", 0.0)
-    mine = _SESSION.get(getattr(scene, "name", ""))
-    if mine is not None and (not data or not isinstance(stamp, (int, float)) or mine[0] >= stamp):
-        return dict(mine[1])
-    return data
+    return _MEMORY.recall(scene)
 
 
 def has_levelling(scene: Any, whole_edit: bool = False) -> bool:

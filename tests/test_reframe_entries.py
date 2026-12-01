@@ -4,8 +4,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Tests for #622: the Reframe buttons drawn as Bforartists' toolshelf entries, and the Reframe panels in the
-Preview (bpy-free).
+Tests for #622 and #742: the Reframe entries are one list (bpy-free); the Strip > Reframe menu, the Reframe Layout menu,
+the toolshelf panel and the Blender sidebar box draw from it, so the same action has the same name, icon and order
+everywhere, and no entry is twice in one place.
 
 Run with::
 
@@ -41,7 +42,7 @@ class _Op:
 
 
 class _Layout:
-    """A UILayout stand-in recording every operator drawn (through nested rows too)."""
+    """A UILayout stand-in recording every operator and submenu drawn (through nested rows too)."""
 
     def __init__(self, log=None, enabled=True):
         self.log = [] if log is None else log
@@ -50,132 +51,237 @@ class _Layout:
     def row(self, align=False):
         return _Layout(self.log, self.enabled)
 
-    def __setattr__(self, key, value):
-        object.__setattr__(self, key, value)
+    def column(self, align=False):
+        return self
+
+    def separator(self):
+        self.log.append(("--", {}, None, True))
 
     def operator(self, idname, **kwargs):
         op = _Op()
         self.log.append((idname, kwargs, op, self.enabled))
         return op
 
-
-def _draw(entry, as_icon):
-    layout = _Layout()
-    entry.draw(layout, as_icon=as_icon)
-    return layout.log
+    def menu(self, idname, **kwargs):
+        self.log.append((idname, kwargs, None, self.enabled))
 
 
-class TestEntries(unittest.TestCase):
+class _Base(unittest.TestCase):
 
     def setUp(self):
-        self.patch = [(E.icons, "icon_id", E.icons.icon_id), (E, "_blender_icon", E._blender_icon)]
+        self.saved = E.icons.icon_id, E._blender_icon
         E.icons.icon_id = lambda name: 7 if name else 0
         E._blender_icon = lambda name: "B:" + name
 
     def tearDown(self):
-        for obj, name, value in self.patch:
-            setattr(obj, name, value)
+        E.icons.icon_id, E._blender_icon = self.saved
 
-    def _real(self, current=""):
-        return [e for e in E.entries(current) if e is not E.SEPARATOR]
 
-    def test_one_entry_per_ready_layout_then_track_all_swap_reset(self):
-        got = self._real()
-        layouts = [e for e in got if isinstance(e, E.LayoutEntry)]
-        self.assertEqual([e.item.id for e in layouts if e.enabled], list(rl.buildable()))
-        self.assertEqual([e.item.id for e in layouts if not e.enabled], [])
-        self.assertEqual([e.operator for e in got[-2:]], ["bfacw.reframe_swap", "bfacw.reframe_reset"])
-        self.assertEqual(got.index(next(e for e in layouts if e.item.id == "track_all")), len(layouts) - 1)
+def _ids(rows):
+    return [r.id for r in rows if r is not E.SEPARATOR]
 
-    def test_each_ready_layout_sets_its_layout_on_the_operator(self):
-        for entry in self._real():
-            if not isinstance(entry, E.LayoutEntry) or not entry.enabled:
+
+class TestTheList(_Base):
+
+    def test_one_name_and_one_icon_per_action(self):
+        by_id = {e.id: e for e in E.ENTRIES}
+        self.assertEqual(by_id["full"].label, "Centre Crop")
+        self.assertEqual(by_id["full_blur"].label, "Blur Fill")
+        self.assertEqual(by_id["full_tracked"].label, "Follow Subject")
+        self.assertEqual(by_id["reset"].label, "Reset Framing")
+        for old in ("Full Frame", "Tracked", "Reset"):
+            self.assertNotIn(old, [e.label for e in E.ENTRIES], old)
+        # the layouts' own words follow (the chat's summaries and the tool read them)
+        self.assertEqual([rl.layout(i).label for i in ("full", "full_blur", "full_tracked")],
+                         ["Centre Crop", "Blur Fill", "Follow Subject"])
+        self.assertEqual([rl.layout(i).short for i in ("full", "full_blur", "full_tracked")],
+                         ["Centre Crop", "Blur Fill", "Follow Subject"])
+        # Coworker's colour PNG of the layout, with the Blender icon as the fallback
+        for ident in ("full", "full_blur", "full_tracked"):
+            self.assertEqual(by_id[ident].icon, rl.layout(ident).icon)
+            self.assertEqual(by_id[ident].fallback, rl.layout(ident).fallback)
+
+    def test_every_entry_is_an_operator_or_a_submenu_with_an_icon_to_draw(self):
+        for entry in E.ENTRIES:
+            self.assertTrue(bool(entry.operator) != bool(entry.menu), entry.id)
+            self.assertTrue(entry.fallback and entry.fallback != "NONE", entry.id)
+            self.assertTrue(entry.label, entry.id)
+        self.assertEqual(len({e.id for e in E.ENTRIES}), len(E.ENTRIES))
+
+    def test_the_order(self):
+        self.assertEqual(_ids(E.rows("panel", "running")),
+                         ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out",
+                          "full", "full_blur", "full_tracked", "follow_stop",
+                          "split_half", "split_top", "split_bottom", "track_all", "swap", "reset"])
+        self.assertEqual(_ids(E.rows("reframe", "running")),
+                         ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out",
+                          "full", "full_blur", "zoom_to", "full_tracked", "follow_stop", "reset"])
+        self.assertEqual(_ids(E.rows("layout")), ["split_half", "split_top", "split_bottom", "track_all", "swap"])
+        self.assertEqual(_ids(E.rows("panel"))[-1], "reset", "Reset Framing last")
+        self.assertEqual(_ids(E.rows("reframe"))[-1], "reset", "Reset Framing last")
+
+    def test_groups_are_apart_by_a_separator(self):
+        rows = E.rows("reframe", "x")
+        self.assertEqual(rows.count(E.SEPARATOR), 3)             # move | frame | follow | reset
+        rows = E.rows("panel", "x")
+        self.assertEqual(rows.count(E.SEPARATOR), 4)             # move | frame | follow | layout | reset
+        for place in ("reframe", "layout", "panel"):
+            rows = E.rows(place, "x")
+            self.assertIsNot(rows[0], E.SEPARATOR)
+            self.assertIsNot(rows[-1], E.SEPARATOR)
+
+    def test_stop_follow_subject_only_while_it_runs(self):
+        for place in ("reframe", "panel"):
+            self.assertNotIn("follow_stop", _ids(E.rows(place)))
+            self.assertIn("follow_stop", _ids(E.rows(place, "3 of 20")))
+        self.assertNotIn("follow_stop", _ids(E.rows("layout", "3 of 20")))
+
+    def test_the_menu_is_the_panel_without_the_layouts_and_with_zoom_to(self):
+        panel = {e.id: e for e in E.rows("panel", "x") if e is not E.SEPARATOR}
+        menu = [e for e in E.rows("reframe", "x") if e is not E.SEPARATOR]
+        for entry in menu:
+            if entry.id == "zoom_to":
+                self.assertNotIn(entry.id, panel)            # Zoom To has its own panel
                 continue
-            for as_icon in (True, False):
-                (idname, kwargs, op, _en), = _draw(entry, as_icon)
-                self.assertEqual(idname, "bfacw.reframe_layout")
-                self.assertEqual(op.layout, entry.item.id)
-                self.assertEqual(kwargs["text"], "" if as_icon else entry.item.short)
+            self.assertIs(panel[entry.id], entry)            # the very same entry: same label, icon, operator
+        order = [e.id for e in E.rows("panel", "x") if e is not E.SEPARATOR]
+        self.assertEqual([i for i in order if i in {e.id for e in menu}], [e.id for e in menu if e.id != "zoom_to"])
+
+    def test_no_entry_twice_in_one_place_or_in_the_strip_menu(self):
+        for place in ("reframe", "layout", "panel"):
+            ids = _ids(E.rows(place, "x"))
+            self.assertEqual(len(ids), len(set(ids)), place)
+        self.assertEqual(set(_ids(E.rows("reframe", "x"))) & set(_ids(E.rows("layout", "x"))), set())
+        # a name is not used by two actions
+        labels = [e.label for e in E.ENTRIES]
+        self.assertEqual(len(labels), len(set(labels)))
+
+    def test_every_buildable_layout_is_reachable(self):
+        reachable = {e.layout for e in E.ENTRIES if e.layout}
+        self.assertEqual(reachable, {i.id for i in rl.LAYOUTS})
+        self.assertEqual({e.id for e in E.ENTRIES if e.layout and e.operator == "bfacw.reframe_layout"},
+                         {i.id for i in rl.LAYOUTS if len(i.parts) > 1})
+
+    def test_track_all_is_enabled_now_that_subjects_are_found(self):
+        track = next(e for e in E.ENTRIES if e.id == "track_all")
+        self.assertTrue(track.enabled)
+
+
+class TestDrawing(_Base):
+
+    def _menu(self, where, **kw):
+        layout = _Layout()
+        E.draw_menu(layout, where, **kw)
+        return layout.log
+
+    def _shelf(self, as_icon=False, **kw):
+        layout = _Layout()
+        for entry in E.entries(**kw):
+            if entry is not E.SEPARATOR:
+                entry.draw(layout, as_icon=as_icon)
+        return layout.log
+
+    def test_the_menu_and_the_panel_draw_the_same_name_icon_and_operator(self):
+        shelf = {(row[1].get("text"), row[0]): row[1] for row in self._shelf(running="1 of 9")}
+        menu = [row for row in self._menu("reframe", running="1 of 9") if row[0] != "--"]
+        self.assertTrue(menu)
+        for idname, kwargs, _op, _enabled in menu:
+            if idname == E.ZOOM_TO_MENU:
+                continue
+            twin = next(v for (text, name), v in shelf.items() if text == kwargs["text"] and name == idname)
+            self.assertEqual(twin.get("icon_value"), kwargs.get("icon_value"), kwargs["text"])
+            self.assertEqual(twin.get("icon"), kwargs.get("icon"), kwargs["text"])
+
+    def test_the_layout_menu_draws_the_panels_layout_buttons(self):
+        menu = [r for r in self._menu("layout") if r[0] != "--"]
+        self.assertEqual([r[1]["text"] for r in menu], ["Half and Half", "Top Bias", "Bottom Bias", "Track All", "Swap"])
+        self.assertEqual([getattr(r[2], "layout", None) for r in menu],
+                         ["split_half", "split_top", "split_bottom", "track_all", None])
+
+    def test_each_button_sets_its_properties(self):
+        got = {r[1]["text"]: r for r in self._menu("reframe", running="2 of 9") if r[0] != "--"}
+        self.assertEqual(got["Centre Crop"][0], "bfacw.reframe")
+        self.assertEqual(got["Centre Crop"][2].action, "CROP")
+        self.assertEqual(got["Blur Fill"][2].action, "BLUR_FILL")
+        self.assertEqual(got["Pan Left"][2].action, "LEFT")
+        self.assertEqual(got["Reset Framing"][2].action, "RESET_FRAMING")
+        self.assertEqual(got["Follow Subject"][0], "bfacw.reframe_follow_subject")
+        self.assertEqual(got["Stop Follow Subject (2 of 9)"][0], "bfacw.reframe_follow_stop")
+        self.assertEqual(got["Zoom To"][0], E.ZOOM_TO_MENU)
+
+    def test_centre_crop_blur_fill_and_reset_framing_always_name_bfacw_reframe(self):
+        # #746: the operator handles a part of a split itself, so the entry is the same on every strip
+        # and in every place (the menu and the panel)
+        want = {"Centre Crop": "CROP", "Blur Fill": "BLUR_FILL", "Reset Framing": "RESET_FRAMING"}
+        for log in (self._menu("reframe"), self._shelf()):
+            got = {r[1]["text"]: r for r in log if r[0] != "--"}
+            for text, action in want.items():
+                self.assertEqual((got[text][0], got[text][2].action), ("bfacw.reframe", action), text)
+        for entry in E.ENTRIES:
+            self.assertFalse(hasattr(entry, "on_split"), entry.id)
+        self.assertFalse(hasattr(E, "target"))
 
     def test_only_the_current_layout_is_pressed(self):
         for item in rl.LAYOUTS:
-            if not item.ready:
-                continue
-            pressed = [e.item.id for e in self._real(item.id) if isinstance(e, E.LayoutEntry)
-                       and _draw(e, True)[0][1]["depress"]]
-            self.assertEqual(pressed, [item.id])
-        self.assertFalse(any(_draw(e, True)[0][1]["depress"] for e in self._real("") if isinstance(e, E.LayoutEntry)))
-
-    def test_track_all_is_enabled_now_that_subjects_are_found(self):
-        got = self._real()
-        track = next(e for e in got if isinstance(e, E.LayoutEntry) and e.item.id == "track_all")
-        self.assertTrue(track.enabled)
-        self.assertTrue(all(_draw(e, True)[0][3] for e in got))
+            pressed = [r[1]["text"] for r in self._shelf(current=item.id) if r[1].get("depress")]
+            self.assertEqual(pressed, [item.short], item.id)
+        self.assertFalse(any(r[1].get("depress") for r in self._shelf(current="")))
 
     def test_icons_are_pngs_with_the_blender_fallback(self):
-        entry = self._real("full")[0]
-        self.assertEqual(_draw(entry, True)[0][1]["icon_value"], 7)
+        for row in self._shelf():
+            self.assertTrue(row[1].get("icon_value", row[1].get("icon")))
+        full = next(r for r in self._shelf() if r[1]["text"] == "Centre Crop")
+        self.assertEqual(full[1]["icon_value"], 7)
         E.icons.icon_id = lambda name: 0
-        kwargs = _draw(entry, True)[0][1]
-        self.assertNotIn("icon_value", kwargs)
-        self.assertEqual(kwargs["icon"], "B:" + entry.item.fallback)
+        full = next(r for r in self._shelf() if r[1]["text"] == "Centre Crop")
+        self.assertNotIn("icon_value", full[1])
+        self.assertEqual(full[1]["icon"], "B:FULLSCREEN_ENTER")
 
-    def test_swap_and_reset_follow_the_icon_rule(self):
-        swap, reset = self._real()[-2:]
-        self.assertEqual(_draw(swap, True)[0][1]["text"], "")
-        self.assertEqual(_draw(reset, False)[0][1]["text"], "Reset")
+    def test_previews_off_draws_the_blender_icon_only(self):
+        layout = _Layout()
+        E.draw_entry(layout, next(e for e in E.ENTRIES if e.id == "full_tracked"), previews=False)
+        self.assertEqual(layout.log[0][1]["icon"], "B:TRACKER")
+        self.assertNotIn("icon_value", layout.log[0][1])
 
-    def test_groups_are_apart_by_the_given_separator(self):
-        sep = object()
-        got = E.entries("", sep)
-        self.assertEqual(got.count(sep), 2)
-        self.assertNotIn(E.SEPARATOR, got)
+    def test_narrow_toolshelf_is_icons_only(self):
+        for row in self._shelf(as_icon=True):
+            self.assertEqual(row[1]["text"], "")
+        self.assertTrue(all(r[1]["text"] for r in self._shelf(as_icon=False)))
 
     def test_an_entry_works_for_bforartists_draw_entries(self):
-        # draw_entries reads only ``poll`` and ``draw(row, as_icon=...)``.
-        for entry in self._real():
+        for entry in E.entries():
+            if entry is E.SEPARATOR:
+                continue
             self.assertTrue(entry.poll)
             self.assertTrue(callable(entry.draw))
 
 
-class _Col(_Layout):
-    def column(self, align=False):
-        return self
-
-
-class TestToolshelfDraw(unittest.TestCase):
-
-    def setUp(self):
-        self.saved = E._blender_icon, E.icons.icon_id
-        E._blender_icon = lambda name: "B:" + name
-        E.icons.icon_id = lambda name: 0
-
-    def tearDown(self):
-        E._blender_icon, E.icons.icon_id = self.saved
+class TestToolshelfDraw(_Base):
 
     def test_it_draws_through_draw_entries_with_its_separator(self):
         seen = []
         sep = object()
         tools = types.SimpleNamespace(Separator=sep, draw_entries=lambda layout, ctx, ents: seen.append(ents))
-        layout = _Col()
+        layout = _Layout()
         E.draw_toolshelf(layout, None, "full", tools)
         self.assertEqual(layout.log, [])
-        self.assertEqual(seen[0].count(sep), 2)
+        self.assertEqual(seen[0].count(sep), 4)
+        self.assertEqual(len([e for e in seen[0] if e is not sep]), len(_ids(E.rows("panel"))))
 
     def test_an_exception_in_draw_entries_falls_back_to_the_plain_column(self):
         def boom(*_a):
             raise RuntimeError("changed")
-        layout = _Col()
+        layout = _Layout()
         E.draw_toolshelf(layout, None, "full", types.SimpleNamespace(Separator=object(), draw_entries=boom))
         ids = [row[0] for row in layout.log]
-        self.assertEqual(ids.count("bfacw.reframe_layout"), 7)
-        self.assertEqual(ids[-2:], ["bfacw.reframe_swap", "bfacw.reframe_reset"])
+        self.assertEqual(ids.count("bfacw.reframe_layout"), 4)
+        self.assertEqual(layout.log[-1][1]["text"], "Reset Framing")
 
     def test_without_the_helper_it_is_the_plain_column_too(self):
         for tools in (types.SimpleNamespace(), types.SimpleNamespace(draw_entries=None, Separator=None)):
-            layout = _Col()
+            layout = _Layout()
             E.draw_toolshelf(layout, None, "", tools)
-            self.assertEqual(len(layout.log), 9)
+            self.assertEqual(len(layout.log), len(_ids(E.rows("panel"))))
 
 
 class TestViews(unittest.TestCase):
@@ -186,25 +292,25 @@ class TestViews(unittest.TestCase):
         for view in ("", None, "OTHER"):
             self.assertFalse(E.shows_in(view), view)
 
-    def test_both_reframe_panels_poll_through_it(self):
-        text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
-        for name in ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf"):
-            body = text[text.index("class " + name):]
-            body = body[:body.index("def draw(")]
-            self.assertIn("re_entries.shows_in(", body, name)
-            self.assertNotIn("_wand.VIEWS", body, name)
-        toolshelf = text[text.index("class BFACW_PT_reframe_toolshelf"):]
-        self.assertIn("show_toolshelf_tabs", toolshelf[:toolshelf.index("def draw(")])
-
     def test_the_video_panel_stays_out_of_the_preview_alone(self):
         text = (_ADDON / "wand" / "sequencer.py").read_text(encoding="utf-8")
         self.assertIn('VIEWS = frozenset({"SEQUENCER", "SEQUENCER_PREVIEW"})', text)
 
-    def test_the_toolshelf_draws_through_draw_entries(self):
+    def test_the_toolshelf_draws_through_the_list(self):
         text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
-        self.assertIn("re_entries.draw_toolshelf(self.layout, context, _active_layout(context))", text)
+        self.assertIn("re_entries.draw_toolshelf(self.layout, context, current, None, running)", text)
         self.assertNotIn("wide=", text)
         self.assertNotIn(chr(92) + "n", text)      # a lost line continuation (#628 review)
+
+    def test_the_menus_draw_through_the_list_not_their_own_buttons(self):
+        reframe = (_ADDON / "reframe.py").read_text(encoding="utf-8")
+        body = reframe[reframe.index("class BFACW_MT_reframe(Menu)"):reframe.index("_CLASSES = (BFACW_OT_make_vertical")]
+        self.assertIn('reframe_layouts.draw_menu(self.layout, context, "reframe")', body)
+        self.assertNotIn(".operator(", body)
+        text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
+        body = text[text.index("class BFACW_MT_reframe_layout(Menu)"):text.index("# -- the agent's tool")]
+        self.assertIn('draw_menu(self.layout, context, "layout")', body)
+        self.assertNotIn(".operator(", body)
 
 
 if __name__ == "__main__":

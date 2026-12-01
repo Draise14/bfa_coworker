@@ -77,6 +77,7 @@ from bpy.types import Menu, Operator, PropertyGroup  # pylint: disable=import-er
 from bpy_extras.io_utils import ExportHelper, ImportHelper  # pylint: disable=import-error
 
 from . import captions as cap
+from . import captions_memory as cm
 from . import glyphs
 from . import short_plan
 from .captions import CaptionsError
@@ -294,7 +295,25 @@ def transcription_available() -> bool:
     return mod is not None and hasattr(mod, "load_for_media")
 
 
-def load_words(media: str, language: str | None, transcript_path: str = "") -> tuple[list, str | None]:
+def _other_media(data: Any, media: str) -> str:
+    """The file name a transcript says it is of, when that is not *media* (compared by the media key); ``""`` when it is
+    of *media*, says nothing (a hand-made file) or the two can't be compared."""
+    block = data.get("media") if isinstance(data, dict) else None
+    key = block.get("key") if isinstance(block, dict) else None
+    mod = _transcripts()
+    if not key or mod is None or not hasattr(mod, "media_key"):
+        return ""
+    try:
+        mine = mod.media_key(bpy.path.abspath(media))[0]
+    except (OSError, ValueError, TypeError):
+        return ""
+    if mine == key:
+        return ""
+    return os.path.basename(str(block.get("path") or "")) or "another file"
+
+
+def load_words(media: str, language: str | None, transcript_path: str = "",
+               windows: Any = None) -> tuple[list, str | None]:
     """The timed words for *media*: from *transcript_path* (``bfa_coworker.transcript/1``
     JSON) when given, else from local transcription; ``(words, language)``."""
     if transcript_path:
@@ -306,6 +325,10 @@ def load_words(media: str, language: str | None, transcript_path: str = "") -> t
             raise CaptionsError("Couldn't read the transcript {:s}: {!s}".format(path, ex)) from None
         except ValueError:
             raise CaptionsError("The transcript {:s} isn't JSON.".format(os.path.basename(path))) from None
+        other = _other_media(data, media)
+        if other:
+            raise CaptionsError("The transcript {:s} is of {:s}, not of {:s}: pick the transcript of this clip, or leave "
+                                "Transcript empty.".format(os.path.basename(path), other, os.path.basename(media)))
         return cap.transcript_words(data), (data.get("language") if isinstance(data, dict) else None)
     mod = _transcripts()
     if mod is None or not hasattr(mod, "load_for_media"):
@@ -314,7 +337,8 @@ def load_words(media: str, language: str | None, transcript_path: str = "") -> t
     # transcription itself is its transcribe_strip, a long job.
     try:
         try:
-            transcript = mod.load_for_media(media, model=None, language=language, fallback_dir=_fallback_dir())
+            transcript = mod.load_for_media(media, model=None, language=language, fallback_dir=_fallback_dir(),
+                                            window=windows)
         except TypeError:
             transcript = mod.load_for_media(media, model=None, language=language)
         if transcript is None:
@@ -346,28 +370,131 @@ def _speech() -> Any:
         return None
 
 
-def untranscribed(sources: list, language: str | None) -> list:
-    """The media strips of *sources* (one per media file) that have no cached transcript."""
-    mod = _transcripts()
-    if mod is None or not hasattr(mod, "load_for_media"):
-        return []
-    out, seen = [], set()
+def _file_groups(sources: list) -> dict[str, tuple[str, list]]:
+    """The media strips of *sources* by media file: ``{source key: (path, [strips])}``, in order."""
+    groups: dict[str, tuple[str, list]] = {}
     for s in _media_strips(sources):
         path = media_path(s)
         key = source_key(path) if path else ""
-        if not key or key in seen:
-            continue
-        seen.add(key)
+        if key:
+            groups.setdefault(key, (path, []))[1].append(s)
+    return groups
+
+
+def _active_strips(scene: Any, strips: list) -> list:
+    """The strips of one file that Auto Captions captions itself: not muted, not retimed (it skips those anyway,
+    so they don't ask for a transcript of their part, #739)."""
+    ed = getattr(scene, "sequence_editor", None)
+    return [s for s in strips if not (_muted(ed, s) if ed is not None else getattr(s, "mute", False))
+            and not _retimed(s)]
+
+
+def _file_need(scene: Any, path: str, strips: list, join: bool = True) -> tuple[Any, float]:
+    """``(spans, duration)``: the seconds of the file *path* its *strips* show, with a margin (#739); with *join*
+    windows closer than ``transcripts.MERGE_GAP_S`` are one (what one request asks for; at most
+    ``transcripts.MAX_SPANS`` of them), without only touching ones (each strip's own part).  Muted and retimed
+    strips are left out.  Spans ``None`` (the whole file) when the length is not known or a strip's window can't
+    be told."""
+    sp, mod = _speech(), _transcripts()
+    if sp is None or mod is None or scene is None or not hasattr(sp, "media_duration"):
+        return None, 0.0
+    duration = sp.media_duration(path)
+    windows = [sp.strip_window(scene, s, duration) for s in _active_strips(scene, strips)]
+    if duration <= 0 or not windows or any(w is None for w in windows):
+        return None, duration
+    return (mod.merge_windows(windows) if join else mod.merge_spans(windows)), duration
+
+
+def _needing(sources: list, language: str | None, scene: Any = None) -> list[dict[str, Any]]:
+    """For each media file of *sources* that lacks a transcript of the part its strips show (#739): ``{"path",
+    "strips" (the strips Auto Captions captions), "missing" (those whose own part is not there), "doc"}``.  None
+    cached: all of its strips are missing; a partial one that doesn't cover what a strip plays (the shared test,
+    ``speech.strip_covered``): that strip.  Without *scene* the strips' parts can't be told, and a transcript that
+    exists counts as enough."""
+    mod = _transcripts()
+    if mod is None or not hasattr(mod, "load_for_media"):
+        return []
+    try:
+        sp = _speech()
+    except Exception:  # pylint: disable=broad-exception-caught
+        sp = None
+    out = []
+    for path, strips in _file_groups(sources).values():
+        mine = _active_strips(scene, strips) if scene is not None else strips
+        if not mine:
+            continue                    # all muted or retimed: Auto Captions skips them, they need nothing
+        windows = None
+        if scene is not None and sp is not None and hasattr(sp, "strip_window"):
+            try:
+                windows = [w for w in (sp.strip_window(scene, s, sp.media_duration(path), 0.0) for s in mine)
+                           if w is not None] or None
+            except Exception:  # pylint: disable=broad-exception-caught
+                windows = None
         try:
             try:
-                found = mod.load_for_media(path, model=None, language=language, fallback_dir=_fallback_dir())
+                found = mod.load_for_media(path, model=None, language=language, fallback_dir=_fallback_dir(),
+                                           window=windows)
             except TypeError:
                 found = mod.load_for_media(path, model=None, language=language)
         except Exception:  # pylint: disable=broad-exception-caught
             found = None
         if found is None:
-            out.append(s)
+            missing = list(mine)
+        elif scene is not None and sp is not None and hasattr(sp, "strip_covered"):
+            missing = []
+            for s_ in mine:
+                try:
+                    ok = bool(sp.strip_covered(scene, s_, found))
+                except Exception:  # pylint: disable=broad-exception-caught
+                    ok = True           # the parts can't be told: a transcript that exists counts, as before
+                if not ok:
+                    missing.append(s_)
+        else:
+            missing = []
+        if missing:
+            out.append({"path": path, "strips": mine, "missing": missing, "doc": found})
     return out
+
+
+def untranscribed(sources: list, language: str | None, scene: Any = None) -> list:
+    """One strip per media file of *sources* whose transcript lacks the part the strips show (#739): the first
+    strip that is really missing (:func:`_needing`)."""
+    return [row["missing"][0] for row in _needing(sources, language, scene)]
+
+
+def _names_text(names: list[str]) -> str:
+    """"P4", "P3 and P4", "P2, P3 and 2 more": the strips that are really missing (two by name)."""
+    names = [str(n) for n in names]
+    if len(names) <= 1:
+        return "".join(names)
+    if len(names) == 2:
+        return "{:s} and {:s}".format(*names)
+    return "{:s}, {:s} and {:d} more".format(names[0], names[1], len(names) - 2)
+
+
+def _hms(seconds: float) -> str:
+    s = int(max(0, round(seconds)))
+    return "{:d}:{:02d}:{:02d}".format(s // 3600, s // 60 % 60, s % 60) if s >= 3600 else "{:d}:{:02d}".format(s // 60, s % 60)
+
+
+def read_text(rows: list[dict[str, Any]], scene: Any) -> str:
+    """How much Auto Captions will read and transcribe first, in words: "1:04 of it" for a part, "the whole file,
+    2:12:48" when the whole-file rule applies (:func:`transcripts.plan_spans`)."""
+    mod = _transcripts()
+    parts, wholes = 0.0, []
+    for row in rows:
+        need, duration = _file_need(scene, row["path"], row["strips"])
+        todo = mod.plan_spans(row["doc"], need, duration) if mod is not None and hasattr(mod, "plan_spans") else None
+        if todo is None:
+            wholes.append(duration)
+        else:
+            parts += sum(e - s for s, e in todo)
+    if not wholes:
+        return "{:s} of {:s}".format(_hms(parts), "it" if len(rows) == 1 else "them")
+    if len(rows) == 1:
+        return "the whole file, {:s}".format(_hms(wholes[0])) if wholes[0] else "the whole file"
+    return "{:d} whole file{:s}{:s}".format(len(wholes), "" if len(wholes) == 1 else "s",
+                                            " and {:s} of the rest".format(_hms(parts)) if parts else "")
 
 
 def transcription_problem(language: str | None = None) -> str:
@@ -423,12 +550,17 @@ def transcribe_then_caption(scene: Any, sources: list, params: dict[str, Any], u
     for them does).  Returns the job: ``state`` "running" with ``message`` what to tell the
     artist now, or "done" when nothing had to wait (the captions are made; no undo step)."""
     sp = _speech()
-    todo = untranscribed(sources, params.get("language"))
+    todo = untranscribed(sources, params.get("language"), scene)
+    groups = _file_groups(sources)
     checkers, errors = [], []
     for s in todo:
+        # One request per file, for the union of the parts of it the selected strips show (#739).
+        path, strips = groups.get(source_key(media_path(s)), (media_path(s), [s]))
+        need, _duration = _file_need(scene, path, strips)
         # Auto Captions' own: Esc stops these, Stop in a chat doesn't (#522).
         res = sp.transcribe_strip(s.name, language=params.get("language") or "",
-                                  owner=getattr(sp, "CAPTIONS", "captions"))
+                                  owner=getattr(sp, "CAPTIONS", "captions"),
+                                  spans=need if need is not None else getattr(sp, "WHOLE", None))
         if callable(res):
             checkers.append(res)
             _show_job(sp, res)
@@ -436,6 +568,7 @@ def transcribe_then_caption(scene: Any, sources: list, params: dict[str, Any], u
             errors.append(str(res.get("message") or "Transcribing {:s} failed.".format(s.name)))
     job = {"scene": scene.name, "uid": getattr(scene, "session_uid", None),
            "sources": [s.name for s in _media_strips(sources)], "params": dict(params), "checkers": checkers,
+           "missing": [s.name for row in _needing(sources, params.get("language"), scene) for s in row["missing"]],
            "errors": errors, "undo": undo, "t0": _clock(), "state": "running", "message": "", "warn": False}
     if not checkers:                    # already done (a background run waits; a cached file)
         job["undo"] = False
@@ -480,6 +613,8 @@ def _caption_job(job: dict[str, Any], results: list) -> str:
         if real and "hasn't been transcribed yet" in str(ex):
             raise CaptionsError(" ".join(real)) from None
         raise CaptionsError(" ".join([str(ex)] + [e for e in real if e not in str(ex)])) from None
+    if isinstance(p.get("remember"), dict):         # the run's options are the next dialog's (on the scene captioned, #749)
+        cm.MEMORY.remember(scene, p["remember"])
     if job.get("undo", True):
         try:
             bpy.ops.ed.undo_push(message="Auto Captions")
@@ -490,7 +625,16 @@ def _caption_job(job: dict[str, Any], results: list) -> str:
     job["warn"] = _warn(result)
     # #711: pieces the speech server did not answer the first time were sent again; the done line says so.
     resent = sum(int(((r.get("pieces") or {}).get("resent")) or 0) for r in results if isinstance(r, dict))
-    return "Auto Captions: " + _summary(result) + (". " + _speech().resent_text(resent) if resent else "")
+    note = _part_note(results)
+    return "Auto Captions: " + _summary(result) + note + (". " + _speech().resent_text(resent) if resent else "")
+
+
+def _part_note(results: list) -> str:
+    """". Transcribed only the part the strips show (59:58 to 1:02:02 of 2:12:48)" when a transcription made only a
+    part of its file (#739), else "": the end message of Auto Captions says so."""
+    part = [m.group(1) for m in (re.search(r"Transcribed the part the strip shows \(([^)]*)\)", str(r.get("message") or ""))
+                                for r in results if isinstance(r, dict)) if m]
+    return ". Transcribed only the part the strips show ({:s})".format("; ".join(dict.fromkeys(part))) if part else ""
 
 
 def _look_params(p: dict[str, Any]) -> dict[str, Any]:
@@ -584,7 +728,7 @@ def job_status_text(job: dict[str, Any]) -> str:
     # short: the job row cuts it at 120 characters, maybe mid-word.
     text = textwrap.shorten(text.split(" ...")[0], 90, placeholder="...") if text else ""
     if not text:
-        text = "Transcribing " + ", ".join(job["sources"][:2]) + ("..." if len(job["sources"]) > 2 else "")
+        text = "Transcribing " + _names_text(job.get("missing") or job["sources"])
     return "Auto Captions: {:s}, {:d} s. Esc to stop.".format(text, int(_clock() - job["t0"]))
 
 
@@ -1527,6 +1671,17 @@ def _limits(style: dict, scene: Any, max_chars: int, max_lines: int,
     return int(chars), (1 if lines <= 1 else 2)
 
 
+def _item_window(it: dict, fps: float) -> tuple[float, float] | None:
+    """The seconds of its file a strip item plays (the shared mapping, no margin), for choosing among transcripts."""
+    mod = _transcripts()
+    if mod is None or not hasattr(mod, "strip_span"):
+        return None
+    try:
+        return mod.strip_span(it["left"], it["right"], it["content_start"], it.get("offset", 0.0), fps)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+
+
 def _strip_item(ed: Any, s: Any, path: str) -> dict[str, Any]:
     """A media strip as :func:`captions.plan_strips` / :func:`captions.captions_for_strips` take it."""
     return {"name": s.name, "type": s.type, "key": source_key(path), "path": path,
@@ -1645,7 +1800,8 @@ def add_captions(scene: Any, sources: list, style: str = "CLEAN", language: str 
             outcome.update((it["name"], cap.SKIP_NO_TRANSCRIPT) for it in strips)
             continue
         try:
-            words, lang = load_words(strips[0]["path"], language, transcript_path)   # once per file
+            spans = [w for w in (_item_window(it, fps) for it in strips) if w is not None]
+            words, lang = load_words(strips[0]["path"], language, transcript_path, spans or None)   # once per file
         except CaptionsError as ex:
             errors.append(str(ex))
             outcome.update((it["name"], cap.SKIP_NO_TRANSCRIPT) for it in strips)
@@ -2726,6 +2882,77 @@ def _fill_speakers(op: Any, scene: Any, sources: list) -> None:
         item.name, item.style, item.position = old.get(strip, (name, "SAME", "SAME"))
 
 
+# -- what the dialog remembers (#749) ---------------------------------------------------------------------
+
+_ORIGIN = {"text": ""}      # where the dialog's settings come from (said in its first line)
+
+
+def _font_names() -> list[str]:
+    return [f.name for f in bpy.data.fonts]
+
+
+def _timeline_settings(scene: Any, sources: list) -> tuple[dict[str, Any], bool]:
+    """``(settings, differ)``: what the Coworker captions already on the timeline over the picked strips *sources* were
+    made with.  Only the caption lines over the spans of those strips count.  ``({}, False)``: there are none (or their
+    tags say nothing).  ``({}, True)``: they were not made alike (another style, position or animation, a speaker's own
+    look, another run on another part), so none of them speaks for the rest."""
+    ed = getattr(scene, "sequence_editor", None)
+    if ed is None:
+        return {}, False
+    spans: dict[str, list[tuple[float, float]]] = {}
+    for s in _media_strips(sources):
+        path = media_path(s)
+        if path:
+            spans.setdefault(source_key(path), []).append((_left(s), _right(s)))
+    lines = [s for s in _owned(ed, set(spans)) if (tag_of(s) or {}).get("role") == "line"
+             and any(_left(s) < b and _right(s) > a for a, b in spans[(tag_of(s) or {}).get("source")])]
+    if not lines:
+        return {}, False
+    res = (int(scene.render.resolution_x), int(scene.render.resolution_y))
+    found = [cm.from_tag(tag_of(s), res, _font_names()) for s in sorted(lines, key=lambda s: (_left(s), s.name))]
+    found = [f for f in found if f]
+    if not found:
+        return {}, False
+    if any(f != found[0] for f in found[1:]):
+        return {}, True
+    return found[0], False
+
+
+def _given(op: Any, name: str) -> bool:
+    """Was option *name* passed by the caller (``bpy.ops.bfacw.auto_captions('INVOKE_DEFAULT', style='BOXED')``)?"""
+    try:
+        return bool(op.properties.is_property_set(name))
+    except (AttributeError, TypeError, ReferenceError):
+        return False
+
+
+def _recall_into(op: Any, scene: Any, sources: list) -> None:
+    """Open with the settings of the captions on the timeline, else the last run's (the same for Auto Captions and Make
+    Captions); the options the caller passed are kept."""
+    settings, differ = _timeline_settings(scene, sources)
+    _ORIGIN["text"] = cm.recall_into(op, scene, settings, lambda name: _given(op, name), _font_names(), differ)
+
+
+def _reset_defaults(self: Any, _context: Any) -> None:
+    """The "Reset to Defaults" switch of the dialog: every option back to its default, the switch off again."""
+    if not self.reset_defaults:
+        return
+    cm.reset(self)
+    _ORIGIN["text"] = ""
+    self.reset_defaults = False
+
+
+@bpy.app.handlers.persistent
+def _forget_session(*_args: Any) -> None:
+    """A file was loaded: the session copy of the settings belongs to the scenes of the file before."""
+    cm.MEMORY.forget_session()
+
+
+def _remember(scene: Any, op: Any) -> None:
+    """A run made captions: its options are the next dialog's."""
+    cm.MEMORY.remember(scene, cm.values_of(op))
+
+
 class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
     """Caption the selected sound or movie strips: styled text strips on a Captions channel, in sync with the speech"""
     bl_idname = "bfacw.auto_captions"
@@ -2735,100 +2962,104 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
 
     style: EnumProperty(  # type: ignore[valid-type]
         name="Style", items=_STYLE_ITEMS, default="CLEAN",
-        description="How the captions look: size, colours, outline, box and whether the spoken word lights up")
+        description="How the captions look: size, colours, outline, box and whether the spoken word lights up", options={'SKIP_SAVE'})
     language: EnumProperty(  # type: ignore[valid-type]
         name="Language", items=_language_pictures,
-        description="The language that is spoken, so it is transcribed right (Detect: let the transcription find it)")
+        description="The language that is spoken, so it is transcribed right (Detect: let the transcription find it)", options={'SKIP_SAVE'})
     max_chars: IntProperty(  # type: ignore[valid-type]
         name="Max Characters", default=0, min=0, max=80,
-        description="Characters per line (0: what fits the frame in this style)")
+        description="Characters per line (0: what fits the frame in this style)", options={'SKIP_SAVE'})
     lines: EnumProperty(  # type: ignore[valid-type]
         name="Lines", items=_lines_items,
-        description="How many lines a caption may have; words that don't fit become another caption")
+        description="How many lines a caption may have; words that don't fit become another caption", options={'SKIP_SAVE'})
     transcript_path: StringProperty(  # type: ignore[valid-type]
         name="Transcript", subtype='FILE_PATH', default="",
-        description="A transcript file (.json, bfa_coworker.transcript/1) to caption from instead of transcribing")
+        description="A transcript file (.json, bfa_coworker.transcript/1) to caption from instead of transcribing", options={'SKIP_SAVE'})
     replace_edited: BoolProperty(  # type: ignore[valid-type]
         name="Replace Edited Captions", default=False,
         description="Replace captions changed by hand since Auto Captions made them (reworded, moved, trimmed); "
-                    "off: they are kept")
+                    "off: they are kept", options={'SKIP_SAVE'})
     animation: EnumProperty(  # type: ignore[valid-type]
-        name="Animation", items=_ANIM_ITEMS, default=cap.ANIM_STYLE, options={'HIDDEN'},
+        name="Animation", items=_ANIM_ITEMS, default=cap.ANIM_STYLE, options={'HIDDEN', 'SKIP_SAVE'},
         description="The single animation list of before: the line animation (use Animate, Line Animation and Word "
                     "Animation instead)")
     animate: EnumProperty(  # type: ignore[valid-type]
         name="Animate", items=_ANIMATE_ITEMS, default="STYLE",
         description="What moves: each line as a whole, each word at its own time, both, or nothing (As the Style: "
-                    "Bold Pop pops in, Word-by-word lights the spoken word, the others stand still)")
+                    "Bold Pop pops in, Word-by-word lights the spoken word, the others stand still)", options={'SKIP_SAVE'})
     line_animation: EnumProperty(  # type: ignore[valid-type]
         name="Line Animation", items=_ANIM_ITEMS, default="FADE",
-        description="How each caption line moves in and out as a whole")
+        description="How each caption line moves in and out as a whole", options={'SKIP_SAVE'})
     word_animation: EnumProperty(  # type: ignore[valid-type]
         name="Word Animation", items=_word_pictures, default=list(cap.WORD_ANIMATIONS).index("HIGHLIGHT"),
         description="What each word does at its own time: light up in the highlight colour, pop, scale, rise or "
-                    "fade in (a word motion makes every word its own strip)")
+                    "fade in (a word motion makes every word its own strip)", options={'SKIP_SAVE'})
     line_easing: EnumProperty(  # type: ignore[valid-type]
         name="Line Easing", items=_EASING_ITEMS, default="STYLE",
         description="How the line's move eases: the shape of its curve, with Blender's own keyframe interpolation "
                     "(no keyframe is added; the Graph Editor can still edit it). Greyed out when the line animation "
                     "has no smooth move to ease: None, or a style whose own line stands still. Typewriter's letters "
-                    "appear in steps, but its fade out is eased")
+                    "appear in steps, but its fade out is eased", options={'SKIP_SAVE'})
     word_easing: EnumProperty(  # type: ignore[valid-type]
         name="Word Easing", items=_EASING_ITEMS, default="STYLE",
         description="How each word's move eases: the shape of its curve, with Blender's own keyframe interpolation "
                     "(no keyframe is added). Greyed out when the word animation has nothing to ease: a Highlight "
-                    "only changes the colour in a step")
+                    "only changes the colour in a step", options={'SKIP_SAVE'})
     speed: EnumProperty(  # type: ignore[valid-type]
         name="Speed", items=_SPEED_ITEMS, default="NORMAL",
         description="How long the moves in and out take: Fast, Normal or Slow (a way in never takes more than a "
-                    "third of a caption, a way out a quarter). Greyed out when nothing moves")
+                    "third of a caption, a way out a quarter). Greyed out when nothing moves", options={'SKIP_SAVE'})
     position: EnumProperty(  # type: ignore[valid-type]
         name="Position", items=_POSITION_ITEMS, default="BOTTOM",
-        description="Where the captions sit in the frame: near the bottom, near the top or in the middle")
+        description="Where the captions sit in the frame: near the bottom, near the top or in the middle", options={'SKIP_SAVE'})
     margin: IntProperty(  # type: ignore[valid-type]
         name="Margin", default=0, min=0, max=45, subtype='PERCENTAGE',
         description="How far the captions stay from the frame's edge, in percent of its height (0: the safe area "
-                    "of a wide or vertical frame)")
+                    "of a wide or vertical frame)", options={'SKIP_SAVE'})
     case: EnumProperty(  # type: ignore[valid-type]
         name="Letter Case", items=_CASE_ITEMS, default=cap.STYLE_CASE,
         description="Capital and small letters of the caption text (As the Style: capitals for Bold Pop, the "
-                    "words as spoken for the others)")
+                    "words as spoken for the others)", options={'SKIP_SAVE'})
     font_choice: EnumProperty(  # type: ignore[valid-type]
         name="Font", items=_font_items,
-        description="The caption font: the style's own, a font already in this file, or a font file")
+        description="The caption font: the style's own, a font already in this file, or a font file", options={'SKIP_SAVE'})
     font_file: StringProperty(  # type: ignore[valid-type]
         name="Font File", subtype='FILE_PATH', default="",
-        description="A font file (.ttf, .otf, .woff2...) for the captions; it is loaded into this file")
+        description="A font file (.ttf, .otf, .woff2...) for the captions; it is loaded into this file", options={'SKIP_SAVE'})
     bold: EnumProperty(  # type: ignore[valid-type]
         name="Bold", items=_TRI_ITEMS["bold"], default="STYLE",
-        description="Bold captions or not (As the Style: bold only where the style is)")
+        description="Bold captions or not (As the Style: bold only where the style is)", options={'SKIP_SAVE'})
     italic: EnumProperty(  # type: ignore[valid-type]
         name="Italic", items=_TRI_ITEMS["italic"], default="STYLE",
-        description="Italic (slanted) captions or not (As the Style: upright)")
+        description="Italic (slanted) captions or not (As the Style: upright)", options={'SKIP_SAVE'})
     size: FloatProperty(  # type: ignore[valid-type]
         name="Size", default=1.0, min=cap.MIN_SIZE_SCALE, max=cap.MAX_SIZE_SCALE, step=5, precision=2,
         description="The text size as a scale of the style's own size (1 = as the style has it, 1.5 = half "
-                    "again as big)")
+                    "again as big)", options={'SKIP_SAVE'})
     set_text_color: BoolProperty(  # type: ignore[valid-type]
         name="Own Text Colour", default=False,
-        description="Use the colour chosen here for the text instead of the style's own")
+        description="Use the colour chosen here for the text instead of the style's own", options={'SKIP_SAVE'})
     text_color: FloatVectorProperty(  # type: ignore[valid-type]
         name="Text Colour", subtype='COLOR', size=4, min=0.0, max=1.0, default=(1.0, 1.0, 1.0, 1.0),
-        description="The colour of the caption text")
+        description="The colour of the caption text", options={'SKIP_SAVE'})
     set_highlight_color: BoolProperty(  # type: ignore[valid-type]
         name="Own Highlight Colour", default=False,
         description="Use the colour chosen here for the word that is spoken (Word-by-word highlight) instead of "
-                    "the style's own")
+                    "the style's own", options={'SKIP_SAVE'})
     highlight_color: FloatVectorProperty(  # type: ignore[valid-type]
         name="Highlight Colour", subtype='COLOR', size=4, min=0.0, max=1.0, default=(1.0, 0.82, 0.1, 1.0),
-        description="The colour of the word that is being spoken")
+        description="The colour of the word that is being spoken", options={'SKIP_SAVE'})
     speakers: BoolProperty(  # type: ignore[valid-type]
         name="A Channel per Speaker", default=False,
         description="Each selected sound file is one speaker: their captions go on a channel of their own, with "
-                    "their own style and position if you like")
+                    "their own style and position if you like", options={'SKIP_SAVE'})
     speaker_labels: BoolProperty(  # type: ignore[valid-type]
-        name="Name Labels", default=False, description="Each caption starts with its speaker's name (\"Ana: ...\")")
+        name="Name Labels", default=False, description="Each caption starts with its speaker's name (\"Ana: ...\")", options={'SKIP_SAVE'})
     speaker_list: CollectionProperty(type=BFACW_PG_caption_speaker)  # type: ignore[valid-type]
+    reset_defaults: BoolProperty(  # type: ignore[valid-type]
+        name="Reset to Defaults", default=False, options={'SKIP_SAVE'}, update=_reset_defaults,
+        description="Put every option of the dialog back to its default (style, look, motion, text); the next run "
+                    "remembers what you choose then")
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -2845,7 +3076,9 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
     def invoke(self, context: Any, _event: Any) -> set[str]:
         _DIALOG.clear()                 # transcribed or set up since the last time: look again
         scene = seq_scene(context)
-        _fill_speakers(self, scene, [s for s in _media_strips(_top(scene.sequence_editor)) if s.select])
+        picked = [s for s in _media_strips(_top(scene.sequence_editor)) if s.select]
+        _recall_into(self, scene, picked)
+        _fill_speakers(self, scene, picked)
         return context.window_manager.invoke_props_dialog(self, width=380, title="Auto Captions",
                                                           confirm_text="Add Captions")
 
@@ -2855,6 +3088,8 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         scene = seq_scene(context)
         plan = _plan_of(self)
         highlight = cap.word_parts(plan["word"])[0]
+        layout.label(text=_ORIGIN["text"] or " ")           # the row stays when it is empty: Reset does not move the button
+        layout.prop(self, "reset_defaults", toggle=True)
         # Style: how the captions look.
         box = layout.box()
         box.label(text="Style: how the captions look", icon=safe_icon(cap.ICONS["section"]["style"]))
@@ -2956,25 +3191,28 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         elif not self.transcript_path:
             todo, problem = _dialog_state(context, self.language)
             if todo and problem:
-                _wrapped(layout.column(align=True), "{:s} isn't transcribed yet. {:s}".format(
-                    todo[0], problem), 'ERROR')
+                _wrapped(layout.column(align=True), "{:s} {:s} transcribed yet. {:s}".format(
+                    _names_text(todo), "isn't" if len(todo) == 1 else "aren't", problem), 'ERROR')
                 op = layout.operator("bfacw.open_addon_prefs", text="Set Up Speech...",
                                      icon=safe_icon('PREFERENCES'))
                 op.pref_tab = "SPEECH"
             elif todo:
-                _wrapped(layout.column(align=True), "{:s} isn't transcribed yet: Auto Captions transcribes it first "
-                         "(the status bar shows how far; Esc stops).".format(todo[0]), 'INFO')
+                _wrapped(layout.column(align=True), "{:s} {:s} transcribed yet: Auto Captions transcribes {:s} first "
+                         "(the status bar shows how far; Esc stops).".format(
+                             _names_text(todo), "isn't" if len(todo) == 1 else "aren't", _DIALOG.get("read") or "it"),
+                         'INFO')
 
     def execute(self, context: Any) -> set[str]:
+        _ORIGIN["text"] = ""            # the dialog is over: the redo panel does not show where its settings were from
         scene = seq_scene(context)
         sources = [s for s in _media_strips(_top(scene.sequence_editor)) if s.select]
         language = None if self.language == "auto" else self.language
-        todo = [] if self.transcript_path else untranscribed(sources, language)
+        todo = [] if self.transcript_path else untranscribed(sources, language, scene)
         if todo:
             problem = transcription_problem(language)
             if problem and problem != cap.NO_TRANSCRIPTION:
                 # Speech isn't set up: say what is missing; the dialog has the button that sets it up.
-                self.report({'ERROR'}, NOT_SET_UP.format(todo[0].name, problem))
+                self.report({'ERROR'}, NOT_SET_UP.format(_names_text([s.name for s in todo]), problem))
                 return {'CANCELLED'}
             if not problem:
                 return self._transcribe_first(context, scene, sources, language)
@@ -2990,6 +3228,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
             transcript_edit_ops.captions_made(scene, self.transcript_path)
         except Exception as ex:  # pylint: disable=broad-exception-caught
             print("[Coworker] Auto Captions: the transcript's words not applied: {!s}".format(ex))
+        _remember(scene, self)
         self.report({'WARNING'} if _warn(result) else {'INFO'}, _summary(result))
         return {'FINISHED'}
 
@@ -3048,7 +3287,8 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
             self.report({'ERROR'}, str(ex))
             return {'CANCELLED'}
         params = dict({"style": self.style, "language": language, "max_chars": self.max_chars,
-                       "max_lines": _lines_value(self.lines), "replace_edited": self.replace_edited}, **look)
+                       "max_lines": _lines_value(self.lines), "replace_edited": self.replace_edited,
+                       "remember": cm.values_of(self)}, **look)     # kept on the job's scene when its captions are made
         # options.is_repeat: the redo panel.  Not Operator.is_repeat(), which is true whenever the
         # last operator run was Auto Captions too.
         options = getattr(self, "options", None)
@@ -3085,7 +3325,8 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         return {'CANCELLED'}
 
     def cancel(self, context: Any) -> None:
-        """Blender ends the wait (a file load, the window closes): no captions come later."""
+        """Blender ends the wait (a file load, the window closes) or the dialog is cancelled: no captions come later."""
+        _ORIGIN["text"] = ""
         if getattr(self, "_job", None) is not None and self._job["state"] == "running":
             stop_pending()
         self._end(context)
@@ -3128,9 +3369,14 @@ def _dialog_state(context: Any, language: str) -> tuple[list[str], str]:
     lang = None if language == "auto" else language
     key = (scene.name, tuple(s.name for s in sources), lang)
     if _DIALOG.get("key") != key:
-        todo = [s.name for s in untranscribed(sources, lang)]
+        rows = _needing(sources, lang, scene)
+        todo = [s.name for row in rows for s in row["missing"]]
         problem = transcription_problem(lang) if todo else ""
-        _DIALOG.update(key=key, todo=todo, problem="" if problem == cap.NO_TRANSCRIPTION else problem)
+        try:
+            read = read_text(rows, scene) if rows else ""
+        except Exception:  # pylint: disable=broad-exception-caught
+            read = ""
+        _DIALOG.update(key=key, todo=todo, problem="" if problem == cap.NO_TRANSCRIPTION else problem, read=read)
     return list(_DIALOG["todo"]), _DIALOG["problem"]
 
 
@@ -3335,6 +3581,9 @@ def register() -> None:
             menu.append(draw)
             _HOOKED.append((menu, draw))
     _watch_start()
+    loads = getattr(bpy.app.handlers, "load_pre", None)
+    if loads is not None and _forget_session not in loads:
+        loads.append(_forget_session)
 
 
 def unregister() -> None:
@@ -3344,6 +3593,9 @@ def unregister() -> None:
     except Exception:  # pylint: disable=broad-exception-caught
         pass
     _watch_stop()
+    loads = getattr(bpy.app.handlers, "load_pre", None)
+    if loads is not None and _forget_session in loads:
+        loads.remove(_forget_session)
     for menu, draw in _HOOKED:
         try:
             menu.remove(draw)

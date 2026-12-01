@@ -84,7 +84,7 @@ class TestLayoutTable(unittest.TestCase):
 
     def test_every_layout_has_its_icon(self):
         icons = _import("wand.icons")
-        self.assertEqual(sorted(item.icon for item in rl.LAYOUTS), sorted(icons.LAYOUT_ICON_NAMES))
+        self.assertEqual(sorted(item.icon for item in rl.LAYOUTS), sorted(n for n in icons.LAYOUT_ICON_NAMES if not n.startswith("reframe_zoom_")))
         for name in icons.LAYOUT_ICON_NAMES:
             for theme in icons.THEMES:
                 for size in icons.SIZES:
@@ -938,9 +938,9 @@ class TestReadAndCanvas(unittest.TestCase):
         # with the toolshelf tabs on, the sidebar box takes the Blender icons and keeps its PNGs for the toolshelf.
         text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
         body = text[text.index("def _draw_buttons"):text.index("class BFACW_PT_reframe_sidebar")]
-        self.assertIn('getattr(context.space_data, "show_toolshelf_tabs", False)', body)
+        self.assertIn("places.tabs_on(context.space_data)", body)
         self.assertIn("previews=previews", body)
-        self.assertEqual(body.count("previews=previews"), 2)
+        self.assertEqual(body.count("previews=previews"), 1)
 
     def test_rotation_and_origin_are_reset_with_the_rest(self):
         strips = _edit()

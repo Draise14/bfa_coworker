@@ -7,9 +7,9 @@ The geometry of Reframe's layouts (#606).  Free of ``bpy``.
 
 A *layout* says how one picture (``sw`` x ``sh`` pixels) fills the frame (``fw`` x ``fh``):
 
-* ``full``: one part, the picture's centre fills the frame (cover fit, nothing stretched);
-* ``full_blur``: the whole picture fitted, a blurred copy behind it (today's Blur Fill);
-* ``full_tracked``: one part that follows the subject (today's Follow Subject);
+* ``full``: one part, the picture's centre fills the frame (cover fit, nothing stretched): Centre Crop;
+* ``full_blur``: the whole picture fitted, a blurred copy behind it: Blur Fill;
+* ``full_tracked``: one part that follows the subject: Follow Subject (Centre Crop, then the subject is found);
 * ``split_half`` / ``split_top`` / ``split_bottom``: two parts, one above the other, 1/2 + 1/2,
   2/3 + 1/3, 1/3 + 2/3 of the frame's height, each a centred cover crop of the whole picture;
 * ``track_all``: a split whose parts each follow their own subject (the subject finding of #592, in
@@ -93,14 +93,14 @@ class Layout:
 
 
 LAYOUTS: tuple[Layout, ...] = (
-    Layout("full", "Full Frame",
+    Layout("full", "Centre Crop",
            "One picture filling the whole frame: the centre of the shot, cropped to fit, nothing stretched. "
            "Pan and zoom it afterwards from Strip > Reframe.",
            ((1, 1),), "CROP", False, "reframe_full", "FULLSCREEN_ENTER"),
-    Layout("full_blur", "Full Frame, Blur Fill",
+    Layout("full_blur", "Blur Fill",
            "The whole shot fitted inside the frame, over a blurred, dimmed copy of itself.",
            ((1, 1),), "BLUR_FILL", False, "reframe_full_blur", "IMAGE_BACKGROUND"),
-    Layout("full_tracked", "Full Frame, Tracked",
+    Layout("full_tracked", "Follow Subject",
            "One picture filling the frame that follows the subject: it samples a few frames and keys the pan "
            "from where a vision model sees the subject.",
            ((1, 1),), "CROP", True, "reframe_full_tracked", "TRACKER",
@@ -123,7 +123,7 @@ LAYOUTS: tuple[Layout, ...] = (
            ((1, 2), (1, 2)), "", True, "reframe_track_all", "TRACKING",
            needs="the faces, which need a connected vision-capable model (without one it follows what moves)"),
 )
-_SHORT = {'full': 'Full Frame', 'full_blur': 'Blur Fill', 'full_tracked': 'Tracked', 'split_half': 'Half and Half', 'split_top': 'Top Bias', 'split_bottom': 'Bottom Bias', 'track_all': 'Track All'}
+_SHORT = {'full': 'Centre Crop', 'full_blur': 'Blur Fill', 'full_tracked': 'Follow Subject', 'split_half': 'Half and Half', 'split_top': 'Top Bias', 'split_bottom': 'Bottom Bias', 'track_all': 'Track All'}
 LAYOUTS = tuple(Layout(**{**item.__dict__, "short": _SHORT[item.id]}) for item in LAYOUTS)
 _BY_ID = {item.id: item for item in LAYOUTS}
 

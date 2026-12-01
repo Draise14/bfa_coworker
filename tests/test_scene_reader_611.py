@@ -211,7 +211,7 @@ class TestSkipped(unittest.TestCase):
         self.assertEqual(rep["unsupported_seconds"], 30.0)
         text = " ".join(rep["messages"])
         self.assertIn("60%", text)
-        self.assertIn("without a transcript", text)
+        self.assertIn("Not transcribed: 'raw', 0:10 of the edit", text)
         self.assertIn("muted", text)
 
 
@@ -370,7 +370,7 @@ class TestBlenderSide(unittest.TestCase):
             "bo.wav": talk([(8.0, "Quite well, thank you very much.")], p=0.9),
             "fast.wav": talk([(1.0, "Too fast to read.")]),
         }
-        self.ops.find_transcript = lambda path: path if path in self.words else ""
+        self.ops.find_transcript = lambda path, strips=None: path if path in self.words else ""
         self.ops.load_words = lambda path: self.words[path]
         self.ops.strip_path = lambda s: s.sound.filepath if s.type == 'SOUND' else s.filepath
         import sys
@@ -425,7 +425,7 @@ class TestBlenderSide(unittest.TestCase):
         self.assertIn("Hello there", out["text"])
         self.assertIn("Quite well", out["text"].splitlines()[1])
         self.assertEqual(out["windows"][0]["last"], 2)
-        self.assertIn("without a transcript", " ".join(out["report"]["messages"]))
+        self.assertIn("Not transcribed: 'raw'", " ".join(out["report"]["messages"]))
         page = self.mod.tool_read_edit_sentences(first=2, count=1)
         self.assertEqual((page["first"], page["last"], page["next_first"]), (2, 2, None))
         self.assertTrue(page["text"].startswith("S2 "))

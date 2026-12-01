@@ -701,8 +701,8 @@ def make_vertical(scene: Any, mode: str = "CROP", in_copy: bool = True, resoluti
     left_alone = [s.name for s in strips if _layouts.is_split_part(s)]
     strips = [s for s in strips if s.name not in left_alone]
     if not strips and left_alone:
-        raise ReframeError("All the strips are parts of a split: use the Reframe layouts (Strip > "
-                           "Reframe Layout) to change them.")
+        raise ReframeError("Each strip here is part of a split: Make Vertical leaves them alone. Frame a part with "
+                           "Strip > Reframe, or change the split with Strip > Reframe Layout.")
     if not strips:
         raise ReframeError("No visible movie, image or scene strips in '{:s}'.".format(scene.name))
     names = [s.name for s in strips]
@@ -803,9 +803,11 @@ def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1) -> str
     if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606, #741)
         return _reframe_part(scene, strip, action, step)
     mod = find_modifier(strip)
+    if mod is None and plain_marker(strip) is None and action == "RESET_FRAMING":
+        return "none"                           # never framed: nothing to reset (#742)
     if mod is None and plain_marker(strip) is None:
         reframe_strip(scene, strip, "BLUR_FILL" if action == "BLUR_FILL" else "CROP")
-        if action in {"CROP", "BLUR_FILL", "RESET_FRAMING"}:
+        if action in {"CROP", "BLUR_FILL"}:
             return "added"
         mod = find_modifier(strip)
     if mod is None:                             # the plain crop (#632)
@@ -920,10 +922,22 @@ def _follow_targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[
         elif mod is None:
             skipped.append("{:s} (not reframed yet)".format(s.name))
         elif get_inputs(mod).get("Blur Fill"):
-            skipped.append("{:s} (Blur Fill shows the whole shot)".format(s.name))
+            skipped.append("{:s} (Blur Fill shows the whole shot: press Centre Crop first)".format(s.name))
         else:
             ok.append(s)
     return ok, skipped
+
+
+def frame_unframed(scene: Any, strips: Iterable[Any]) -> list[str]:
+    """Give each strip that was never framed (no Reframe modifier, no plain crop, not a part of a split) a Centre Crop, so
+    Follow Subject has something to follow (#742); the names of the strips that got one."""
+    done = []
+    for s in strips:
+        if (find_modifier(s) is None and plain_marker(s) is None and s.get(rp.PUNCH) is None
+                and not _layouts.is_split_part(s)):
+            reframe_strip(scene, s, "CROP")
+            done.append(s.name)
+    return done
 
 
 def start_follow(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str = "single",
@@ -1138,6 +1152,17 @@ class BFACW_OT_reframe(Operator):
     def poll(cls, context: Any) -> bool:
         return _seq_poll(context, cls)
 
+    @classmethod
+    def description(cls, _context: Any, properties: Any) -> str:
+        """The tooltip of the action this button runs (#742): Pan Left, Zoom In, Centre Crop... each their own."""
+        row = next((r for r in _ACTIONS if r[0] == getattr(properties, "action", "")), None)
+        if row is None:
+            return cls.__doc__ or ""
+        text = row[2]
+        if row[0] in ("CROP", "BLUR_FILL"):
+            text += ". On a part of a split the strip becomes one picture again with this framing"
+        return agent_line(text)
+
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
         strips = [s for s in scene.sequence_editor.strips_all if s.select and s.type in STRIP_TYPES]
@@ -1152,6 +1177,7 @@ class BFACW_OT_reframe(Operator):
         parts: list[str] = []
         singles: list[str] = []
         refused: list[str] = []
+        nothing: list[str] = []                          # Reset Framing on a strip that was never framed (#742)
         gone: set[str] = set()
         for name in names:
             s = ed.strips_all.get(name)
@@ -1168,12 +1194,17 @@ class BFACW_OT_reframe(Operator):
             except ReframeError as ex:                  # each strip by its own rule; the others go on
                 refused.append(str(ex))
                 continue
-            if result == "single":
+            if result == "none":
+                nothing.append(name)
+            elif result == "single":
                 singles.append(base)
             elif part:
                 parts.append(label)
             else:
                 plain.append(name)
+        if not (plain or parts or singles) and nothing and not refused:
+            self.report({'WARNING'}, "Nothing to reset: the selected strips were never framed.")
+            return {'CANCELLED'}
         if not (plain or parts or singles):
             self.report({'ERROR'}, refused[0] if len(refused) == 1 else "{:s} (and {:d} more)".format(refused[0], len(refused) - 1))
             return {'CANCELLED'}
@@ -1201,7 +1232,7 @@ class BFACW_OT_reframe_follow_subject(Operator):
         "person, what moves on the screen or the pointer",
         "Faces need a vision model: a Remote one, or Coworker started with a Local one that can see. What moves "
         "needs none.")
-    bl_options = {'REGISTER'}
+    bl_options = {'REGISTER', 'UNDO'}
 
     follow_kind: EnumProperty(  # type: ignore[valid-type]
         name="Find", items=[("auto", "Faces and Screen", "Faces and people when a vision model is connected, and what moves"),
@@ -1231,11 +1262,14 @@ class BFACW_OT_reframe_follow_subject(Operator):
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
         strips = [s for s in scene.sequence_editor.strips_all if s.select and s.type in STRIP_TYPES]
+        framed = frame_unframed(scene, strips)
+        first = ("Centre Crop added to {:s} first. ".format(", ".join(framed[:3]) + (", ..." if len(framed) > 3 else ""))
+                 if framed else "")
         try:
-            self.report({'INFO'}, start_follow(scene, strips, self.follow_kind, self.subject_layout))
+            self.report({'INFO'}, first + start_follow(scene, strips, self.follow_kind, self.subject_layout))
         except (ReframeError, reframe_follow.Unavailable) as ex:
-            self.report({'WARNING'}, str(ex))
-            return {'CANCELLED'}
+            self.report({'WARNING'}, first + str(ex))
+            return {'FINISHED'} if framed else {'CANCELLED'}       # the Centre Crop stays: one undo step with it
         return {'FINISHED'}
 
 
@@ -1258,29 +1292,14 @@ class BFACW_OT_reframe_follow_stop(Operator):
 
 
 class BFACW_MT_reframe(Menu):
+    """Strip > Reframe: drawn from the one list of Reframe entries (``wand/reframe_entries.py``), so it carries the same
+    names and icons as the toolshelf panel (#742)."""
     bl_idname = "BFACW_MT_reframe"
     bl_label = "Reframe"
 
-    def draw(self, _context: Any) -> None:
-        layout = self.layout
-        for ident, label, ic in (("LEFT", "Pan Left", 'TRIA_LEFT'), ("RIGHT", "Pan Right", 'TRIA_RIGHT'),
-                                 ("UP", "Pan Up", 'TRIA_UP'), ("DOWN", "Pan Down", 'TRIA_DOWN'),
-                                 ("ZOOM_IN", "Zoom In", 'ZOOM_IN'), ("ZOOM_OUT", "Zoom Out", 'ZOOM_OUT')):
-            layout.operator("bfacw.reframe", text=label, icon=icon(ic)).action = ident
-        layout.separator()
-        layout.operator("bfacw.reframe", text="Centre Crop", icon=icon('FULLSCREEN_ENTER')).action = "CROP"
-        layout.operator("bfacw.reframe", text="Blur Fill", icon=icon('MATFLUID')).action = "BLUR_FILL"
-        layout.menu("BFACW_MT_reframe_zoom_to", icon=icon('ZOOM_IN'))       # Zoom To a region (#542)
-        layout.separator()
-        layout.operator("bfacw.reframe_follow_subject", icon=icon('TRACKER'))
-        from . import reframe_subjects
-        running = reframe_subjects.progress()
-        if running:
-            layout.operator("bfacw.reframe_follow_stop", text="Stop Follow Subject ({:s})".format(running),
-                            icon=icon('CANCEL'))
-        layout.separator()
-        # the one that throws framing away goes last (wand rules, #610)
-        layout.operator("bfacw.reframe", text="Reset Framing", icon=icon('LOOP_BACK')).action = "RESET_FRAMING"
+    def draw(self, context: Any) -> None:
+        from . import reframe_layouts
+        reframe_layouts.draw_menu(self.layout, context, "reframe")
 
 
 _CLASSES = (BFACW_OT_make_vertical, BFACW_OT_reframe, BFACW_OT_reframe_follow_subject,

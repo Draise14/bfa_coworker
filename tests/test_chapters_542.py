@@ -747,12 +747,12 @@ class TestOps(unittest.TestCase):
 
 class TestPlacement(unittest.TestCase):
 
-    def test_the_video_panel_and_the_strip_menu_list_it_after_the_captions(self):
+    def test_it_is_in_the_marker_menu_and_not_in_the_video_panel_or_the_strip_menu(self):
+        # #742: it works on the whole timeline, so it is in the header's Marker menu (and the Marker tabs), first
         text = (_ADDON / "wand" / "sequencer.py").read_text(encoding="utf-8")
-        a = text.index('("bfacw.auto_captions"')
-        b = text.index('("bfacw.make_chapters", "BFACW_OT_make_chapters", "Make Chapters", "chapters", "MARKER_HLT")')
-        c = text.index('("bfacw.make_vertical"')
-        self.assertTrue(a < b < c)
+        self.assertNotIn('("bfacw.make_chapters", "BFACW_OT_make_chapters"', text)
+        entries = (_ADDON / "wand" / "marker_entries.py").read_text(encoding="utf-8")
+        self.assertLess(entries.index('"bfacw.make_chapters"'), entries.index('"bfacw.highlights_find"'))
 
     def test_the_transcript_panel_has_it_between_captions_and_the_removals(self):
         text = (_ADDON / "transcript_edit_ops.py").read_text(encoding="utf-8")

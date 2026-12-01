@@ -223,11 +223,32 @@ def _capped(report: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def read(scene: Any, context: int | None = None) -> dict[str, Any]:
+_NOTE: dict[str, Any] = {}
+
+
+def not_transcribed_text(scene: Any, what: str = "Highlights") -> str:
+    """The sentence about strips of the edit whose own part is not transcribed (:func:`scene_reader.not_transcribed_line`),
+    or "".  Cheap enough for a dialog or a panel to draw: worked out again at most every 2 s per scene."""
+    import time
+    key = (getattr(scene, "name", ""), what)
+    now = time.monotonic()
+    got = _NOTE.get("key") == key and now - _NOTE.get("at", -9.0) < 2.0
+    if not got:
+        try:
+            ops = _ops()
+            entry = sr.untranscribed_entry(collect_sources(scene))
+            text = sr.not_transcribed_line(entry, ops._fps(scene), what)  # pylint: disable=protected-access
+        except Exception:  # pylint: disable=broad-exception-caught
+            text = ""
+        _NOTE.update(key=key, at=now, text=text)
+    return str(_NOTE.get("text") or "")
+
+
+def read(scene: Any, context: int | None = None, what: str = "Highlights") -> dict[str, Any]:
     """``{"sentences", "report", "windows"}`` for *scene* (windows sized for *context* tokens)."""
     ops = _ops()
     sources = collect_sources(scene)
-    out = sr.read_scene(sources, ops._fps(scene), scene.frame_start)  # pylint: disable=protected-access
+    out = sr.read_scene(sources, ops._fps(scene), scene.frame_start, what)  # pylint: disable=protected-access
     out["windows"] = sr.windows(out["sentences"], context)
     out["revisions"] = {s["key"]: {"revision": s.get("revision", 0), "growth": s.get("growth") or []}
                         for s in sources}
@@ -261,5 +282,6 @@ def tool_read_edit_sentences(first: int = 1, count: int = DEFAULT_ROWS) -> dict[
         "next_first": last + 1 if last < total else None, "version": sr.version(sentences),
         "text": sr.format_sentences(page), "windows": got["windows"][:MAX_WINDOWS],
         "windows_total": len(got["windows"]), "report": _capped(report),
-        "message": msg if total else "No speech to read: " + " ".join(report["messages"]),
+        "message": (msg + "".join(" " + m for m in report["messages"] if m.startswith("Not transcribed")))
+        if total else "No speech to read: " + " ".join(report["messages"]),
     }

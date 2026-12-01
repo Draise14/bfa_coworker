@@ -36,7 +36,10 @@ __all__ = (
     "DTW_OFFSET_S",
     "MAX_WORD_S",
     "PIECES_SCHEME",
+    "EDGE_S",
+    "GUARD_S",
     "MAX_SPANS",
+    "OVERLAP_S",
     "MERGE_GAP_S",
     "WHOLE_FILE_BELOW_S",
     "WHOLE_FILE_MISSING_FRACTION",
@@ -57,6 +60,7 @@ __all__ = (
     "cap_spans",
     "covered_seconds",
     "merge",
+    "read_claim",
     "read_range",
     "remap",
     "replace_whole",
@@ -112,6 +116,15 @@ MERGE_GAP_S = 30.0              # windows of one file closer than this are one s
 MAX_SPANS = 8                   # a request is at most this many reads of a file (the join gap grows to keep it)
 _SPAN_EPS_S = 0.05              # spans this close touch
 _WHOLE_TOL_S = 0.5              # covered up to this near the file's start and end = the whole file
+# The first and last seconds of a read are not to be trusted (live, #744: a phrase cut by the edge is dropped, and
+# nothing comes back for the first 4 to 6 s after a cut).  A read goes EDGE_S past what it needs; only the read
+# less GUARD_S at that edge counts as covered; next to a covered part it overlaps it by OVERLAP_S and both readings count in the overlap
+# (from GUARD_S after the new read's own start).  The smallest values that gave
+# no word lost at the seam of two parts on the live check (11 seams, both orders, a gap filled later; five
+# sets from 5/3/8 to 12/8/16 compared): 9 / 6 / 14.
+EDGE_S = 9.0
+GUARD_S = 6.0
+OVERLAP_S = 14.0
 _MIB = 1 << 20
 _KEY_RE = re.compile(r"^[0-9a-f]{16}$")
 _NAME_PART_RE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -489,36 +502,88 @@ def strip_covered(doc: Any, left: float, right: float, content_start: float, off
     return window is not None and covers(doc, window[0], window[1])
 
 
-def _seam(old: list[dict[str, Any]], lo: float, hi: float) -> float:
-    """Where, between *lo* and *hi* (the part read twice, next to a covered neighbour), the old words give way
-    to the new ones: the middle of the longest gap between the old words there (never inside a word); the middle
-    of the stretch when there are none."""
-    inside = sorted(((max(lo, float(w["start"])), min(hi, max(float(w["end"]), float(w["start"])))) for w in old
-                     if float(w["start"]) < hi and max(float(w["end"]), float(w["start"])) > lo))
-    best, at = -1.0, (lo + hi) / 2.0
-    pos = lo
-    for s, e in inside + [(hi, hi)]:
-        if s - pos > best:
-            best, at = s - pos, (pos + s) / 2.0
-        pos = max(pos, e)
-    return at
+def _letters(word: dict[str, Any]) -> str:
+    return "".join(ch for ch in str(word.get("w", "")).lower() if ch.isalnum())
 
 
-def read_range(doc: Any, span: tuple[float, float], duration: float = 0.0,
-               margin: float = WINDOW_MARGIN_S) -> tuple[float, float]:
-    """The seconds to read for the missing *span*: the span, and *margin* more into each side where a part
-    the transcript already has lies next to it (the new words there are put in at a seam, so no word is cut)."""
+def _same_word(x: dict[str, Any], y: dict[str, Any]) -> bool:
+    """*x* and *y* sit on the same stretch of sound and one is the start of the other ("hel" / "hello")."""
+    inter = min(float(x["end"]), float(y["end"])) - max(float(x["start"]), float(y["start"]))
+    shortest = min(float(x["end"]) - float(x["start"]), float(y["end"]) - float(y["start"]))
+    a, b = _letters(x), _letters(y)
+    return inter > 0.5 * max(shortest, 0.05) and bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
+
+
+def _union(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The words of a stretch both readings are trusted for (a part read twice): every word of the old reading, and
+    every word of the new one that the old does not have.  A new word is the old one again when it is the same
+    word starting within 0.4 s; "hel" and "hello" are one word and the whole one stays; a new word that sits on
+    other old words (the readings disagree) is left out, the old reading stands.  So a word either reading
+    found is kept once, and a word is never cut or doubled."""
+    out = list(old)
+    for wn in sorted(new, key=lambda w: float(w["start"])):
+        letters_n = _letters(wn)
+        twin = None
+        for k, wo in enumerate(out):
+            letters_o = _letters(wo)
+            if letters_n and letters_o and (letters_n.startswith(letters_o) or letters_o.startswith(letters_n))                     and abs(float(wn["start"]) - float(wo["start"])) < 0.4:
+                twin = k
+                break
+        if twin is not None:
+            if len(letters_n) > len(_letters(out[twin])):
+                out[twin] = wn              # the whole word, not the cut one
+            continue
+        if any(_overlaps(wn, wo) for wo in out):
+            continue                        # another word there already: the readings disagree, the old stands
+        out.append(wn)
+    return sorted(out, key=lambda w: float(w["start"]))
+
+
+def _overlaps(x: dict[str, Any], y: dict[str, Any]) -> bool:
+    inter = min(float(x["end"]), float(y["end"])) - max(float(x["start"]), float(y["start"]))
+    shortest = min(float(x["end"]) - float(x["start"]), float(y["end"]) - float(y["start"]))
+    return inter > 0.5 * max(shortest, 0.05)
+
+
+def _neighbours(doc: Any, a: float, b: float) -> tuple[bool, bool]:
+    """Whether the transcript already has a part right before *a* and right after *b* (the span ``a`` to ``b`` is
+    missing)."""
+    spans = doc_spans(doc) if isinstance(doc, dict) else []
+    if spans is None:
+        return False, False
+    left = any(e >= a - _SPAN_EPS_S and s < a for s, e in spans)
+    right = any(s <= b + _SPAN_EPS_S and e > b for s, e in spans)
+    return left, right
+
+
+def read_range(doc: Any, span: tuple[float, float], duration: float = 0.0) -> tuple[float, float]:
+    """The seconds to read for the missing *span*.  The first and the last seconds of a read are not reliable (a
+    phrase the edge cuts is dropped, and nothing comes back for the first seconds after a cut), so a read goes
+    :data:`EDGE_S` past the span on each side, and only the read less :data:`GUARD_S` at such an edge counts as
+    covered.  Where a part the transcript already has lies next to the span the read goes :data:`OVERLAP_S` into
+    it instead: both readings count in that overlap.  No edge at the start or the end of the file."""
     a, b = float(span[0]), float(span[1])
     spans = doc_spans(doc) if isinstance(doc, dict) else []
     if spans is None:
         return a, b
-    lo, hi = a, b
-    for s, e in spans:
-        if e >= a - _SPAN_EPS_S and s < a:
-            lo = max(0.0, a - margin)
-        if s <= b + _SPAN_EPS_S and e > b:
-            hi = min(duration, b + margin) if duration else b + margin
+    left, right = _neighbours(doc, a, b)
+    lo = max(0.0, a - (OVERLAP_S if left else EDGE_S))
+    hi = b + (OVERLAP_S if right else EDGE_S)
+    if duration:
+        hi = min(duration, hi)
     return lo, hi
+
+
+def read_claim(doc: Any, span: tuple[float, float], read: tuple[float, float], duration: float = 0.0
+               ) -> tuple[float, float]:
+    """What a read of *span* (as :func:`read_range` gave it) is trusted for: the read less :data:`GUARD_S` at an
+    edge that is not the file's start or end; at a side next to a part already there, that part's own end."""
+    a, b = float(span[0]), float(span[1])
+    lo, hi = float(read[0]), float(read[1])
+    left, right = _neighbours(doc, a, b)
+    cl = a if left else (0.0 if lo <= _SPAN_EPS_S else lo + GUARD_S)
+    ch = b if right else (max(b, duration) if duration and hi >= duration - _SPAN_EPS_S else hi - GUARD_S)
+    return min(cl, a), max(ch, b)
 
 
 MAX_GROWTH = 32             # the growth log keeps the newest entries; a position older than that can't be followed
@@ -553,12 +618,15 @@ def remap(doc: Any, position: int, from_revision: int) -> int | None:
         if len(entry) == 3 and entry[1] == "map":
             table = entry[2]
             pos = int(table[pos]) if 0 <= pos < len(table) and table[pos] >= 0 else None
-        elif len(entry) == 4:
-            _rev, at, removed, added = entry
+        elif len(entry) in (4, 5):
+            at, removed, added = entry[1], entry[2], entry[3]
             if pos >= at + removed:
                 pos += added - removed
             elif pos >= at:
-                return None
+                hit = entry[4][pos - at] if len(entry) == 5 and 0 <= pos - at < len(entry[4]) else -1
+                if hit is None or hit < 0:
+                    return None
+                pos = at + hit
         else:
             return None
     return pos
@@ -602,12 +670,13 @@ def _engine_with_part(base: dict[str, Any], part_doc: dict[str, Any], span: tupl
 def merge(doc: dict[str, Any] | None, part_doc: dict[str, Any], span: tuple[float, float],
           read: tuple[float, float] | None = None) -> dict[str, Any]:
     """*doc* with the words of the missing *span* (seconds in the file) taken from *part_doc* (times already in
-    file time).  *read*: what was really read, *span* and some more into the covered parts next to it
-    (:func:`read_range`): in each of those overlaps the old words stay up to a seam in the longest gap between
-    them and the new ones take over after it, so no word is cut or doubled.  ``covered`` grows by *span* and is
-    dropped when it reaches the whole file (within :data:`_WHOLE_TOL_S`).  *doc* ``None`` (nothing before):
-    *part_doc* covering *span*.  A *doc* that covers the whole file stays whole.  The word list's change is
-    logged (``revision``, ``growth``: :func:`remap`)."""
+    file time).  *read*: what was really read (:func:`read_range`): *span* and, past it, edges that are not
+    trusted (:data:`GUARD_S`) or, next to a part the transcript already has, an overlap with it.  In that
+    overlap both readings count: every word either found is kept once (:func:`_union`), so none is lost, cut or
+    doubled.  ``covered`` grows by what the read is trusted for (:func:`read_claim`) and is dropped when it
+    reaches the whole file (within :data:`_WHOLE_TOL_S`).  *doc* ``None`` (nothing before): *part_doc* covering
+    that.  A *doc* that covers the whole file stays whole.  The word list's change is logged (``revision``,
+    ``growth``: :func:`remap`)."""
     a, b = float(span[0]), float(span[1])
     ra, rb = (float(read[0]), float(read[1])) if read else (a, b)
     duration = max(_duration(doc), _duration(part_doc))
@@ -619,12 +688,38 @@ def merge(doc: dict[str, Any] | None, part_doc: dict[str, Any], span: tuple[floa
     spans = doc_spans(base) if isinstance(doc, dict) else []
     old = list(base.get("words") or [])
     top_edge = bool(duration) and b >= duration - _WHOLE_TOL_S
-    low = 0.0 if a <= _WHOLE_TOL_S else (_seam(old, ra, a) if ra < a - _SPAN_EPS_S else a)
-    top = float("inf") if top_edge else (_seam(old, b, rb) if rb > b + _SPAN_EPS_S else b)
+    claim = (a, b)
+    if read is None:
+        low = 0.0 if a <= _WHOLE_TOL_S else a
+        top = float("inf") if top_edge else b
+    else:
+        left, right = _neighbours(doc, a, b) if isinstance(doc, dict) else (False, False)
+        claim = read_claim(doc if isinstance(doc, dict) else None, span, (ra, rb), duration)
+        both = old + words(part_doc)
+        start_edge = ra <= _SPAN_EPS_S
+        end_edge = bool(duration) and rb >= duration - _SPAN_EPS_S
+        new_words = words(part_doc)
+        zones = []
+        if left:
+            low = ra if start_edge else ra + GUARD_S            # the part read twice: from the new read's trusted start
+            zones.append((low, a))
+        else:
+            low = 0.0 if start_edge else claim[0]
+        if right:
+            top = rb if end_edge else rb - GUARD_S
+            zones.append((b, top))
+        else:
+            top = float("inf") if end_edge else claim[1]
     starts = [float(w["start"]) for w in old]
     first = sum(1 for s in starts if s < low)
     removed = sum(1 for s in starts if low <= s < top)
     added = sorted((w for w in words(part_doc) if low <= float(w["start"]) < top), key=lambda w: float(w["start"]))
+    for z0, z1 in (zones if read is not None else []):
+        # in a part read twice both readings count: every word either found, once
+        inside = [w for w in old if z0 <= float(w["start"]) < z1]
+        rest = [w for w in added if not z0 <= float(w["start"]) < z1]
+        fresh = [w for w in added if z0 <= float(w["start"]) < z1]
+        added = sorted(rest + _union(inside, fresh), key=lambda w: float(w["start"]))
     base["words"] = old[:first] + added + old[first + removed:]
     media = dict(base.get("media") or {})
     if duration:
@@ -635,12 +730,23 @@ def merge(doc: dict[str, Any] | None, part_doc: dict[str, Any], span: tuple[floa
     if removed or added:
         rev += 1
         base["revision"] = rev
-        base["growth"] = ([e for e in base.get("growth") or [] if isinstance(e, list)]
-                          + [[rev, first, removed, len(added)]])[-MAX_GROWTH:]
+        # an old word the new reading has again (the same word within 0.15 s) keeps a position: where it went
+        table, j = [], 0
+        for wo in old[first:first + removed]:
+            hit = -1
+            for k in range(j, len(added)):
+                if float(added[k]["start"]) > float(wo["start"]) + 0.15:
+                    break
+                if abs(float(added[k]["start"]) - float(wo["start"])) <= 0.15 and _letters(added[k])                         and _letters(added[k]) == _letters(wo):
+                    hit, j = k, k + 1
+                    break
+            table.append(hit)
+        entry = [rev, first, removed, len(added)] + ([table] if any(t >= 0 for t in table) else [])
+        base["growth"] = ([e for e in base.get("growth") or [] if isinstance(e, list)] + [entry])[-MAX_GROWTH:]
     if spans is None:
         base.pop("covered", None)
         return base
-    joined = merge_spans(spans + [(a, b)])
+    joined = merge_spans(spans + [claim])
     if duration and len(joined) == 1 and joined[0][0] <= _WHOLE_TOL_S and joined[-1][1] >= duration - _WHOLE_TOL_S:
         base.pop("covered", None)
     else:

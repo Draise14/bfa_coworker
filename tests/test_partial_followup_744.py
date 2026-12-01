@@ -76,9 +76,10 @@ class TestRevisions(unittest.TestCase):
 
     def test_a_word_that_was_replaced_has_no_position(self):
         a = tr.merge(None, _docw([_w("one", 199.0), _w("hel", 201.8, 202.0)]), (98.0, 202.0))
-        b = tr.merge(a, _docw([_w("hello", 201.8), _w("two", 203.0)]), (202.0, 262.0), (200.0, 262.0))
+        b = tr.merge(a, _docw([_w("one", 199.0), _w("hello", 201.8), _w("two", 203.0)]), (202.0, 262.0),
+                     tr.read_range(a, (202.0, 262.0), 7200.0))
         self.assertIsNone(tr.remap(b, 1, 1), "'hel' was replaced by 'hello'")
-        self.assertEqual(tr.remap(b, 0, 1), 0, "'one' is where it was")
+        self.assertEqual(tr.remap(b, 0, 1), 0, "'one' was read again the same: it keeps its place")
 
     def test_a_merge_that_changes_no_words_keeps_the_revision(self):
         a = tr.merge(None, _docw([]), (10.0, 20.0))
@@ -101,42 +102,141 @@ class TestRevisions(unittest.TestCase):
 
 
 class TestSeams(unittest.TestCase):
-    """The reviewer's probe: two adjacent cut parts, the word on the seam is neither cut nor doubled."""
+    """Where a new part meets a covered one: no word lost, cut or doubled (the live P1 / P2 case, #744).  The numbers
+    follow the named constants (EDGE_S, GUARD_S, OVERLAP_S), so a change of them keeps the story."""
 
-    def test_the_word_across_the_edge_of_two_parts_is_whole_once(self):
-        a = tr.merge(None, _docw([_w("one", 199.0, 199.5), _w("hel", 201.8, 202.0)]), (98.0, 202.0))
-        todo = tr.plan_spans(a, [(198.0, 262.0)], 7200.0)
-        self.assertEqual(todo, [(202.0, 262.0)])
-        rng = tr.read_range(a, todo[0], 7200.0)
-        self.assertEqual(rng, (200.0, 262.0), "read two seconds into the part it already has")
-        part = _docw([_w("hello", 201.8, 202.2), _w("two", 203.0)])
-        b = tr.merge(a, part, todo[0], rng)
-        shown = [w["w"] for w in b["words"] if 200.0 <= w["start"] < 260.0]
-        self.assertEqual(shown, ["hello", "two"])
-        self.assertEqual(b["covered"], [[98.0, 262.0]])
+    E, G, O = None, None, None
 
-    def test_the_seam_is_in_the_longest_gap_between_old_words(self):
-        old = _docw([_w("a", 100.0, 100.4), _w("b", 100.5, 100.9), _w("c", 103.0, 103.4), _w("d", 106.0, 106.3)],
-                    covered=[(90.0, 107.0)])
-        part = _docw([_w("b", 100.5, 100.9), _w("c", 103.0, 103.4), _w("d", 106.0, 106.3), _w("e", 108.0)])
-        out = tr.merge(old, part, (107.0, 120.0), (100.0, 120.0))
-        self.assertEqual([w["w"] for w in out["words"]], ["a", "b", "c", "d", "e"],
-                         "old words before the seam (in the 100.9 to 103.0 gap), new ones after it: no doubles")
-        self.assertEqual([w["start"] for w in out["words"]].count(103.0), 1)
+    def setUp(self):
+        self.E, self.G, self.O = tr.EDGE_S, tr.GUARD_S, tr.OVERLAP_S
 
-    def test_with_no_old_words_in_the_overlap_the_seam_is_in_the_middle(self):
-        old = _docw([_w("a", 50.0)], covered=[(40.0, 100.0)])
-        part = _docw([_w("new1", 100.5), _w("new2", 101.5)])
-        out = tr.merge(old, part, (100.0, 110.0), (98.0, 110.0))
+    # The words the whole-file transcript of main has around 3690 s (the "It should be." that the first version lost).
+    P1 = [_w("the", 3689.53, 3690.01), _w("world.", 3690.01, 3690.33), _w("It", 3691.68, 3691.82),
+          _w("should", 3691.98, 3692.2), _w("be.", 3692.22, 3692.40)]
+    # The part right of it: the first seconds after a cut give nothing, then "Right,".
+    P2 = [_w("Right,", 3693.96, 3694.38), _w("so", 3694.38, 3694.81), _w("this", 3695.0, 3695.3)]
+
+    def first_part(self):
+        need = (3598.0, 3692.0)
+        read = tr.read_range(None, need, 7967.7)
+        self.assertEqual(read, (3598.0 - self.E, 3692.0 + self.E), "past what it needs on each side")
+        doc = tr.merge(None, _docw(self.P1, duration=7967.7), need, read)
+        self.assertEqual(doc["covered"], [[3598.0 - self.E + self.G, 3692.0 + self.E - self.G]],
+                         "the read less the guard at each edge")
+        return doc
+
+    def test_a_read_goes_past_what_it_needs_and_only_the_trusted_part_counts(self):
+        doc = self.first_part()
+        self.assertEqual([w["w"] for w in doc["words"]], ["the", "world.", "It", "should", "be."])
+        lo, hi = 3598.0 - self.E, 3692.0 + self.E
+        far = _docw([_w("early", lo + 0.5), _w("late", hi - 0.5), _w("ok", 3640.0)], duration=7967.7)
+        got = tr.merge(None, far, (3598.0, 3692.0), (lo, hi))
+        self.assertEqual([w["w"] for w in got["words"]], ["ok"], "words in the unreliable edges are not kept")
+
+    def test_a_read_has_no_edge_at_the_files_start_or_end(self):
+        read = tr.read_range(None, (0.0, 60.0), 7967.7)
+        self.assertEqual(read, (0.0, 60.0 + self.E))
+        doc = tr.merge(None, _docw([_w("first", 0.2)], duration=7967.7), (0.0, 60.0), read)
+        self.assertEqual(doc["covered"][0][0], 0.0)
+        self.assertEqual([w["w"] for w in doc["words"]], ["first"])
+        read = tr.read_range(None, (7900.0, 7967.7), 7967.7)
+        self.assertEqual(read, (7900.0 - self.E, 7967.7))
+        last = tr.merge(None, _docw([_w("end", 7967.0)], duration=7967.7), (7900.0, 7967.7), read)
+        self.assertEqual([w["w"] for w in last["words"]], ["end"])
+
+    def test_p1_then_p2_gives_world_it_should_be_right_once_each(self):
+        doc = self.first_part()
+        need = (3688.0, 3752.0)
+        end1 = 3692.0 + self.E - self.G
+        todo = tr.plan_spans(doc, [need], 7967.7)
+        self.assertEqual(todo, [(end1, 3752.0)])
+        read = tr.read_range(doc, todo[0], 7967.7)
+        self.assertEqual(read, (end1 - self.O, 3752.0 + self.E), "into the covered part by OVERLAP_S, past the free end")
+        merged = tr.merge(doc, _docw(self.P2, duration=7967.7), todo[0], read)
+        self.assertEqual([w["w"] for w in merged["words"]],
+                         ["the", "world.", "It", "should", "be.", "Right,", "so", "this"])
+        self.assertEqual(merged["covered"], [[3598.0 - self.E + self.G, 3752.0 + self.E - self.G]])
+        self.assertEqual(tr.validate(merged), [])
+
+    def test_the_new_reading_may_have_the_words_too_and_still_none_is_doubled(self):
+        doc = self.first_part()
+        again = [_w("world.", 3690.0, 3690.34), _w("It", 3691.7, 3691.84), _w("should", 3691.97, 3692.2),
+                 _w("be.", 3692.24, 3692.42)] + self.P2
+        todo = tr.plan_spans(doc, [(3688.0, 3752.0)], 7967.7)
+        merged = tr.merge(doc, _docw(again, duration=7967.7), todo[0], tr.read_range(doc, todo[0], 7967.7))
+        self.assertEqual([w["w"] for w in merged["words"]], ["the", "world.", "It", "should", "be.", "Right,", "so", "this"])
+
+    def test_the_reverse_order_gives_the_same_words(self):
+        p2_need = (3688.0, 3752.0)
+        read2 = tr.read_range(None, p2_need, 7967.7)
+        lo2 = read2[0] + self.G
+        words = [_w("early", lo2 - 1.0)] + self.P1 + self.P2 + [_w("tail", 3752.0)]
+        doc = tr.merge(None, _docw(words, duration=7967.7), p2_need, read2)
+        self.assertEqual(doc["covered"], [[lo2, 3752.0 + self.E - self.G]])
+        self.assertNotIn("early", [w["w"] for w in doc["words"]], "in the unreliable first seconds of that read")
+        need = (3598.0, 3692.0)
+        todo = tr.plan_spans(doc, [need], 7967.7)
+        self.assertEqual(todo, [(3598.0, lo2)])
+        read = tr.read_range(doc, todo[0], 7967.7)
+        self.assertEqual(read, (3598.0 - self.E, lo2 + self.O), "into the part on the right by OVERLAP_S")
+        left_words = [w for w in self.P1 if w[1] < read[1] - self.G]
+        merged = tr.merge(doc, _docw(left_words, duration=7967.7), todo[0], read)
+        self.assertEqual([w["w"] for w in merged["words"]],
+                         ["the", "world.", "It", "should", "be.", "Right,", "so", "this", "tail"])
+
+    def test_a_gap_filled_later_joins_both_sides(self):
+        E, G = self.E, self.G
+        a = tr.merge(None, _docw([_w("a1", 100.0), _w("a2", 160.0)], duration=7000.0), (90.0, 170.0),
+                     (90.0 - E, 170.0 + E))
+        c = tr.merge(a, _docw([_w("c1", 300.0), _w("c2", 360.0)], duration=7000.0), (290.0, 370.0),
+                     (290.0 - E, 370.0 + E))
+        todo = tr.plan_spans(c, [(160.0, 300.0)], 7000.0)
+        self.assertEqual(todo, [(170.0 + E - G, 290.0 - E + G)])
+        read = tr.read_range(c, todo[0], 7000.0)
+        self.assertEqual(read, (todo[0][0] - self.O, todo[0][1] + self.O))
+        mid = _docw([_w("a2", 160.0), _w("b1", 200.0), _w("b2", 250.0), _w("c1", 300.0)], duration=7000.0)
+        out = tr.merge(c, mid, todo[0], read)
+        self.assertEqual([w["w"] for w in out["words"]], ["a1", "a2", "b1", "b2", "c1", "c2"])
+        self.assertEqual(len(out["covered"]), 1)
+
+    def test_the_whole_word_wins_when_the_two_readings_disagree_across_the_seam(self):
+        # the old reading ends in a cut word, the new one has it whole, and the longest pause is after it
+        old = _docw([_w("keep", 95.0, 95.3), _w("hel", 100.0, 100.2)], covered=[(70.0, 101.0)], duration=7000.0)
+        new = _docw([_w("hello", 99.95, 100.5), _w("next", 104.0, 104.3)], duration=7000.0)
+        out = tr.merge(old, new, (101.0, 110.0), (101.0 - self.O, 115.0))
+        self.assertEqual([w["w"] for w in out["words"]], ["keep", "hello", "next"])
+        # and the other way: the old one is whole, the new one starts in a cut word
+        old2 = _docw([_w("keep", 95.0, 95.3), _w("hello", 100.0, 100.5)], covered=[(70.0, 101.0)], duration=7000.0)
+        new2 = _docw([_w("hel", 100.0, 100.2), _w("next", 104.0, 104.3)], duration=7000.0)
+        out2 = tr.merge(old2, new2, (101.0, 110.0), (101.0 - self.O, 115.0))
+        self.assertEqual([w["w"] for w in out2["words"]], ["keep", "hello", "next"])
+
+    def test_the_seam_is_never_within_the_guard_of_the_new_reads_own_start(self):
+        a = 3694.0
+        old = _docw([_w("a", a - 6.5, a - 6.0)], covered=[(3590.0, a)], duration=7000.0)
+        start = a - self.O
+        new = _docw([_w("x", start + self.G - 1.0, start + self.G - 0.5), _w("y", a + 1.0, a + 1.4)], duration=7000.0)
+        out = tr.merge(old, new, (a, a + 56.0), (start, a + 56.0 + self.E))
+        self.assertEqual([w["w"] for w in out["words"]][-1], "y")
+        self.assertNotIn("x", [w["w"] for w in out["words"]], "x is in the unreliable first seconds of the new read")
+
+    def test_with_no_words_at_all_in_the_overlap_the_seam_is_in_the_middle_of_what_is_allowed(self):
+        old = _docw([_w("a", 50.0)], covered=[(40.0, 100.0)], duration=7000.0)
+        new = _docw([_w("new1", 100.5), _w("new2", 101.5)], duration=7000.0)
+        out = tr.merge(old, new, (100.0, 110.0), (100.0 - self.O, 115.0))
         self.assertEqual([w["w"] for w in out["words"]], ["a", "new1", "new2"])
 
     def test_a_part_between_two_covered_parts_has_both_seams(self):
         old = _docw([_w("l1", 98.0), _w("l2", 99.9, 100.0), _w("r1", 150.0, 150.1), _w("r2", 160.0)],
-                    covered=[(90.0, 100.0), (150.0, 170.0)])
-        part = _docw([_w("l2", 99.9, 100.0), _w("mid", 120.0), _w("r1", 150.0, 150.1)])
-        out = tr.merge(old, part, (100.0, 150.0), (98.0, 152.0))
+                    covered=[(60.0, 100.0), (150.0, 190.0)], duration=7000.0)
+        part = _docw([_w("l1", 98.0, 98.3), _w("l2", 99.9, 100.0), _w("mid", 120.0), _w("r1", 150.0, 150.1),
+                      _w("r2", 160.0)], duration=7000.0)
+        out = tr.merge(old, part, (100.0, 150.0), tr.read_range(old, (100.0, 150.0), 7000.0))
         self.assertEqual([w["w"] for w in out["words"]], ["l1", "l2", "mid", "r1", "r2"])
-        self.assertEqual(out["covered"], [[90.0, 170.0]])
+        self.assertEqual(out["covered"], [[60.0, 190.0]])
+
+    def test_the_numbers_are_named_constants(self):
+        self.assertTrue(tr.EDGE_S > tr.GUARD_S > 0 and tr.OVERLAP_S > tr.GUARD_S)
 
 
 class TestPiecesPerSpan(unittest.TestCase):
@@ -270,9 +370,9 @@ class TestCopies(T.TestTwoCallersOnOneFile):
         self.finish()
         self.assertEqual(check()["status"], "ok")
         near, cache = tr.read(self.path(self.blend)), tr.read(self.path(None))
-        self.assertEqual(near["covered"], [[990.0, 1010.0], [5000.0, 5100.0]], "merged into its own content")
+        self.assertEqual(near["covered"], [[990.0, 1010.0], list(T.C(5000.0, 5100.0))], "merged into its own content")
         self.assertEqual([w["w"] for w in near["words"]], ["old", "w4998"][:1] + [near["words"][1]["w"]])
-        self.assertEqual(cache["covered"], [[990.0, 1010.0], [3000.0, 3100.0], [5000.0, 5100.0]],
+        self.assertEqual(cache["covered"], [[990.0, 1010.0], [3000.0, 3100.0], list(T.C(5000.0, 5100.0))],
                          "the fuller copy was not written over by the thinner one")
         self.assertIn("mid", [w["w"] for w in cache["words"]])
         self.assertNotIn("mid", [w["w"] for w in near["words"]])
@@ -289,8 +389,9 @@ class TestRace(T.TestTwoCallersOnOneFile):
     """The reviewer's race: a job's whole-file flag went stale after it worked out less to do."""
 
     def test_a_caller_for_a_part_the_job_does_not_read_is_not_answered_with_no_words(self):
-        gates = {0.0: threading.Event(), 298.0: threading.Event()}
-        inside = {0.0: threading.Event(), 298.0: threading.Event()}
+        K2 = 300.0 + tr.EDGE_S - tr.GUARD_S - tr.OVERLAP_S         # where the second read starts
+        gates = {0.0: threading.Event(), K2: threading.Event()}
+        inside = {0.0: threading.Event(), K2: threading.Event()}
 
         def write_wav(media, out, stop=None, span=None, **_k):
             self.reads.append(span)
@@ -311,10 +412,10 @@ class TestRace(T.TestTwoCallersOnOneFile):
         self.assertTrue(inside[0.0].wait(5))
         second = speech.transcribe_strip("b", language="en")          # 70 % missing now: queued as a whole file
         gates[0.0].set()
-        self.assertTrue(inside[298.0].wait(5))                        # it worked out: only 300 to 700 (read from 298)
+        self.assertTrue(inside[K2].wait(5))                        # it worked out: only 300 to 700 (read from 298)
         third = speech.transcribe_strip("c", language="en")           # not a part that job reads
         self.assertEqual(len([j for j in speech._jobs.values() if not j.done.is_set()]), 2, "chained, not joined")
-        gates[298.0].set()
+        gates[K2].set()
         self.finish()
         res = third()
         self.assertEqual(res["status"], "ok", res)
@@ -368,9 +469,9 @@ class TestChains(T.TestTwoCallersOnOneFile):
         self.assertEqual(speech.stop_chat_jobs("C"), 1)
         self.assertEqual(third()["status"], "cancelled")
         self.finish()
-        self.assertEqual(self.reads, [(1000.0, 1100.0)], "the chained job never read")
+        self.assertEqual(self.reads, [T.R(1000.0, 1100.0)], "the chained job never read")
         self.assertEqual(first()["status"], "ok")
-        self.assertEqual(self.state["doc"]["covered"], [[1000.0, 1100.0]])
+        self.assertEqual(self.state["doc"]["covered"], [list(T.C(1000.0, 1100.0))])
 
     def test_a_part_that_fails_after_earlier_parts_were_written(self):
         calls = []
@@ -390,12 +491,12 @@ class TestChains(T.TestTwoCallersOnOneFile):
         self.assertEqual(res["status"], "error")
         self.assertIn("disk went away", res["message"])
         doc = self.state["doc"]
-        self.assertEqual(doc["covered"], [[1000.0, 1100.0]], "the first part stays written")
-        self.assertEqual([w["w"] for w in doc["words"]], ["w1000"])
+        self.assertEqual(doc["covered"], [list(T.C(1000.0, 1100.0))], "the first part stays written")
+        self.assertEqual([w["w"] for w in doc["words"]], ["w%d" % (int(1000.0 - tr.EDGE_S) + 5)])
 
     def test_the_remote_route_shifts_the_words_of_a_span_to_file_time(self):
         resp = {"duration": 100.0, "language": "english",
-                "words": [{"word": "far", "start": 3.0, "end": 3.4}, {"word": "away", "start": 4.0, "end": 4.5}]}
+                "words": [{"word": "far", "start": 10.0, "end": 10.4}, {"word": "away", "start": 11.0, "end": 11.5}]}
         remote = {"route": "remote", "model": "whisper-1", "cache_model": "remote-whisper-1", "language": "en",
                   "build": ""}
         sent = []
@@ -414,9 +515,9 @@ class TestChains(T.TestTwoCallersOnOneFile):
         self.assertEqual(res["status"], "ok", res)
         path = tr.cache_path(KEY, "remote-whisper-1", "en", "", self.tmp)
         doc = tr.read(path)
-        self.assertEqual([(w["w"], w["start"]) for w in doc["words"]], [("far", 5003.0), ("away", 5004.0)],
-                         "the read started 2 s... at the span's own start: times in file time")
-        self.assertEqual(doc["covered"], [[5000.0, 5100.0]])
+        self.assertEqual([(w["w"], w["start"]) for w in doc["words"]], [("far", 5000.0 - tr.EDGE_S + 10.0), ("away", 5000.0 - tr.EDGE_S + 11.0)],
+                         "the read started EDGE_S before: times in file time")
+        self.assertEqual(doc["covered"], [list(T.C(5000.0, 5100.0))])
         self.assertEqual(len(sent), 1)
 
     def test_a_chained_job_with_nothing_left_says_so(self):
@@ -433,7 +534,7 @@ class TestChains(T.TestTwoCallersOnOneFile):
         self.assertEqual(res["status"], "ok", res)
         self.assertNotIn("transcribed in", res["message"])
         self.assertIn("already transcribed", res["message"])
-        self.assertEqual(self.reads, [(1000.0, 1100.0)], "the chained job read nothing")
+        self.assertEqual(self.reads, [T.R(1000.0, 1100.0)], "the chained job read nothing")
 
     def test_a_caller_that_joined_another_job_is_told_its_own_part(self):
         self.windows = {"a": (1000.0, 1100.0), "b": (1010.0, 1090.0)}
@@ -642,8 +743,75 @@ class TestReaders(unittest.TestCase):
                    "channel": 1, "uncovered": True}]
         out = sr.read_scene([{"key": "k" * 16, "path": "x", "name": "x.wav", "words": words, "pieces": pieces}], 25.0, 1)
         self.assertEqual(out["report"]["skipped"]["no_transcript"]["names"], ["p2"])
-        self.assertTrue(any("without a transcript" in m and "transcribe them first" in m
-                            for m in out["report"]["messages"]), out["report"]["messages"])
+        self.assertIn("Not transcribed: 'p2', 0:04 of the edit. Highlights there are not found. Select them and run "
+                      "Auto Captions or Edit Transcript first.", out["report"]["messages"])
+
+
+class TestMessages(unittest.TestCase):
+    """What the artist is told: which strips are not transcribed, how much will be read, what was transcribed."""
+
+    def sr(self):
+        import importlib
+        return importlib.import_module("bfacw_partial_pkg.scene_reader")
+
+    def test_the_line_names_the_strips_the_time_and_what_to_do(self):
+        sr = self.sr()
+        one = sr.not_transcribed_line({"strips": 1, "frames": 1800, "names": ["P4 audio"]}, 30.0)
+        self.assertEqual(one, "Not transcribed: 'P4 audio', 1:00 of the edit. Highlights there are not found. "
+                              "Select them and run Auto Captions or Edit Transcript first.")
+        many = sr.not_transcribed_line({"strips": 4, "frames": 30 * 3725, "names": ["a", "b", "c", "d"]}, 30.0, "Chapters")
+        self.assertEqual(many, "Not transcribed: 'a', 'b' (and 2 more), 1:02:05 of the edit. Chapters there are not "
+                               "found. Select them and run Auto Captions or Edit Transcript first.")
+        self.assertEqual(sr.not_transcribed_line({"strips": 0, "frames": 0, "names": []}, 30.0), "")
+
+    def test_the_entry_comes_from_the_sources_without_reading_the_words(self):
+        sr = self.sr()
+        sources = [{"words": [], "pieces": [{"name": "ok", "left": 1, "right": 31},
+                                            {"name": "gap", "left": 31, "right": 61, "uncovered": True},
+                                            {"name": "muted", "left": 61, "right": 91, "skip": "muted"}]},
+                   {"words": None, "pieces": [{"name": "raw", "left": 1, "right": 61}]}]
+        entry = sr.untranscribed_entry(sources)
+        self.assertEqual((entry["names"], entry["frames"]), (["gap", "raw"], 90))
+
+    def test_every_reader_gets_the_same_line_in_its_messages(self):
+        sr = self.sr()
+        words = [{"w": "hi", "start": 110.0, "end": 110.3}]
+        pieces = [{"name": "p1", "left": 1, "right": 100, "content_start": 1 - 110.0 * 25, "offset": 0.0, "channel": 1},
+                  {"name": "P4 audio", "left": 100, "right": 1900, "content_start": 0.0, "offset": 0.0,
+                   "channel": 1, "uncovered": True}]
+        out = sr.read_scene([{"key": "k" * 16, "path": "x", "name": "x.wav", "words": words, "pieces": pieces}], 30.0, 1)
+        self.assertIn(sr.not_transcribed_line({"strips": 1, "frames": 1800, "names": ["P4 audio"]}, 30.0),
+                      out["report"]["messages"])
+
+    def test_the_dialog_names_the_strips_that_are_really_missing(self):
+        import test_captions
+        ops = test_captions._ops()
+        self.assertEqual(ops._names_text(["P4"]), "P4")
+        self.assertEqual(ops._names_text(["P3", "P4"]), "P3 and P4")
+        self.assertEqual(ops._names_text(["P1", "P2", "P3", "P4"]), "P1, P2 and 2 more")
+
+    def test_the_dialog_says_how_much_is_read_first(self):
+        import test_captions
+        ops = test_captions._ops()
+        doc = _docw([_w("x", 100.0)], covered=[(90.0, 110.0)], duration=7967.7)
+        strip = types.SimpleNamespace(name="s")
+        row = {"path": "C:/m/talk.mp4", "strips": [strip], "missing": [strip], "doc": doc}
+        with mock.patch.object(ops, "_transcripts", lambda: tr),                 mock.patch.object(ops, "_file_need", lambda scene, path, strips, join=True: ([(3598.0, 3662.0)], 7967.7)):
+            self.assertEqual(ops.read_text([row], object()), "1:04 of it", "a part: its length")
+            row["doc"] = None
+            self.assertEqual(ops.read_text([row], object()), "1:04 of it")
+        with mock.patch.object(ops, "_transcripts", lambda: tr),                 mock.patch.object(ops, "_file_need", lambda scene, path, strips, join=True: (None, 7967.7)):
+            self.assertEqual(ops.read_text([row], object()), "the whole file, 2:12:48")
+        with mock.patch.object(ops, "_transcripts", lambda: tr),                 mock.patch.object(ops, "_file_need", lambda scene, path, strips, join=True: ([(0.0, 300.0)], 400.0)):
+            self.assertEqual(ops.read_text([row], object()), "the whole file, 6:40", "a short file is read whole")
+
+    def test_the_end_message_says_a_part_was_transcribed(self):
+        import test_captions
+        ops = test_captions._ops()
+        res = [{"status": "ok", "message": "80 words in 'P1' (transcribed in 6.2 s). Transcribed the part the strip "
+                                           "shows (59:58 to 1:02:02 of 2:12:48)."}]
+        self.assertEqual(ops._part_note(res), ". Transcribed only the part the strips show (59:58 to 1:02:02 of 2:12:48)")
+        self.assertEqual(ops._part_note([{"status": "ok", "message": "80 words in 'P1' (from the cache)."}]), "")
 
 
 class TestAutoCaptionsEndToEnd(T.TestTwoCallersOnOneFile):
@@ -692,7 +860,18 @@ class TestAutoCaptionsEndToEnd(T.TestTwoCallersOnOneFile):
         self.finish()
         # a 1000 s to 1060 s and b 1075 s to 1130 s are 15 s apart: one read; far is another; muted and retimed
         # strips are left out of the request
-        self.assertEqual(sorted(r for r in self.reads if r is not None), [(998.0, 1132.0), (4998.0, 5032.0)])
+        self.assertEqual(sorted(r for r in self.reads if r is not None), [T.R(998.0, 1132.0), T.R(4998.0, 5032.0)])
+
+    def test_only_the_strips_really_missing_are_named(self):
+        self.state["doc"] = _docw([_w("x", 1010.0)], covered=[(990.0, 1140.0)], duration=7200.0)
+        ops = self.ops()
+        strips = self.strips(None)
+        ed = types.SimpleNamespace(channels=[], strips=list(strips.values()))
+        scene = types.SimpleNamespace(name="Scene", session_uid=1, sequence_editor=ed,
+                                      render=types.SimpleNamespace(fps=25, fps_base=1.0))
+        with mock.patch.object(speech, "strip_window", self._real_window),                 mock.patch.object(speech, "strip_timing", self._real_timing),                 mock.patch.object(ops, "_speech", lambda: speech),                 mock.patch.object(ops, "_transcripts", lambda: tr),                 mock.patch.object(ops, "media_path", lambda s: s.sound.filepath),                 mock.patch.object(tr, "load_for_media", lambda *a, **k: self.state["doc"]):
+            rows = ops._needing([strips["a"], strips["b"], strips["far"]], "en", scene)
+        self.assertEqual([s.name for s in rows[0]["missing"]], ["far"], "a and b are there, far is not")
 
     def test_a_file_whose_parts_are_there_asks_for_nothing(self):
         self.state["doc"] = _docw([_w("x", 1010.0)], covered=[(990.0, 1140.0)], duration=7200.0)

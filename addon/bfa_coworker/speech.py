@@ -1032,6 +1032,7 @@ def _run_span(job: _Job, media: str, key: str, size: int, p: dict[str, Any], set
             raise _Stopped()
         if span is not None:
             doc.setdefault("media", {})["duration_s"] = round(float(duration), 3)
+        part_doc = doc                  # what this read made: each copy takes it, never the other copy's result
         _best, best = _cached(key, p, blend_path, span)
         lang = p["language"] if p["language"] != "auto" else ((best or {}).get("language") or doc.get("language") or "auto")
 
@@ -1040,9 +1041,9 @@ def _run_span(job: _Job, media: str, key: str, size: int, p: dict[str, Any], set
             # a fuller copy is never written over by a thinner one, and a whole transcript stays whole (#739).
             target, own = _own_copy(key, p, lang, folder_blend)
             if span is None:
-                new = transcripts.replace_whole(own, dict(doc)) if own is not None else dict(doc)
+                new = transcripts.replace_whole(own, dict(part_doc)) if own is not None else dict(part_doc)
             else:
-                new = transcripts.merge(own, doc, span, read_rng)
+                new = transcripts.merge(own, part_doc, span, read_rng)
             transcripts.write(target, new)
             return target, new
 

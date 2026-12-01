@@ -49,6 +49,16 @@ speech = _load("speech")
 wm = _load("whisper_manager")
 
 HOUR = 3600.0
+
+
+def R(a, b):
+    """What is read for a part that has no neighbour: EDGE_S more on each side."""
+    return (a - tr.EDGE_S, b + tr.EDGE_S)
+
+
+def C(a, b):
+    """What that read is trusted for: the read less GUARD_S at each edge."""
+    return (a - tr.EDGE_S + tr.GUARD_S, b + tr.EDGE_S - tr.GUARD_S)
 KEY = "0123456789abcdef"
 
 
@@ -349,14 +359,14 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
 
         def write_wav(media, out, stop=None, span=None, **_k):
             self.reads.append(span)
-            if span is not None and span[0] == 1000.0:
+            if span is not None and span[0] == 1000.0 - tr.EDGE_S:
                 inside.set()
                 gate.wait(5)
             Path(out).write_bytes(b"RIFF" + b"\0" * 64)
             return 7200.0
 
         def from_pieces(*_a, offset=0.0, **_k):
-            return _doc([("w{:d}".format(int(offset)), offset + 1.0)], duration=100.0)
+            return _doc([("w{:d}".format(int(offset) + 5), offset + 10.0)], duration=100.0)
 
         bpy = types.ModuleType("bpy")
         bpy.data = types.SimpleNamespace(filepath="")
@@ -400,19 +410,19 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
         self.windows = {"a": (1000.0, 1100.0), "b": (1010.0, 1090.0), "c": (5000.0, 5100.0)}
         first = speech.transcribe_strip("a", language="en", owner="chat:A")
         self.assertTrue(self.inside.wait(5))
-        self.assertEqual(self.reads, [(1000.0, 1100.0)], "only the part the strip shows is read")
+        self.assertEqual(self.reads, [R(1000.0, 1100.0)], "only the part the strip shows is read")
         second = speech.transcribe_strip("b", language="en", owner="chat:B")
         self.assertEqual(len(speech._jobs), 1, "inside the running job's part: one job for both")
         third = speech.transcribe_strip("c", language="en", owner="chat:C")
         self.assertEqual(len(speech._jobs), 2, "outside it: a second job, chained")
-        self.assertEqual(self.reads, [(1000.0, 1100.0)], "the second job does not read while the first does")
+        self.assertEqual(self.reads, [R(1000.0, 1100.0)], "the second job does not read while the first does")
         self.finish()
-        self.assertEqual(self.reads, [(1000.0, 1100.0), (5000.0, 5100.0)], "one read of the file at a time, in order")
+        self.assertEqual(self.reads, [R(1000.0, 1100.0), R(5000.0, 5100.0)], "one read of the file at a time, in order")
         for check in (first, second, third):
             res = check()
             self.assertEqual(res["status"], "ok", res)
         self.assertIn("Transcribed the part the strip shows (16:40 to 18:20 of 2:00:00)", first()["message"])
-        self.assertEqual(sorted(self.state["doc"]["covered"]), [[1000.0, 1100.0], [5000.0, 5100.0]])
+        self.assertEqual(sorted(self.state["doc"]["covered"]), [list(C(1000.0, 1100.0)), list(C(5000.0, 5100.0))])
 
     def test_a_caller_with_the_part_already_in_the_transcript_is_answered_from_it(self):
         self.state["doc"] = _doc([("hello", 1005.0)], covered=[(990.0, 1110.0)], duration=7200.0)
@@ -428,7 +438,7 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
         check = speech.transcribe_strip("a", language="en", spans=tr.merge_windows(spans))
         self.assertTrue(self.inside.wait(5))
         self.finish()
-        self.assertEqual(self.reads, [(1000.0, 1200.0)], "windows 20 s apart are one read")
+        self.assertEqual(self.reads, [R(1000.0, 1200.0)], "windows 20 s apart are one read")
         self.assertEqual(check()["status"], "ok")
 
     def test_a_job_with_several_missing_spans_runs_them_one_after_the_other(self):
@@ -437,7 +447,7 @@ class TestTwoCallersOnOneFile(unittest.TestCase):
         self.assertTrue(self.inside.wait(5))
         job = next(iter(speech._jobs.values()))
         self.finish()
-        self.assertEqual(self.reads, [(1000.0, 1100.0), (5000.0, 5100.0)])
+        self.assertEqual(self.reads, [R(1000.0, 1100.0), R(5000.0, 5100.0)])
         self.assertEqual(check()["status"], "ok")
         self.assertEqual(job.runs, [(1000.0, 1100.0), (5000.0, 5100.0)])
 
@@ -513,8 +523,8 @@ class TestAutoCaptions(unittest.TestCase):
                 mock.patch.object(tr, "load_for_media", lambda *a, **k: doc), \
                 mock.patch.object(ops, "_transcripts", lambda: tr):
             self.assertEqual([s.name for s in ops.untranscribed(strips[:1], "en", object())], [], "its part is there")
-            self.assertEqual([s.name for s in ops.untranscribed(strips, "en", object())], ["a"],
-                             "one of two parts is missing: the file needs transcribing (one strip stands for it)")
+            self.assertEqual([s.name for s in ops.untranscribed(strips, "en", object())], ["b"],
+                             "one of two parts is missing: the strip that is really missing is the one named")
             self.assertEqual([s.name for s in ops.untranscribed(strips, "en")], [],
                              "no scene: a transcript that exists is enough, as before")
             need, duration = ops._file_need(object(), "C:/m/talk.mp4", strips)

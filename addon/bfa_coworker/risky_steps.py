@@ -275,10 +275,12 @@ def card_args(tool: str, code: str, inputs: Any = None) -> Any:
 
 def wrap(code: str, strict_json: bool, why: str, execute: Callable[[str, bool], Any], tool: str = "",
          source: str = "Coworker", kind: str = "", thread: str = "", inputs: Any = None,
-         ) -> tuple[dict[str, object], Callable[[], dict[str, object] | None] | None]:
+         deadline: float | None = None) -> tuple[dict[str, object], Callable[[], dict[str, object] | None] | None]:
     """``(response, check_fn)`` for the bridge: ask first, then run *code* with *execute*.
     *thread* (#357): the calling thread's tag; its card and "Allow this turn" are its own.
-    *inputs* (#500): the tool's own arguments, for the card (else it shows *code*)."""
+    *inputs* (#500): the tool's own arguments, for the card (else it shows *code*).
+    *deadline* (#730): ``time.monotonic()`` by which the card must be answered, one for the whole
+    request (it started earlier than this card); default: :data:`ANSWER_WAIT_S` from now."""
     kind = kind or "risky:" + why
     if auto_on(thread):
         if not why:                 # Auto mode runs what Ask would ask about; only risky steps wait
@@ -295,7 +297,8 @@ def wrap(code: str, strict_json: bool, why: str, execute: Callable[[str, bool], 
     request = ApprovalRequest(tool=kind if why else tool, source=source, args=card_args(tool, code, inputs),
                               coworker_tool=True, reason=why, thread=thread, name=tool)
     APPROVALS.ask(request, lambda choice: state.__setitem__("answer", choice))
-    asked_at = time.monotonic()
+    if deadline is None:
+        deadline = time.monotonic() + ANSWER_WAIT_S
 
     # #487: the card's answer is the call's whole answer, envelope included (one envelope).
     @answers_in_full
@@ -303,7 +306,7 @@ def wrap(code: str, strict_json: bool, why: str, execute: Callable[[str, bool], 
         if state["inner"] is not None:          # allowed, and the code itself is deferred (a render)
             return answer_of(state["inner"], state["inner"](), state["extra"])
         answer = state["answer"]
-        if answer is None and time.monotonic() - asked_at >= ANSWER_WAIT_S:
+        if answer is None and time.monotonic() >= deadline:
             # #730: no one answered; end the call before the client's own time-out, card taken down.
             if APPROVALS.expire(request.id):
                 return unanswered_response()
@@ -320,4 +323,6 @@ def wrap(code: str, strict_json: bool, why: str, execute: Callable[[str, bool], 
             state["extra"] = {k: result.response.get(k) for k in ("stdout", "stderr")}
             return None
         return result.response
+    # #730: the client hung up (its call ended): the card goes with it, so a click can't approve a gone call.
+    check.on_hangup = lambda: APPROVALS.expire(request.id)      # type: ignore[attr-defined]
     return {}, check

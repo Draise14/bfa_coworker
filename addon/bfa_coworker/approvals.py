@@ -21,13 +21,15 @@ from __future__ import annotations
 __all__ = (
     "CHOICES",
     "ApprovalRequest",
+    "ANSWER_WAIT_S",
     "Approvals",
+    "unanswered_message",
+    "unanswered_response",
 )
 
 import itertools
 import json
 import threading
-import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -41,7 +43,8 @@ _ids = itertools.count(1)
 
 # #730: how long a call that came over the bridge waits for its card.  The MCP client gives up on its
 # socket after 300 s and says "Blender may still be busy"; the add-on ends the wait first, so the call
-# says what really happened and the card goes away with it.
+# says what really happened and the card goes away with it.  One deadline for the whole request, counted
+# from when it arrived (a claim wait or a repeat card before the risky card uses part of it).
 ANSWER_WAIT_S = 270.0
 
 
@@ -49,7 +52,7 @@ def unanswered_message(seconds: float = ANSWER_WAIT_S) -> str:
     """The call's answer when nobody answered its approval card (#730).  Not a time-out of Blender:
     it must not read as "timed out" or "busy" (``agent_controller._step_may_still_run``)."""
     return ("Not run: the approval card was not answered in {:.0f} s. Nothing was changed. "
-            "Ask again and answer the card.".format(seconds))
+            "Tell the user; call it again only when they are back to answer the card.".format(seconds))
 
 
 def unanswered_response(seconds: float = ANSWER_WAIT_S) -> dict[str, object]:

@@ -764,9 +764,6 @@ class BFACW_PT_highlights(Panel):
         return (getattr(context.space_data, "view_type", "") in VIEWS
                 and _seq.sequencer_scene(context) is not None)
 
-    def draw_header(self, _context: Any) -> None:
-        self.layout.label(icon=safe_icon("SOLO_ON"))
-
     def draw(self, context: Any) -> None:
         scene = _seq.sequencer_scene(context)
         if getattr(scene, "sequence_editor", None) is None:

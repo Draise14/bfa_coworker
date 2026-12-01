@@ -583,7 +583,8 @@ def _draw_buttons(layout: Any, context: Any) -> None:
 
 
 class BFACW_PT_reframe_sidebar(Panel):
-    """The Reframe box in the Sequencer's and the Preview's sidebar (Blender and Bforartists)"""
+    """The Reframe box in the Sequencer's and the Preview's sidebar: all buttons in Blender and in Bforartists with its
+    toolshelf tabs off; with the tabs on only the Frame Inside sliders (the buttons are in the toolshelf)"""
     bl_label = PANEL_LABEL
     bl_idname = "BFACW_PT_reframe_sidebar"
     bl_space_type = "SEQUENCE_EDITOR"
@@ -593,12 +594,19 @@ class BFACW_PT_reframe_sidebar(Panel):
 
     @classmethod
     def poll(cls, context: Any) -> bool:
-        return re_entries.shows_in(getattr(context.space_data, "view_type", ""))
-
-    def draw_header(self, _context: Any) -> None:
-        self.layout.label(icon=safe_icon("FULLSCREEN_ENTER"))
+        space = context.space_data
+        if not re_entries.shows_in(getattr(space, "view_type", "")):
+            return False
+        if not getattr(space, "show_toolshelf_tabs", False):
+            return True               # Blender, or Bforartists with its toolshelf tabs off: the buttons live here
+        # Bforartists with its toolshelf tabs on: the buttons are in the toolshelf, only once.  The Frame Inside
+        # sliders are not buttons and have no place there, so the box stays while a split part is active.
+        return _active_part(context)[1] is not None
 
     def draw(self, context: Any) -> None:
+        if getattr(context.space_data, "show_toolshelf_tabs", False):
+            _draw_inside(self.layout, context)
+            return
         _draw_buttons(self.layout, context)
 
 
@@ -616,9 +624,6 @@ class BFACW_PT_reframe_toolshelf(Panel):
         space = context.space_data
         return (bool(getattr(space, "show_toolshelf_tabs", False))
                 and re_entries.shows_in(getattr(space, "view_type", "")))
-
-    def draw_header(self, _context: Any) -> None:
-        self.layout.label(icon=safe_icon("FULLSCREEN_ENTER"))
 
     def draw(self, context: Any) -> None:
         re_entries.draw_toolshelf(self.layout, context, _active_layout(context))

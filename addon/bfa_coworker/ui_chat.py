@@ -5611,9 +5611,6 @@ class BFACW_PT_chat_session_context(Panel):  # type: ignore[misc]
     def poll(cls, context: bpy.types.Context) -> bool:
         return BFACW_PT_chat_session.poll(context)
 
-    def draw_header(self, context: bpy.types.Context) -> None:
-        self.layout.label(text="", icon='MEMORY')
-
     def draw(self, context: bpy.types.Context) -> None:
         _draw_context_section(self.layout, agent_controller._agent_state)
 
@@ -5630,9 +5627,6 @@ class BFACW_PT_chat_session_memory(Panel):  # type: ignore[misc]
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         return BFACW_PT_chat_session.poll(context)
-
-    def draw_header(self, context: bpy.types.Context) -> None:
-        self.layout.label(text="", icon='BOOKMARKS')
 
     def draw(self, context: bpy.types.Context) -> None:
         _draw_memory_section(self.layout, context.window_manager.bfacw_chat_props)  # type: ignore[attr-defined]
@@ -5657,7 +5651,6 @@ class BFACW_PT_chat_plan(Panel):  # type: ignore[misc]
         with _sm.store_lock:
             done, total = _ui_store(None).goal.progress()
         row = self.layout.row(align=True)
-        row.label(text="", icon='PINNED')
         if total:
             sub = row.row()
             sub.scale_x = 0.8

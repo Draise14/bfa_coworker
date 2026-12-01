@@ -190,11 +190,11 @@ class TestViews(unittest.TestCase):
         text = (_ADDON / "reframe_layouts.py").read_text(encoding="utf-8")
         for name in ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf"):
             body = text[text.index("class " + name):]
-            body = body[:body.index("def draw_header")]
+            body = body[:body.index("def draw(")]
             self.assertIn("re_entries.shows_in(", body, name)
             self.assertNotIn("_wand.VIEWS", body, name)
         toolshelf = text[text.index("class BFACW_PT_reframe_toolshelf"):]
-        self.assertIn("show_toolshelf_tabs", toolshelf[:toolshelf.index("def draw_header")])
+        self.assertIn("show_toolshelf_tabs", toolshelf[:toolshelf.index("def draw(")])
 
     def test_the_video_panel_stays_out_of_the_preview_alone(self):
         text = (_ADDON / "wand" / "sequencer.py").read_text(encoding="utf-8")

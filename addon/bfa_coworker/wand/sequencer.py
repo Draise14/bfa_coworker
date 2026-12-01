@@ -134,6 +134,7 @@ CHUNK_S = 20.0        # seconds read at a time
 _ENVELOPES: dict[tuple, list[float]] = {}
 _UNREAD: dict[tuple, list[tuple]] = {}   # the stretches of a sound that could not be read (#692), same keys
 _PEAKS: dict[tuple, list[float]] = {}    # the largest sample per window, same keys: only Level Voice reads them (#697)
+_PEAKS_SUM: dict[tuple, list[float]] = {}  # the largest sample of the channels ADDED per window, same keys: what a Mono sound or a mono mix plays (#748)
 _MIX: dict[tuple, float] = {}            # dB the mono mix reads above the channels' own power (0 for a mono sound, 3 for the same sound on both channels)
 _ENVELOPE_LIMIT = 16
 _PREVIEW: dict[str, Any] = {"groups": []}
@@ -415,6 +416,8 @@ def _envelope_steps(factory: Any, start_s: float, end_s: float, gaps: list | Non
             if mix is not None and np is not None and len(raw):
                 every = np.asarray(raw, dtype=np.float64)
                 if every.ndim == 2:
+                    mix.setdefault("sum_peaks", []).extend(_native_peaks(
+                        every.sum(axis=1)[:, None], first, len(out) - first, t, start_s, native_rate, np))
                     mix["mono"] = mix.get("mono", 0.0) + float((every.sum(axis=1) ** 2).sum())
                     mix["channels"] = mix.get("channels", 0.0) + float((every ** 2).sum())
         yield stop - start_s
@@ -424,6 +427,9 @@ def _envelope_steps(factory: Any, start_s: float, end_s: float, gaps: list | Non
     if peaks is not None:
         del peaks[len(out):]
         peaks.extend([1.0] * (len(out) - len(peaks)))
+        if mix is not None and "sum_peaks" in mix:
+            del mix["sum_peaks"][len(out):]
+            mix["sum_peaks"].extend([1.0] * (len(out) - len(mix["sum_peaks"])))
     return out
 
 
@@ -521,15 +527,21 @@ def _remember(key: tuple, env: list[float], gaps: list[tuple], peaks: list[float
         old = next(iter(_ENVELOPES))
         _UNREAD.pop(old, None)
         _PEAKS.pop(old, None)
+        _PEAKS_SUM.pop(old, None)
         _MIX.pop(old, None)
         _ENVELOPES.pop(old)
     _ENVELOPES[key] = env
     _UNREAD[key] = gaps
     if peaks is None:
         _PEAKS.pop(key, None)
+        _PEAKS_SUM.pop(key, None)
         _MIX.pop(key, None)
     else:
         _PEAKS[key] = peaks
+        if mix and mix.get("sum_peaks"):
+            _PEAKS_SUM[key] = mix["sum_peaks"]
+        else:
+            _PEAKS_SUM.pop(key, None)         # a mono sound: its one channel is the sum
         _MIX[key] = _mix_db(mix)
 
 
@@ -605,6 +617,7 @@ def _analyse(scene: Any, sounds: list, context: Any = None, report_progress: boo
                           "content_start": _content_start(sound), "offset": getattr(sound, "sound_offset", 0.0),
                           "left": _shown(scene, sound)[0], "right": _shown(scene, sound)[1], "name": sound.name,
                           "gaps": list(unread), "peaks": _PEAKS.get(key) if peaks else None,
+                          "peaks_sum": _PEAKS_SUM.get(key) if peaks else None,
                           "mix_db": _MIX.get(key, 0.0) if peaks else 0.0})
     finally:
         if wm is not None and plans:
@@ -1783,8 +1796,8 @@ OTHERS = (
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
     ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit Transcript", "transcribe", "TEXT"),
 )
-# What takes something off comes last in the section, after the submenus (the wand panel rules, #610): Remove
-# Levelling (#697), in the same form as OTHERS.
+# Remove Levelling (#697) sits right after Level Voice, the two as one group between separators (#748), in the same
+# form as OTHERS.
 LAST = (
     ("bfacw.level_remove", "BFACW_OT_level_remove", "Remove Levelling", "level_voice", "X"),
 )
@@ -1799,11 +1812,21 @@ def _registered(name: str) -> bool:
     return getattr(bpy.types, name, None) is not None
 
 
-def _entries() -> tuple:
+SEPARATOR = object()          # between groups of entries; the toolshelf swaps in Bforartists' own ``Separator``
+
+
+def _rows() -> list:
+    """The rows after Remove Silences, in order: Level Voice with Remove Levelling as one group, then the others;
+    ``None`` between groups."""
+    grouped = [row for row in OTHERS[:1] + LAST if _registered(row[1])]
+    rest = [row for row in OTHERS[1:] if _registered(row[1])]
+    return ([None] + grouped + ([None] if rest else []) if grouped else []) + rest
+
+
+def _entries(separator: Any = SEPARATOR) -> tuple:
     out = [CoworkerEntry(SPEC.bl_idname, SPEC.label, SPEC.icon, SPEC.fallback_icon)]
-    for idname, cls_name, text, icon, fallback in OTHERS + LAST:
-        if _registered(cls_name):
-            out.append(CoworkerEntry(idname, text, icon, fallback))
+    for row in _rows():
+        out.append(separator if row is None else CoworkerEntry(row[0], row[2], row[3], row[4]))
     return tuple(out)
 
 
@@ -1832,15 +1855,18 @@ class COWORKER_PT_sequencer_toolshelf(Panel):  # type: ignore[misc]
 
     def draw(self, context):
         try:
-            from bl_ui.space_toolsystem_common import draw_entries  # pylint: disable=import-error
+            from bl_ui.space_toolsystem_common import Separator, draw_entries  # pylint: disable=import-error
         except ImportError:
-            draw_entries = None
-        if draw_entries is not None:
-            draw_entries(self.layout, context, _entries())
+            draw_entries = Separator = None
+        if draw_entries is not None and Separator is not None:
+            draw_entries(self.layout, context, _entries(Separator))
             return
         col = self.layout.column(align=True)
         for entry in _entries():
-            entry.draw(col, as_icon=False)
+            if entry is SEPARATOR:
+                col.separator()
+            else:
+                entry.draw(col, as_icon=False)
 
 
 class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
@@ -1863,7 +1889,10 @@ class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
         col = self.layout.column(align=True)
         col.scale_y = 1.4
         for entry in _entries():
-            entry.draw(col, as_icon=False)
+            if entry is SEPARATOR:
+                col.separator()
+            else:
+                entry.draw(col, as_icon=False)
         _draw_progress_box(self.layout, context)
 
 
@@ -1960,19 +1989,16 @@ def _draw_strip_menu(self: Any, context: Any) -> None:
     layout.operator_context = "INVOKE_DEFAULT"
     # One Coworker section for every Coworker video tool (#331, #376, #333): each once.
     icons.operator(layout, SPEC.bl_idname, name=SPEC.icon, fallback=SPEC.fallback_icon, text=SPEC.label + "...")
-    for idname, cls_name, text, icon, fallback in OTHERS:
-        if _registered(cls_name):
+    for row in _rows():
+        if row is None:
+            layout.separator()
+        else:
+            idname, _cls_name, text, icon, fallback = row
             icons.operator(layout, idname, name=icon, fallback=fallback,
                            text=text + ("" if idname in NO_DIALOG else "..."))
     for menu_id, icon, fallback in SUBMENUS:
         if _registered(menu_id):
             _draw_submenu(layout, menu_id, icon, fallback)
-    last = [row for row in LAST if _registered(row[1])]
-    if last:
-        layout.separator()
-        for idname, _cls_name, text, icon, fallback in last:
-            icons.operator(layout, idname, name=icon, fallback=fallback,
-                           text=text + ("" if idname in NO_DIALOG else "..."))
 
 
 _REGISTERED: list[type] = []
@@ -2021,6 +2047,7 @@ def unregister() -> None:
     _ENVELOPES.clear()
     _UNREAD.clear()
     _PEAKS.clear()
+    _PEAKS_SUM.clear()
     _MIX.clear()
     _PREVIEW["groups"] = []
     icons.free()

@@ -581,8 +581,9 @@ def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False) -> str
     ``CROP`` is the strip's own crop and transform (no modifier, #632); ``BLUR_FILL`` is the Reframe
     modifier.  A Centre Crop modifier from before #632 is turned into the plain crop (``converted``,
     same framing) unless it is Blur Fill or keyed."""
-    if _layouts.is_split_part(strip):
-        raise ReframeError("'{:s}' is part of a split: use the Reframe layouts (Strip > Reframe Layout) to change it.".format(strip.name))
+    if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606)
+        raise ReframeError("'{:s}' is part of a split: Strip > Reframe > {:s} makes it one picture again.".format(
+            strip.name, "Blur Fill" if mode == "BLUR_FILL" else "Centre Crop"))
     mod = find_modifier(strip)
     plain = plain_marker(strip) is not None
     if mode == "CROP":
@@ -700,8 +701,8 @@ def make_vertical(scene: Any, mode: str = "CROP", in_copy: bool = True, resoluti
     left_alone = [s.name for s in strips if _layouts.is_split_part(s)]
     strips = [s for s in strips if s.name not in left_alone]
     if not strips and left_alone:
-        raise ReframeError("All the strips are parts of a split: use the Reframe layouts (Strip > "
-                           "Reframe Layout) to change them.")
+        raise ReframeError("Each strip here is part of a split: Make Vertical leaves them alone. Frame a part with "
+                           "Strip > Reframe, or change the split with Strip > Reframe Layout.")
     if not strips:
         raise ReframeError("No visible movie, image or scene strips in '{:s}'.".format(scene.name))
     names = [s.name for s in strips]
@@ -769,9 +770,38 @@ def _nudge_plain(scene: Any, strip: Any, action: str, step: float) -> str:
     return result
 
 
+_PART_ACTIONS = {"LEFT", "RIGHT", "UP", "DOWN", "ZOOM_IN", "ZOOM_OUT"}
+
+
+def _reframe_part(scene: Any, strip: Any, action: str, step: float) -> str:
+    """Pan, zoom or reset the picture inside *strip*, a part of a split (#741): its Frame Inside values, the other part
+    untouched.  Centre Crop and Blur Fill make the strip one picture again, as the layout buttons do (``single``)."""
+    if action in {"CROP", "BLUR_FILL"}:
+        from . import reframe_layouts
+        out = reframe_layouts.build(scene, "full_blur" if action == "BLUR_FILL" else "full", [strip.name])
+        if out.get("status") != "ok":
+            raise ReframeError("'{:s}' {:s}".format(strip.name, out.get("message", "could not be made one picture")))
+        return "single"
+    if action != "RESET_FRAMING" and action not in _PART_ACTIONS:
+        raise ReframeError("Unknown Reframe action {!r}.".format(action))
+    from . import reframe_layouts
+    backend = reframe_layouts.BlenderBackend(scene)
+    try:
+        if action == "RESET_FRAMING":
+            out = _layouts.reset_framing(scene, [strip], [strip.name], backend)
+        else:
+            out = _layouts.nudge_inside(scene, [strip], [strip.name], backend, action, step)
+    except _layouts.LayoutError as ex:
+        raise ReframeError("'{:s}' {:s}".format(strip.name, str(ex))) from None
+    if out["status"] != "ok":
+        reason = out["skipped"][0]["reason"] if out.get("skipped") else out["message"]
+        raise ReframeError("'{:s}' {:s}".format(strip.name, reason))
+    return "reset" if action == "RESET_FRAMING" else "nudged" if action in {"LEFT", "RIGHT", "UP", "DOWN"} else "zoomed"
+
+
 def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1) -> str:
-    if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606)
-        raise ReframeError("'{:s}' is part of a split: use the Reframe layouts (Strip > Reframe Layout) to change it.".format(strip.name))
+    if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606, #741)
+        return _reframe_part(scene, strip, action, step)
     mod = find_modifier(strip)
     if mod is None and plain_marker(strip) is None and action == "RESET_FRAMING":
         return "none"                           # never framed: nothing to reset (#742)
@@ -1139,22 +1169,57 @@ class BFACW_OT_reframe(Operator):
         if not strips:
             self.report({'WARNING'}, "Select movie, image or scene strips to reframe.")
             return {'CANCELLED'}
-        parts = [s.name for s in strips if _layouts.is_split_part(s)]
-        if parts:                   # #606: a split's parts keep to the Reframe layouts
-            strips = [s for s in strips if s.name not in parts]
-            if not strips:
-                self.report({'ERROR'}, "This strip is part of a split: use the Reframe layouts "
-                                       "(Strip > Reframe Layout).")
-                return {'CANCELLED'}
-            self.report({'WARNING'}, "{:d} part(s) of a split left alone: use the Reframe layouts.".format(len(parts)))
-        try:
-            results = [apply_reframe(scene, s, self.action, self.step) for s in strips]
-        except ReframeError as ex:
-            self.report({'ERROR'}, str(ex))
-            return {'CANCELLED'}
-        if self.action == "RESET_FRAMING" and all(r == "none" for r in results):
+        ed = scene.sequence_editor
+        active = getattr(getattr(ed, "active_strip", None), "name", None)
+        # the two parts of a split are connected strips: one click selects both, so the active one stands for its split
+        names, _refused = _layouts.pick_parts(ed.strips_all, [s.name for s in strips], active)
+        plain: list[str] = []
+        parts: list[str] = []
+        singles: list[str] = []
+        refused: list[str] = []
+        nothing: list[str] = []                          # Reset Framing on a strip that was never framed (#742)
+        gone: set[str] = set()
+        for name in names:
+            s = ed.strips_all.get(name)
+            if s is None or name in gone:                  # made one picture with its partner a moment ago
+                continue
+            part = _layouts.is_split_part(s)
+            label = _layouts.part_label(s) if part else name
+            base = (_layouts.tag_of(s) or {}).get("group") or name
+            if part and self.action in {"CROP", "BLUR_FILL"}:
+                partner = _layouts.find_partner(ed.strips_all, s)
+                gone.update([partner.name] if partner is not None else [])
+            try:
+                result = apply_reframe(scene, s, self.action, self.step)
+            except ReframeError as ex:                  # each strip by its own rule; the others go on
+                refused.append(str(ex))
+                continue
+            if result == "none":
+                nothing.append(name)
+            elif result == "single":
+                singles.append(base)
+            elif part:
+                parts.append(label)
+            else:
+                plain.append(name)
+        if not (plain or parts or singles) and nothing and not refused:
             self.report({'WARNING'}, "Nothing to reset: the selected strips were never framed.")
             return {'CANCELLED'}
+        if not (plain or parts or singles):
+            self.report({'ERROR'}, refused[0] if len(refused) == 1 else "{:s} (and {:d} more)".format(refused[0], len(refused) - 1))
+            return {'CANCELLED'}
+        label = next((a[1] for a in _ACTIONS if a[0] == self.action), self.action)
+        pieces = []
+        if plain:
+            pieces.append("{:s}: {:d} strip{:s}".format(label, len(plain), "" if len(plain) == 1 else "s"))
+        if parts:
+            pieces.append("{:s}: {:s}".format(label, ", ".join(parts)))
+        for base in singles:
+            pieces.append("'{:s}' is one picture again ({:s})".format(base, label))
+        line = "; ".join(pieces)
+        if refused:
+            line += ". Not changed: " + refused[0] + (" (and {:d} more)".format(len(refused) - 1) if len(refused) > 1 else "")
+        self.report({'WARNING'} if refused else {'INFO'}, line)
         return {'FINISHED'}
 
 

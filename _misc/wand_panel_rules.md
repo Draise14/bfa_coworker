@@ -22,7 +22,8 @@ possible; vertical output only for now.
 
 1. **Order**: the main action first; what builds or adds next; what **cuts, removes or resets
    last** (separated by a divider in a menu). Inside the Sequencer's Video panel and Strip
-   menu the order stays the pipeline order of the tools (clean, caption, reframe, edit).
+   menu the order stays the pipeline order of the tools (clean, caption, reframe, edit). One
+   exception: Remove Levelling sits right after Level Voice, the two as a group between dividers (#748).
 2. **Wording**: a verb and its object, Title Case, no full stop (`Make Captions`,
    `Remove Silences`). A trailing `...` means a dialog opens first and **only** then.
    A toggle is named by what it switches on (`Live`, `Follow`), and shows pressed (`depress`).

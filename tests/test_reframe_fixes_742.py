@@ -81,7 +81,7 @@ class TestResetOnAnUnframedStrip(unittest.TestCase):
     def test_the_operator_says_nothing_to_reset_when_every_strip_is_unframed(self):
         text = Path(rf.__file__).read_text(encoding="utf-8")
         body = text[text.index("class BFACW_OT_reframe(Operator)"):text.index("class BFACW_OT_reframe_follow_subject")]
-        self.assertIn('all(r == "none" for r in results)', body)
+        self.assertIn('result == "none"', body)
         self.assertIn("Nothing to reset", body)
 
 

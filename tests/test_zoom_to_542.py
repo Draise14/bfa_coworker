@@ -312,15 +312,28 @@ class TestRefusals(unittest.TestCase):
         self.assertEqual(rz.zoom_to(self.scene, other, "TOP_LEFT", 2.0), "zoomed")
         self.assertEqual(other.modifiers, [])
 
-    def test_a_part_of_a_split_is_refused(self):
+    def test_a_part_of_a_split_zooms_inside_the_part(self):
+        # #741: handed to Frame Inside (reframe_part_741 has the maths), not refused
         strip = _strip(self.scene)
         strip["is_split"] = True
-        with self.assertRaises(rf.ReframeError):
-            rz.zoom_to(self.scene, strip, "CENTER", 2.0)
+        with mock.patch.object(rz, "_zoom_part", return_value="zoomed") as part:
+            self.assertEqual(rz.zoom_to(self.scene, strip, "TOP_LEFT", 1.5), "zoomed")
+        part.assert_called_once_with(self.scene, strip, "TOP_LEFT", 1.5, False)
+
+    def test_a_part_of_a_split_has_no_punch_in_and_a_limit(self):
+        strip = _strip(self.scene)
+        strip["is_split"] = True
+        with self.assertRaises(rf.ReframeError) as cm:
+            rz.zoom_to(self.scene, strip, "CENTER", 2.0, True)
+        self.assertIn("Punch In is not available inside a part", str(cm.exception))
+        with self.assertRaises(rf.ReframeError) as cm:
+            rz.zoom_to(self.scene, strip, "CENTER", 6.0)
+        self.assertIn("up to 4", str(cm.exception))
 
     def test_zoom_strips_says_what_it_did_and_what_it_left(self):
         a, b = _strip(self.scene, name="A"), _strip(self.scene, name="B")
-        b["is_split"] = True
+        rf.reframe_strip(self.scene, b, "CROP")
+        rf.apply_follow(self.scene, {"B": [(1, 0.3), (25, 0.5), (49, 0.8)]})
         out = rz.zoom_strips(self.scene, [a, b], "TOP_LEFT", 2.0)
         self.assertEqual(out["done"], ["A"])
         self.assertEqual([s["strip"] for s in out["skipped"]], ["B"])

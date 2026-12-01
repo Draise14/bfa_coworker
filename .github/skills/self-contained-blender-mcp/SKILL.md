@@ -628,3 +628,8 @@ layered from simple to deep. Use `.github/pull_request_template.md`:
 7. **🚦 Merge order**, then the full evidence in a collapsed `<details>` block.
 
 Keep `Closes #n` / `Refs #n` on the first line.
+
+### Attribution
+Commits, issues, issue comments and tasks never mention Claude, Anthropic or the tools
+used: no `Co-Authored-By` trailers, no session links, no "Generated with" lines. Only a
+PR description ends with exactly one line: `🤖 Assisted work done with love💙`.

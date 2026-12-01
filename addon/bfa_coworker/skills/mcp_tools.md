@@ -63,7 +63,7 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   `seconds_removed` is then the time saved. The sped pieces are retimed strips: a second call leaves them alone, and
   a tool that reads the edit's words skips them (they were quiet). Needs a Blender window (the retiming tools run in
   a Sequencer area).
-- `level_voice(strips, target="podcast", strength=100, max_change=12, raise_to_target=True, action="level")` — Level
+- `level_voice(strips, target="podcast", strength=100, max_change=12, raise_to_target=True, action="level", headroom_db=1)` — Level
   the voice with volume keys on the sound strip; one undo step. First the whole strip goes to `target` loudness ("video"
   -14, "podcast" -16, "quiet" -20, or a number of dB; `raise_to_target=False` skips this), which lifts its room noise by
   the same; then each sentence (the transcript's, else phrases found in the sound) is evened out around that level by at

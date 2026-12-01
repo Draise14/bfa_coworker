@@ -225,6 +225,12 @@ def poll() -> bool:
                 dc.conn.close()
             except OSError:
                 pass
+            hangup = getattr(dc.check_fn, "on_hangup", None)    # #730: an open approval card goes with the call
+            if hangup is not None:
+                try:
+                    hangup()
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
             _answered(dc, {"status": "error", "message": "The client hung up before Blender answered."})
             _carry_on(dc)
             try:

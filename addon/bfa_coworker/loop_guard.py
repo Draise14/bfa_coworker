@@ -72,7 +72,7 @@ import time
 from typing import Any, Callable
 
 from .answer_envelope import answer_of, answers_in_full
-from .approvals import ApprovalRequest, Approvals
+from .approvals import ANSWER_WAIT_S, ApprovalRequest, Approvals, unanswered_response
 
 RUN, ASK, REFUSE = "run", "ask", "refuse"
 
@@ -471,12 +471,13 @@ def wait_answer(approvals: Approvals, request: ApprovalRequest, stop: Any = None
 def bridge_wrap(guard: LoopGuard, approvals: Approvals, auto: bool, tool: str, args: Any, key: str,
                 proceed: Callable[[], tuple[dict[str, object], Callable[[], dict[str, object] | None] | None]],
                 source: str = "The agent", thread: str = "", shown: Any = None, can_ask: bool = True,
+                deadline: float | None = None,
                 ) -> tuple[dict[str, object], Callable[[], dict[str, object] | None] | None] | None:
     """The bridge's repeat check: None lets the call through, else ``(response, check_fn)``
     (a refusal, or the card's deferred answer; once allowed, *proceed* runs the call).
     Counted per *key* (session) and *thread* (#357).  *shown* (#500): what the card shows
     for the call (the tool's arguments), when it isn't *args*.  *can_ask* False (External
-    Harness): no card, the repeat is refused at once (#499)."""
+    Harness): no card, the repeat is refused at once (#499).  *deadline* (#730): see ``risky_steps.wrap``."""
     verdict, nth = guard.check(tool, args, key + "/" + thread if thread else key)
     action, error = decide(verdict, tool, nth, approvals, auto, thread, can_ask)
     if action == RUN:
@@ -485,8 +486,11 @@ def bridge_wrap(guard: LoopGuard, approvals: Approvals, auto: bool, tool: str, a
         print("[Coworker] loop guard: refused {:s} ({:s} identical call)".format(tool, _ordinal(nth)))
         return error, None
     state: dict[str, Any] = {"answer": None, "inner": None, "extra": None}
-    approvals.ask(repeat_request(tool, args if shown is None else shown, nth, source, thread),
-                  lambda choice: state.__setitem__("answer", choice))
+    request = repeat_request(tool, args if shown is None else shown, nth, source, thread)
+    request_id = request.id
+    approvals.ask(request, lambda choice: state.__setitem__("answer", choice))
+    if deadline is None:
+        deadline = time.monotonic() + ANSWER_WAIT_S
 
     # #487: the card's answer is the call's whole answer, envelope included (one envelope).
     @answers_in_full
@@ -494,6 +498,11 @@ def bridge_wrap(guard: LoopGuard, approvals: Approvals, auto: bool, tool: str, a
         if state["inner"] is not None:      # allowed, and the call itself is deferred
             return answer_of(state["inner"], state["inner"](), state["extra"])
         answer = state["answer"]
+        if answer is None and time.monotonic() >= deadline:
+            # #730: no one answered; end the call before the client's own time-out, card taken down.
+            if approvals.expire(request_id):
+                return unanswered_response()
+            answer = state["answer"]
         if answer is None:
             return None
         if answer in ("deny", "cancel"):
@@ -504,6 +513,8 @@ def bridge_wrap(guard: LoopGuard, approvals: Approvals, auto: bool, tool: str, a
             state["extra"] = {k: response.get(k) for k in ("stdout", "stderr")}
             return None
         return response
+    # #730: the client hung up (its call ended): the card goes with it, so a click can't approve a gone call.
+    check.on_hangup = lambda: approvals.expire(request_id)      # type: ignore[attr-defined]
     return {}, check
 
 

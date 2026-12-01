@@ -287,6 +287,20 @@ class TestBridge(unittest.TestCase):
         self.approvals.answer("deny")
         self.assertEqual(check()["status"], "error")             # declined: an error at the top, not "ok"
 
+    def test_unanswered_repeat_card_ends_the_call_and_is_taken_down(self):    # #730
+        for _ in range(2):
+            self._call()
+        _response, check = self._call()
+        self.assertIsNotNone(self.approvals.current())
+        with mock.patch.object(lg.time, "monotonic", lambda: 10 ** 9):
+            result = check()
+        self.assertEqual(result["status"], "error")
+        self.assertIn("Not run: the approval card was not answered", result["message"])
+        self.assertNotIn("busy", result["message"].lower())
+        self.assertIsNone(self.approvals.current())
+        self.assertFalse(self.approvals.answer("once"))
+        self.assertEqual(len(self.ran), 2)
+
     def test_auto_mode_never_waits(self):
         self._call(auto=True)
         self._call(auto=True)

@@ -21,7 +21,10 @@ from __future__ import annotations
 __all__ = (
     "CHOICES",
     "ApprovalRequest",
+    "ANSWER_WAIT_S",
     "Approvals",
+    "unanswered_message",
+    "unanswered_response",
 )
 
 import itertools
@@ -37,6 +40,23 @@ _DETAIL_CHARS = 160
 _URL_CARD_CHARS = 500   # a web address on its card, before it is cut (#637)
 _VALUE_CHARS = 48       # one argument's value on the card, before it is cut (#500)
 _ids = itertools.count(1)
+
+# #730: how long a call that came over the bridge waits for its card.  The MCP client gives up on its
+# socket after 300 s and says "Blender may still be busy"; the add-on ends the wait first, so the call
+# says what really happened and the card goes away with it.  One deadline for the whole request, counted
+# from when it arrived (a claim wait or a repeat card before the risky card uses part of it).
+ANSWER_WAIT_S = 270.0
+
+
+def unanswered_message(seconds: float = ANSWER_WAIT_S) -> str:
+    """The call's answer when nobody answered its approval card (#730).  Not a time-out of Blender:
+    it must not read as "timed out" or "busy" (``agent_controller._step_may_still_run``)."""
+    return ("Not run: the approval card was not answered in {:.0f} s. Nothing was changed. "
+            "Tell the user; call it again only when they are back to answer the card.".format(seconds))
+
+
+def unanswered_response(seconds: float = ANSWER_WAIT_S) -> dict[str, object]:
+    return {"status": "error", "message": unanswered_message(seconds)}
 
 
 def _redact(text: str) -> str:
@@ -172,6 +192,17 @@ class Approvals:
         with self._lock:
             self._pending.append((request, respond))
         self._changed()
+
+    def expire(self, request_id: str) -> bool:
+        """Take the open question *request_id* down without answering it (#730: its call has ended).
+        False when it is no longer open (answered a moment ago); a late click then finds nothing."""
+        with self._lock:
+            index = next((i for i, (r, _f) in enumerate(self._pending) if r.id == request_id), None)
+            if index is None:
+                return False
+            del self._pending[index]
+        self._changed()
+        return True
 
     def cancel_all(self, thread: str | None = None) -> None:
         """Stop or the agent went away: every open question (of *thread*) is answered "cancel"."""

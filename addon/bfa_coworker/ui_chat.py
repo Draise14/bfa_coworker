@@ -119,7 +119,7 @@ def _acp_engine():
 
         def request(text: str) -> None:
             with _sm.store_lock:
-                _store().goal.set_request(text)
+                _store().goal.set_request(text, _acp.mode_of(_acp.thread))
 
         def plan(steps: list[dict[str, str]]) -> None:
             with _sm.store_lock:
@@ -137,7 +137,7 @@ def _acp_engine():
 
         def thread_request(tag: str, text: str) -> None:
             with _sm.store_lock:
-                _thread_store(tag).goal.set_request(text)
+                _thread_store(tag).goal.set_request(text, _acp.mode_of(tag))
 
         def thread_plan(tag: str, steps: list[dict[str, str]]) -> None:
             with _sm.store_lock:
@@ -5712,6 +5712,7 @@ Agent first to use another one: the plan stays in this chat)"""
         from . import session_memory as _sm
         with _sm.store_lock:
             goal = _ui_store(context).goal
+            goal.start_plan()           # it is the current plan now (#736)
             done, total = goal.progress()
             step = (goal.next_step() or {}).get("text", "")
         props = context.window_manager.bfacw_chat_props
@@ -6825,6 +6826,7 @@ class BFACW_OT_plan_clear(Operator):  # type: ignore[misc]
             g = _ui_store(context).goal
             g.steps = []
             g.user_notes = ""
+            g.proposed = False
             g.revision += 1
         _save_chat_history()
         self.report({"INFO"}, "Plan cleared")

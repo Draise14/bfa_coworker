@@ -2046,7 +2046,7 @@ def _goal_followup_note(goal: Any) -> dict[str, Any]:
     if req:
         parts[0] += ": \"{:s}\"".format(req[:240])
     parts[0] += "."
-    nxt = goal.next_step() if goal is not None else None
+    nxt = goal.next_step() if goal is not None and not goal.plan_hidden() else None
     if nxt:
         try:
             _num = goal.steps.index(nxt) + 1
@@ -7444,7 +7444,7 @@ def _run_conversation_turn_inner(
     try:
         if chat_mode != "ASK":      # an Ask question (Explain This...) is no goal for the plan
             with session_memory.store_lock:
-                session_memory.store.goal.set_request(_stored_content)
+                session_memory.store.goal.set_request(_stored_content, chat_mode)
     except Exception as _goal_ex:  # pylint: disable=broad-exception-caught
         print("[Coworker] run_conversation_turn: goal capture skipped -- {:s}".format(
             str(_goal_ex)))
@@ -8201,7 +8201,7 @@ def _run_conversation_turn_inner(
         with session_memory.store_lock:
             _goal = session_memory.store.goal
             _done_now = _goal.progress()[0]
-            _has_plan = bool(_goal.steps)
+            _has_plan = bool(_goal.steps) and not _goal.plan_hidden()
             _pending = len(_goal.pending_steps())
             _next = _goal.next_step()
         # Rule 2: only REAL progress (a scene change or a ticked plan step)

@@ -637,6 +637,11 @@ class AcpEngine:
         current :attr:`thread` may be another's).  Valid until its ``turn_end`` is applied."""
         return self._turn_threads.get(turn_id, self.thread)
 
+    def mode_of(self, thread: str) -> str:
+        """The chat mode of *thread*'s running turn ("" = none)."""
+        with self._lock:
+            return str((self._running.get(thread) or {}).get("mode", ""))
+
     def turn_of(self, thread: str) -> str:
         """*thread*'s running turn id ("" = none); unlike :attr:`_turn_id`, not only the
         current thread's (#359, #479: a helper started later is the current one)."""

@@ -176,6 +176,10 @@ class GoalPlan:
         # Steps completed during the CURRENT request (progress signal for the
         # auto-continue decision).
         self.done_this_request: int = 0
+        # A plan made while the request was in Plan mode is only PROPOSED (#736): it stays
+        # in the panel, but a request in another mode is not given it until it is carried out.
+        self.proposed: bool = False
+        self.request_mode: str = ""     # the mode of the latest real request (not saved)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -185,7 +189,7 @@ class GoalPlan:
     def _touch(self) -> None:
         self.revision += 1
 
-    def set_request(self, content: Any) -> None:
+    def set_request(self, content: Any, mode: str = "") -> None:
         """Record a new real user request (goal capture).
 
         The first request of the thread becomes the session goal.  Each
@@ -198,11 +202,14 @@ class GoalPlan:
             return
         if text.startswith("[Auto mode]") or text.startswith("[Helpers]"):
             return          # Auto mode's "continue" (#177), helper results (#479): the goal stays yours
-        if not self.session_goal:
+        self.request_mode = str(mode or "")
+        if not self.session_goal or self.plan_hidden():
+            # (a plan only proposed, never started: its request is not the goal of this one)
             self.session_goal = _clip(text, _SESSION_GOAL_CHARS)
         self.turn_goal = _clip(text, _TURN_GOAL_CHARS)
         if self.steps and not self.pending_steps():
             self.steps = []
+            self.proposed = False
         self.done_this_request = 0
         self._touch()
 
@@ -210,6 +217,17 @@ class GoalPlan:
 
     def pending_steps(self) -> list[dict[str, str]]:
         return [s for s in self.steps if s.get("status") != "done"]
+
+    def plan_hidden(self) -> bool:
+        """True while the plan is only proposed (made in Plan mode, not carried out) and the
+        latest request is not itself in Plan mode: the model is not given it (#736)."""
+        return bool(self.steps) and self.proposed and self.request_mode != "PLAN"
+
+    def start_plan(self) -> None:
+        """The proposed plan is carried out now: it is the current plan again."""
+        if self.proposed:
+            self.proposed = False
+            self._touch()
 
     def next_step(self) -> dict[str, str] | None:
         for s in self.steps:
@@ -301,6 +319,7 @@ class GoalPlan:
             if nxt is not None:
                 nxt["status"] = "doing"
         if changed:
+            self.proposed = bool(self.steps) and self.request_mode == "PLAN"
             self._touch()
         if not self.steps:
             return ("No plan set. Call update_plan with `steps` (a short "
@@ -412,6 +431,7 @@ class GoalPlan:
         if self.is_empty():
             return ""
         header = "[Goal & plan -- pinned; this survives context compaction]"
+        hide_plan = self.plan_hidden()
         session = self.session_goal
         request = self.turn_goal
         if request and request == _clip(session, _TURN_GOAL_CHARS):
@@ -433,7 +453,11 @@ class GoalPlan:
                 lines.append("Session goal: {:s}".format(sess))
             if req:
                 lines.append("Current request: {:s}".format(req))
-            if self.steps:
+            if hide_plan:
+                lines.append("A plan proposed earlier in Plan mode has not been started and is "
+                             "not part of this request. If the user asks to carry it out, tell "
+                             "them to press Carry Out the Plan in the Plan panel.")
+            if self.steps and not hide_plan:
                 d, t = self.progress()
                 lines.append("Plan ({:d}/{:d} done):".format(d, t))
                 lines.append(self._steps_text(collapse_done=collapse))
@@ -570,6 +594,7 @@ class GoalPlan:
             "turn_goal": self.turn_goal,
             "steps": [dict(s) for s in self.steps],
             "user_notes": self.user_notes,
+            "proposed": bool(self.proposed),
         }
 
     def load_dict(self, data: Any) -> None:
@@ -586,4 +611,5 @@ class GoalPlan:
                     self.steps.append({"text": str(s["text"]),
                                        "status": st if st in _STATUSES else "todo"})
         self.user_notes = str(data.get("user_notes", "") or "")
+        self.proposed = bool(data.get("proposed")) and bool(self.steps)
         self._touch()

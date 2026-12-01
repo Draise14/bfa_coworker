@@ -1049,7 +1049,7 @@ def _visible_line_top(space: Any, line: int) -> None:
 
 
 class BFACW_OT_transcript_jump_to_playhead(_TextOp, Operator):  # type: ignore[misc]
-    """Put the text cursor on the line playing at the playhead"""
+    """Jump to the playhead: put the text cursor on the line that plays at the playhead"""
 
     bl_idname = "bfacw.transcript_jump_to_playhead"
     bl_label = "Jump to Playhead"
@@ -1137,7 +1137,7 @@ def _toggle_playback(context: Any) -> bool:
 
 
 class BFACW_OT_transcript_seek(_TextOp, Operator):  # type: ignore[misc]
-    """Start or stop playback: plays from the start of the text cursor's line, and a second press stops it"""
+    """Play from the line: start playback at the start of the text cursor's line; while it plays, a press stops it"""
 
     bl_idname = "bfacw.transcript_seek"
     bl_label = "Play from Line"
@@ -1555,7 +1555,16 @@ def _draw_header(self: Any, context: Any) -> None:
     row.operator(BFACW_OT_transcript_make_captions.bl_idname, text="", icon=safe_icon('FONT_DATA'))   # #595
     row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live", icon=safe_icon('REC'),
                  depress=bool(state.get("live"))).option = "live"
-    row.operator(BFACW_OT_transcript_jump_to_playhead.bl_idname, text="", icon=safe_icon('PLAY'))
+    _draw_play(row, bool(getattr(getattr(context, "screen", None), "is_animation_playing", False)))
+
+
+def _draw_play(row: Any, playing: bool) -> None:
+    """The play button plays the edit from the line the text cursor is on (Play from Line) and shows pressed, with a pause
+    icon, while the Sequencer plays: a second press stops (#749).  Next to it, Jump to Playhead with an icon that says "go
+    to the playhead"."""
+    row.operator(BFACW_OT_transcript_seek.bl_idname, text="", icon=safe_icon('PAUSE' if playing else 'PLAY'),
+                 depress=playing)
+    row.operator(BFACW_OT_transcript_jump_to_playhead.bl_idname, text="", icon=safe_icon('CURSOR'))
 
 
 _FLAG_RGBA = (0.95, 0.35, 0.25, 0.85)
@@ -1721,6 +1730,10 @@ def _tick_inner() -> float:
         done.add(text.name)
         state = state_of(text)
         seen = _SEEN.setdefault(text.name, {})
+        playing = bool(getattr(window.screen, "is_animation_playing", False))
+        if seen.get("playing") != playing:              # playback started or stopped (also elsewhere): the play button follows
+            seen["playing"] = playing
+            area.tag_redraw()
         body_hash = _hash(text.as_string())
         seen["view_hash"] = body_hash                   # what the panel and the overlay read, so they never hash the text
         line = int(text.current_line_index)

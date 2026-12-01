@@ -22,6 +22,8 @@ zoom is 1.5 or 2 over what just covers the frame.
   at the ends).  The strip carries ``coworker_punch_in`` so Reframe's nudges leave it alone and Reset Framing takes
   every key and the tag away.
 
+On a part of a split (#741) the same preset is applied inside that part, in Frame Inside's terms (static only: no Punch In).
+
 Reframe's Follow Subject keys the same strip (its pan); a strip that is followed is not zoomed (Reset Framing
 first), and one that is zoomed is not followed.
 """
@@ -106,8 +108,6 @@ def _error(message: str) -> Exception:
 def _plain_ready(scene: Any, strip: Any) -> None:
     """Give *strip* the plain Centre Crop framing Zoom To works on, or say why it cannot."""
     from . import reframe
-    if _layouts.is_split_part(strip):
-        raise _error("'{:s}' is part of a split: use the Reframe layouts (Strip > Reframe Layout) to change it.".format(strip.name))
     if strip.type not in reframe.STRIP_TYPES:
         raise _error("'{:s}' is not a movie, image or scene strip.".format(strip.name))
     if reframe.find_modifier(strip) is not None and not reframe.to_plain(scene, strip):
@@ -117,6 +117,24 @@ def _plain_ready(scene: Any, strip: Any) -> None:
         reframe.reframe_strip(scene, strip, "CROP")
     if reframe.plain_keyed(scene, strip) and strip.get(rp.PUNCH) is None:
         raise _error("'{:s}' follows a subject (its pan is keyed): Reset Framing first, then zoom.".format(strip.name))
+
+
+def _zoom_part(scene: Any, strip: Any, region: str, zoom: float, punch_in: bool) -> str:
+    """Zoom To inside *strip*, a part of a split (#741): the region at *zoom* in Frame Inside's terms (the same units as the
+    preset's offsets), the part's own framing and keys replaced; the other part is untouched."""
+    from .wand import reframe_inside as ri
+    if punch_in:
+        raise _error("'{:s}' is part of a split: Punch In is not available inside a part. Zoom To without it, or key Frame "
+                     "Inside at two frames.".format(strip.name))
+    if zoom > ri.MAX_ZOOM:
+        raise _error("Inside a part of a split the zoom goes up to {:g}.".format(ri.MAX_ZOOM))
+    from . import reframe_layouts
+    ox, oy = _OFFSETS[region]
+    out = _layouts.zoom_inside(scene, [strip], [strip.name], reframe_layouts.BlenderBackend(scene), ox, oy, zoom)
+    if out["status"] != "ok":
+        reason = out["skipped"][0]["reason"] if out.get("skipped") else out["message"]
+        raise _error("'{:s}' {:s}".format(strip.name, reason))
+    return "zoomed"
 
 
 def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bool = False,
@@ -130,6 +148,8 @@ def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bo
     zoom = float(zoom)
     if not 1.0 < zoom <= 10.0:
         raise _error("The zoom is more than 1 and up to 10 (1.5 and 2 are the presets).")
+    if _layouts.is_split_part(strip):
+        return _zoom_part(scene, strip, region, zoom, punch_in)
     frames = None
     if punch_in:
         fps = float(scene.render.fps) / (float(scene.render.fps_base) or 1.0)
@@ -180,11 +200,13 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
                 ease_s: float = DEFAULT_EASE_S) -> dict[str, Any]:
     """:func:`zoom_to` for each of *strips*: ``{"done": [names], "skipped": [{strip, reason}], "message": text}``."""
     from .reframe import ReframeError
-    done, skipped = [], []
+    done, skipped, parts = [], [], []
     for strip in strips:
         try:
             zoom_to(scene, strip, region, zoom, punch_in, ease_s)
             done.append(strip.name)
+            if _layouts.is_split_part(strip):
+                parts.append(_layouts.part_label(strip))
         except ReframeError as ex:
             skipped.append({"strip": strip.name, "reason": str(ex)})
     label = next((r[1] for r in REGIONS if r[0] == region), region)
@@ -192,6 +214,8 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
     if done:
         message = "Zoomed {:d} strip{:s} to {:s} at {:g}x{:s}".format(
             len(done), "" if len(done) == 1 else "s", label, float(zoom), " as a punch-in (eases in, holds, eases out)" if punch_in else "")
+        if parts:
+            message += " (inside the " + ", ".join(parts) + ")"
     if skipped:
         message += ("; " if message else "") + "left alone: " + "; ".join(s["reason"] for s in skipped[:3])
     return {"done": done, "skipped": skipped, "message": message or "Nothing to zoom"}
@@ -252,6 +276,9 @@ class BFACW_OT_reframe_zoom_to(Operator):
         if not strips:
             self.report({'WARNING'}, "Select movie, image or scene strips to zoom.")
             return {'CANCELLED'}
+        active = getattr(getattr(editor, "active_strip", None), "name", None)
+        names, _refused = _layouts.pick_parts(editor.strips_all, [s.name for s in strips], active)   # one part of a split (#741)
+        strips = [s for s in strips if s.name in names]
         out = zoom_strips(scene, strips, self.region, float(self.zoom), self.punch_in, self.ease)
         self.report({'INFO'} if out["done"] else {'WARNING'}, out["message"])
         return {'FINISHED'} if out["done"] else {'CANCELLED'}

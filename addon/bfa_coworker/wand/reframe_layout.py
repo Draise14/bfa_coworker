@@ -206,26 +206,37 @@ def _clamp(value: float, lo: float, hi: float) -> float:
 
 
 def part_for(index: int, rect: Rect, sw: int, sh: int, fw: int, fh: int,
-             framing: Framing = DEFAULT_FRAMING) -> Part:
+             framing: Framing = DEFAULT_FRAMING, margin: bool = False) -> Part:
     """The strip numbers that show *framing* of a *sw* x *sh* picture in *rect* of a *fw* x *fh* frame.
 
     The visible area always covers *rect* (crop edges are whole source pixels, rounded outward) and
     reaches past it only where that is outside the frame; an edge shared with another part (the seam)
-    sits exactly on the rectangle's edge, by a sub-pixel move of the picture."""
+    sits exactly on the rectangle's edge, by a sub-pixel move of the picture.
+
+    *margin* (a keyed part, #741): the visible area reaches ``scale + 1`` frame pixels (a source pixel and a frame pixel) past
+    the rectangle on every side (the seam and the frame's edges too), as far as the picture has room for it.  Blender rounds
+    an animated crop to whole pixels, so between two keys the visible edge can fall up to a pixel inside; the source pixel
+    covers that.  The frame pixel keeps the edge out of the one place Blender's renderer leaves a first row or column black:
+    an edge that lies between 0.94 and 1.0 pixel outside the frame (measured on Bforartists 5.2.3 at four scales).  Where the
+    picture has no room (zoom 1 on the axis it just covers) that axis gets no margin: there the crop is 0 at every key and the
+    edge cannot round inward."""
     _check(sw, sh, fw, fh)
     x0, y0, x1, y1 = rect
     rw, rh = x1 - x0, y1 - y0
     _check(rw, rh)
     zoom = max(1.0, float(framing.zoom))
     scale = cover_scale(rw, rh, sw, sh) * zoom
+    # The margin: a source pixel and a frame pixel a side, no more than the picture has room for.
+    mx = min(scale + 1.0, max(0.0, (sw * scale - rw) / 2.0)) if margin else 0.0
+    my = min(scale + 1.0, max(0.0, (sh * scale - rh) / 2.0)) if margin else 0.0
     # The focus stays where the visible part is inside the picture.
-    half_u = min(0.5, rw / (2.0 * scale) / sw)
-    half_v = min(0.5, rh / (2.0 * scale) / sh)
+    half_u = min(0.5, (rw + 2.0 * mx) / (2.0 * scale) / sw)
+    half_v = min(0.5, (rh + 2.0 * my) / (2.0 * scale) / sh)
     u = _clamp(float(framing.u), half_u, 1.0 - half_u)
     v = _clamp(float(framing.v), half_v, 1.0 - half_v)
-    # The rectangle in frame-centre coordinates, and where the picture's centre sits.
-    left, right = x0 - fw / 2.0, x1 - fw / 2.0
-    bottom, top = y0 - fh / 2.0, y1 - fh / 2.0
+    # The rectangle (with its margin) in frame-centre coordinates, and where the picture's centre sits.
+    left, right = x0 - mx - fw / 2.0, x1 + mx - fw / 2.0
+    bottom, top = y0 - my - fh / 2.0, y1 + my - fh / 2.0
     ox = (left + right) / 2.0 - (u * sw - sw / 2.0) * scale
     oy = (bottom + top) / 2.0 - (v * sh - sh / 2.0) * scale
     eps = 1e-9

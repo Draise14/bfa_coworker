@@ -37,7 +37,11 @@ __all__ = (
     "apply",
     "compute",
     "curve_of",
+    "forget_session",
+    "has_levelling",
     "prepare",
+    "recall",
+    "remember",
     "remove",
     "state",
     "tool_level_voice",
@@ -46,6 +50,7 @@ __all__ = (
 import hashlib
 import json
 import math
+import time
 from typing import Any, Callable, NamedTuple
 
 import bpy  # pylint: disable=import-error
@@ -54,6 +59,7 @@ from . import level_plan as lp
 from . import sequencer as seq
 
 TAG = "bfacw_level"          # custom property on a levelled strip: {"volume", "keys", "fp", "target"}
+SETTINGS_PROP = "bfacw_level_settings"   # the scene's custom property: the settings Level Voice was last run with (JSON, #748)
 _ACTIONS = ("level", "remove")
 _MAX_VOLUME = 100.0
 
@@ -63,6 +69,7 @@ class LevelSettings(NamedTuple):
     strength: float = 1.0
     max_change_db: float = lp.MAX_CHANGE_DB
     raise_whole: bool = True
+    headroom_db: float = lp.DEFAULT_HEADROOM_DB      # how far under full scale the loudest sample stays (#748)
 
 
 class Prepared(NamedTuple):
@@ -72,6 +79,64 @@ class Prepared(NamedTuple):
     items: list
     skipped: list
     notes: list
+
+
+# -- what the dialog remembers (#748) ---------------------------------------------------------------------
+
+_LAST_RUN = [0.0]
+_SESSION: dict[str, tuple[float, dict[str, Any]]] = {}   # scene name: (time of the run, settings), this session only
+
+
+def forget_session(*_args: Any) -> None:
+    """A file was loaded: the session copy belongs to the scenes of the file before."""
+    _SESSION.clear()
+
+
+def remember(scene: Any, values: dict[str, Any]) -> None:
+    """Keep the settings of a run on the scene (saved with the file), like Highlights and Make Chapters keep theirs.  The
+    property is part of the run's undo step, so Ctrl+Z takes it back; a copy in this session, with the time of the run,
+    wins over an older scene property, so an undo does not roll the remembered settings back."""
+    stamp = max(time.time(), _LAST_RUN[0] + 1e-3)        # strictly later than the run before
+    _LAST_RUN[0] = stamp
+    _SESSION[getattr(scene, "name", "")] = (stamp, dict(values))
+    try:
+        scene[SETTINGS_PROP] = json.dumps(dict(values, _at=stamp), sort_keys=True)
+    except (TypeError, AttributeError):
+        pass
+
+
+def recall(scene: Any) -> dict[str, Any]:
+    """The settings the scene remembers (the newer of the scene property and this session's copy), ``{}`` when it has
+    none or they can't be read."""
+    data: dict[str, Any] = {}
+    try:
+        raw = scene.get(SETTINGS_PROP)
+        loaded = json.loads(str(raw)) if raw else {}
+        data = loaded if isinstance(loaded, dict) else {}
+    except (AttributeError, TypeError, ValueError):
+        data = {}
+    stamp = data.pop("_at", 0.0)
+    mine = _SESSION.get(getattr(scene, "name", ""))
+    if mine is not None and (not data or not isinstance(stamp, (int, float)) or mine[0] >= stamp):
+        return dict(mine[1])
+    return data
+
+
+def has_levelling(scene: Any, whole_edit: bool = False) -> bool:
+    """True when a selected sound strip (or the sound of a selected movie or picture) carries Level Voice's tag; with
+    *whole_edit*, when any sound strip of the edit does.  Cheap (Remove Levelling's poll runs on every redraw): reads the
+    tag, not the curves, and looks for partners only among the tagged sounds."""
+    editor = getattr(scene, "sequence_editor", None)
+    if editor is None:
+        return False
+    strips, _channels = seq._level(editor)  # pylint: disable=protected-access
+    tagged = [s for s in strips if s.type == "SOUND" and _tag(s) is not None]
+    if not tagged or whole_edit:
+        return bool(tagged)
+    if any(s.select for s in tagged):
+        return True
+    picked = [s for s in strips if s.select and s.type != "SOUND"]
+    return bool(picked) and bool(seq._listen(tagged + picked, picked))  # pylint: disable=protected-access
 
 
 # -- the strip's volume curve --------------------------------------------------------------------------
@@ -227,6 +292,22 @@ def _condensed(refused: dict[str, list[tuple[str, str]]], few: int = 3) -> list[
     return out
 
 
+def _heard_peaks(scene: Any, strip: Any, peaks: Any, summed: Any) -> tuple[Any, bool]:
+    """The loudest sample per window as it plays (#748): the loudest channel, but a sound with Mono on plays the channels
+    added (on stereo outputs by 3 dB less than the sum), and a scene that mixes down to mono plays them added.
+    *summed*: the largest sample of the added channels per window (None for a mono file).  ``(peaks, whether used)``."""
+    if not summed or not peaks:
+        return peaks, False
+    mono_out = getattr(getattr(getattr(scene, "render", None), "ffmpeg", None), "audio_channels", "") == "MONO"
+    if mono_out:
+        factor = 1.0
+    elif getattr(getattr(strip, "sound", None), "use_mono", False) is True:
+        factor = math.sqrt(0.5)
+    else:
+        return peaks, False
+    return [max(a, b * factor) for a, b in zip(peaks, summed)], True
+
+
 def prepare(scene: Any, sounds: list, context: Any = None, report_progress: bool = True, sentences: list | None = None,
             media_key: Callable[[Any], str] | None = None, channels: Any = None) -> Prepared:
     """Read what Level Voice needs for the sound strips *sounds*: the strips it can level, each with its envelope, its
@@ -274,7 +355,9 @@ def prepare(scene: Any, sounds: list, context: Any = None, report_progress: bool
             notes.append("{:d} stretch{:s} of the sound of “{:s}” could not be read: no change there".format(
                 len(gaps), "" if len(gaps) == 1 else "es", strip.name))
         volume = _base_volume(strip, kinds[strip.name])
-        items.append({"strip": strip, "name": strip.name, "env": info["env"], "peaks": info["peaks"],
+        heard, summed = _heard_peaks(scene, strip, info["peaks"], info.get("peaks_sum"))
+        items.append({"strip": strip, "name": strip.name, "env": info["env"], "peaks": heard,
+                      "stereo": bool(info.get("peaks_sum")), "summed": summed,
                       "sentences": mine, "source": source, "gaps": gaps, "frame0": frame0, "fps": fps,
                       "volume": volume, "base_db": 20.0 * math.log10(volume) if volume > 1e-6 else -120.0,
                       "offset_db": -float(info.get("mix_db", 0.0)), "kind": kinds[strip.name]})
@@ -293,13 +376,14 @@ def compute(prepared: Prepared, settings: LevelSettings) -> dict[str, Any]:
         plans.append((item, lp.plan(
             item["sentences"], item["env"], item["peaks"], target_db=settings.target_db, strength=settings.strength,
             max_change_db=settings.max_change_db, gaps=item["gaps"], window_s=seq.WINDOW_S, base_db=item["base_db"],
-            level_offset_db=item["offset_db"], raise_whole=settings.raise_whole)))
+            level_offset_db=item["offset_db"], raise_whole=settings.raise_whole, ceiling_db=-settings.headroom_db)))
     rows = [r for _i, p in plans for r in p.sentences]
     stats = lp.stats_of(rows, settings.target_db, settings.strength)
     stats["keys"] = sum(len(lp.expand_keys(p.keys)) for _i, p in plans)
     stats["dips"] = sum(int(p.stats.get("dips", 0)) for _i, p in plans)
     stats["strips"] = len(plans)
     stats["raise_whole"] = settings.raise_whole
+    stats["headroom"] = settings.headroom_db
     stats["overall_by_strip"] = {i["name"]: round(p.stats.get("overall", 0.0), 2) for i, p in plans}
     stats["overall"] = max(stats["overall_by_strip"].values(), default=0.0)
     phrases = bool(plans) and all(i["source"] == "phrases" for i, _p in plans)
@@ -315,6 +399,11 @@ def remove(scene: Any, strip: Any) -> bool:
     Keys that are not ours (no tag, or changed by hand) stay."""
     kind, _why = state(scene, strip)
     if kind != "ours":
+        if kind in ("free", "edited") and _tag(strip) is not None:
+            try:
+                del strip[TAG]                 # a tag with no keys of ours behind it: take it off, the button goes grey
+            except (KeyError, TypeError, AttributeError):
+                pass
         return False
     tag = _tag(strip) or {}
     bag, fcurve = curve_of(scene, strip)
@@ -398,7 +487,9 @@ def report_line(applied: dict[str, Any], stats: dict[str, Any], prepared: Prepar
     if phrases:
         text += "; no transcript: phrases found in the sound"
     if stats["limited_peak"]:
-        text += "; {:d} limited by a peak".format(stats["limited_peak"])
+        text += "; {:d} held back by the headroom ({:g} dB)".format(stats["limited_peak"], round(stats["headroom"], 1))
+    if stats.get("over_headroom"):
+        text += "; {:d} already louder than the headroom, left as they are".format(stats["over_headroom"])
     if stats["at_limit"]:
         text += "; {:d} held at the limit".format(stats["at_limit"])
     return text
@@ -425,7 +516,7 @@ def _pick(scene: Any, names: list[str]) -> tuple[list, str]:
 
 def tool_level_voice(strips: Any = None, target: Any = "podcast", strength: float = 100.0,
                      max_change: float = lp.MAX_CHANGE_DB, raise_to_target: bool = True,
-                     action: str = "level") -> dict[str, Any]:
+                     action: str = "level", headroom_db: Any = lp.DEFAULT_HEADROOM_DB) -> dict[str, Any]:
     """``level_voice`` (MCP): the wand's work without a UI, one undo step."""
     act = str(action or "level").strip().lower()
     if act not in _ACTIONS:
@@ -457,17 +548,21 @@ def tool_level_voice(strips: Any = None, target: Any = "podcast", strength: floa
             value = float(target)
         strength = float(strength)
         max_change = float(max_change)
+        headroom = lp.DEFAULT_HEADROOM_DB if headroom_db is None else float(headroom_db)
     except (TypeError, ValueError):
-        return {"status": "error", "message": "target is {:s} or a number of dB (-30 to -6); strength and max_change are "
-                                              "numbers".format(", ".join("{:s}".format(lp.target_label(t[2])) for t in lp.TARGETS))}
+        return {"status": "error", "message": "target is {:s} or a number of dB (-30 to -6); strength, max_change and "
+                                              "headroom_db are numbers".format(", ".join("{:s}".format(lp.target_label(t[2])) for t in lp.TARGETS))}
     if not -30.0 <= value <= -6.0 or not 0.0 <= strength <= 100.0 or not 0.0 <= max_change <= 30.0:
         return {"status": "error", "message": "target is -30 to -6 dB, strength 0 to 100 (%), max_change 0 to 30 (dB)"}
+    if not lp.MIN_HEADROOM_DB <= headroom <= lp.MAX_HEADROOM_DB:
+        return {"status": "error", "message": "headroom_db is {:g} to {:g} (dB under full scale)".format(
+            lp.MIN_HEADROOM_DB, lp.MAX_HEADROOM_DB)}
     prepared = prepare(scene, sounds, bpy.context, False, channels=seq._level(editor)[1])  # pylint: disable=protected-access
     if not prepared.items:
         return {"status": "refused", "refused": [{"strip": n, "reason": r} for n, r in prepared.skipped],
                 "message": prepared.skipped[0][1] if prepared.skipped else "Nothing could be read",
                 "problems": prepared.notes}
-    computed = compute(prepared, LevelSettings(value, strength / 100.0, max_change, bool(raise_to_target)))
+    computed = compute(prepared, LevelSettings(value, strength / 100.0, max_change, bool(raise_to_target), headroom))
     applied = apply(scene, computed["plans"])
     if applied["levelled"] or applied["unchanged"]:
         seq._push_undo("Level Voice")  # pylint: disable=protected-access
@@ -475,10 +570,12 @@ def tool_level_voice(strips: Any = None, target: Any = "podcast", strength: floa
     return {"status": "ok", "message": report_line(applied, st, prepared), "levelled": applied["levelled"],
             "unchanged": applied["unchanged"], "keys": applied["keys"], "sentences": st["sentences"],
             "target": value, "strength": strength, "max_change": max_change, "raise_to_target": bool(raise_to_target),
+            "headroom_db": headroom,
             "overall_gain_db": st["overall_by_strip"],
             "loudness_before": {k: round(st["before"][k], 1) for k in ("min", "p10", "median", "p90", "max")},
             "loudness_planned": {k: round(st["after"][k], 1) for k in ("min", "p10", "median", "p90", "max")},
             "held_at_limit": st["at_limit"], "limited_by_peak": st["limited_peak"], "dips": st["dips"],
+            "over_headroom": st.get("over_headroom", 0),
             "preview": computed["lines"],
             "source": ("phrases" if all(i["source"] == "phrases" for i in prepared.items) else "transcript"),
             "refused": [{"strip": n, "reason": r} for n, r in prepared.skipped], "problems": prepared.notes,

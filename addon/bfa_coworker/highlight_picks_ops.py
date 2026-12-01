@@ -686,9 +686,11 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     _wrapped(box, text, 56)
 
 
-def _note_untranscribed(layout: Any, width: int) -> None:
+def _note_untranscribed(layout: Any, width: int, scene: Any = None) -> None:
     """Strips of the edit whose part is not transcribed (#739): the one sentence every reader of the edit says."""
-    text = scene_reader_ops.not_transcribed_text(_seq.sequencer_scene(bpy.context) or bpy.context.scene)
+    if scene is None:
+        scene = _seq.sequencer_scene(bpy.context) or bpy.context.scene
+    text = scene_reader_ops.not_transcribed_text(scene)
     if text:
         _wrapped(layout, text, width, "ERROR")
 
@@ -759,7 +761,7 @@ def _draw_panel(layout: Any, context: Any) -> None:
     store = load(scene)
     fps = _wand._fps(scene)       # pylint: disable=protected-access
     width = int((context.region.width - 64) / 7) if context.region else 40
-    _note_untranscribed(layout, width)             # #744: strips whose part is not transcribed
+    _note_untranscribed(layout, width, scene)       # #744: strips whose part is not transcribed
     if _JOB["running"]:
         # the same line as the status bar (#694), wrapped so its number is never cut off
         _wrapped(layout, _PROGRESS.line() or _JOB["progress"] or "Searching...", width, "SORTTIME", lines=3)

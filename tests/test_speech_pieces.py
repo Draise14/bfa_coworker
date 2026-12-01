@@ -598,7 +598,7 @@ class TestJobRow(unittest.TestCase):
 
     def test_the_tool_hands_its_progress_to_the_job(self):
         src = (_ADDON / "speech.py").read_text(encoding="utf-8")
-        self.assertIn("check_is_finished.job_progress = job.progress_state", src)
+        self.assertIn("check_is_finished.job_progress = lambda: cur[\"job\"].progress_state()", src)
 
 
 # ---------------------------------------------------------------------------

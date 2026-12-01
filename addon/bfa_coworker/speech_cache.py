@@ -11,8 +11,8 @@ fail, and a retry must not read it again.  So the 16 kHz mono WAV that ``speech.
 to ``<add-on cache>/sound_cache/<key>.16k.wav`` (the add-on's cache folder, the one the speech
 server's files are in), and every piece whisper answered goes to ``<key>.<settings>.pieces/``.
 
-* **Key**: sha1 of the media file's absolute path, size and modification time, the range read (always
-  the whole file) and the format of the WAV.  Another path, another size or another time is another sound.
+* **Key**: sha1 of the media file's absolute path, size and modification time, the range read (the whole file, or a span of it, #739) and the format of the
+  WAV.  Another path, another size or another time is another sound.
 * **Never a half-written file**: the WAV is written to ``<key>.<job>.part`` and renamed to its final name
   only when the read is complete; a file is reused only when its WAV header agrees with its size
   (:func:`valid_wav`).  A piece's record is written to a temporary name and renamed too.
@@ -75,15 +75,20 @@ def root(data_dir: str | os.PathLike) -> Path:
     return path
 
 
-def sound_key(media: str) -> str:
-    """The key of what is read from *media*: its path, size and time, and the format (see the module text)."""
+def sound_key(media: str, span: "tuple[float, float] | None" = None) -> str:
+    """The key of what is read from *media*: its path, size and time, the range read (*span*, seconds in the
+    file; ``None`` the whole file, #739) and the format (see the module text).  A kept whole-file sound and a
+    kept span never share a name."""
     path = os.path.normcase(os.path.abspath(media))
     try:
         st = os.stat(path)
         size, mtime = st.st_size, st.st_mtime_ns
     except OSError:
         size, mtime = -1, -1
-    text = "\0".join((path, str(size), str(mtime), _FORMAT))
+    parts = [path, str(size), str(mtime), _FORMAT]
+    if span is not None:
+        parts.append("span:{:.3f}-{:.3f}".format(float(span[0]), float(span[1])))
+    text = "\0".join(parts)
     return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:20]
 
 

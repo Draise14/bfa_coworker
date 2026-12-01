@@ -192,6 +192,50 @@ class TestWorker(unittest.TestCase):
         self.assertNotIn("results", state)
 
 
+class TestSlowPicture(TestRouting):
+    """#732: the picture a second later reaches the finder, and the status says which of the two was not found."""
+
+    def test_the_slow_picture_of_a_moment_goes_into_its_sample(self):
+        job = _job(2)
+        job.slow = {10: "slow-10"}
+        seen = []
+        with mock.patch.object(rs.sf, "analyse", lambda samples, fps, layout, kinds: seen.extend(samples) or "done"):
+            rs._work([job], "screen", "auto", None, {})
+        self.assertEqual([(s.frame, s.slow) for s in seen], [(0, None), (10, "slow-10")])
+
+    def test_a_face_in_the_camera_and_no_screen_activity_says_so(self):
+        cam = sf.Track("face", ((0, sf.Box(0.8, 0.05, 0.95, 0.3)),), 1.0)
+        a = SimpleNamespace(primary=[cam], secondary=[None], layout="split", forced=True)
+        text = rs.split_status("A", a, [], 6, 0)
+        self.assertEqual(text, "A: top follows the face; no screen activity found, so the bottom keeps its centre crop")
+
+    def test_a_camera_seen_but_no_face_in_it_only_adds_a_hint(self):
+        a = SimpleNamespace(primary=[], secondary=[], layout="centre", camera=sf.Box(0.8, 0.0, 1.0, 0.3), forced=False)
+        lines, split, single = self.run_apply(Strip("A"), a)
+        single.assert_not_called()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("A: no subject found, it keeps the centre crop; a small picture in a corner may be a face camera"))
+        self.assertIn("Faces and Screen", lines[0])
+
+    def test_the_hint_is_for_layout_automatic_only_and_never_when_a_face_confirmed_it(self):
+        a = SimpleNamespace(primary=[], secondary=[], layout="centre", camera=sf.Box(0.8, 0.0, 1.0, 0.3), forced=False)
+        lines, _s, _o = self.run_apply(Strip("A"), a, layout="single")
+        self.assertEqual(lines, ["A: no subject found, it keeps the centre crop"])
+        self.assertEqual(rs._camera_hint(SimpleNamespace(camera=sf.Box(0, 0, 1, 1), forced=True), "auto"), "")
+        self.assertEqual(rs._camera_hint(SimpleNamespace(camera=None, forced=False), "auto"), "")
+
+    def test_both_found_keeps_the_known_wording(self):
+        cam = sf.Track("face", ((0, sf.Box(0.8, 0.05, 0.95, 0.3)),), 1.0)
+        screen = sf.Track("screen", ((0, sf.Box(0.1, 0.4, 0.5, 0.8)),), 1.0)
+        a = SimpleNamespace(primary=[cam], secondary=[screen], layout="split")
+        self.assertEqual(rs.split_status("A", a, [screen], 4, 3), "A: top follows the face, bottom the screen (4 + 3 keys)")
+
+    def test_one_talker_in_a_track_all_keeps_the_old_wording(self):
+        talker = sf.Track("face", ((0, sf.Box(0.4, 0.1, 0.6, 0.5)),), 1.0)
+        a = SimpleNamespace(primary=[talker], secondary=[None], layout="single")
+        self.assertIn("one subject found; the top part follows it", rs.split_status("A", a, [], 4, 0))
+
+
 class TestPoll(unittest.TestCase):
     def poll(self, state):
         thread = mock.Mock()

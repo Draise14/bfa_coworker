@@ -1781,8 +1781,8 @@ OTHERS = (
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
     ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit Transcript", "transcribe", "TEXT"),
 )
-# What takes something off comes last in the section, after the submenus (the wand panel rules, #610): Remove
-# Levelling (#697), in the same form as OTHERS.
+# Remove Levelling (#697) sits right after Level Voice, the two as one group between separators (#748), in the same
+# form as OTHERS.
 LAST = (
     ("bfacw.level_remove", "BFACW_OT_level_remove", "Remove Levelling", "level_voice", "X"),
 )
@@ -1797,11 +1797,21 @@ def _registered(name: str) -> bool:
     return getattr(bpy.types, name, None) is not None
 
 
-def _entries() -> tuple:
+SEPARATOR = object()          # between groups of entries; the toolshelf swaps in Bforartists' own ``Separator``
+
+
+def _rows() -> list:
+    """The rows after Remove Silences, in order: Level Voice with Remove Levelling as one group, then the others;
+    ``None`` between groups."""
+    grouped = [row for row in OTHERS[:1] + LAST if _registered(row[1])]
+    rest = [row for row in OTHERS[1:] if _registered(row[1])]
+    return ([None] + grouped + ([None] if rest else []) if grouped else []) + rest
+
+
+def _entries(separator: Any = SEPARATOR) -> tuple:
     out = [CoworkerEntry(SPEC.bl_idname, SPEC.label, SPEC.icon, SPEC.fallback_icon)]
-    for idname, cls_name, text, icon, fallback in OTHERS + LAST:
-        if _registered(cls_name):
-            out.append(CoworkerEntry(idname, text, icon, fallback))
+    for row in _rows():
+        out.append(separator if row is None else CoworkerEntry(row[0], row[2], row[3], row[4]))
     return tuple(out)
 
 
@@ -1835,11 +1845,15 @@ class COWORKER_PT_sequencer_toolshelf(Panel):  # type: ignore[misc]
         except ImportError:
             draw_entries = None
         if draw_entries is not None:
-            draw_entries(self.layout, context, _entries())
+            from bl_ui.space_toolsystem_common import Separator  # pylint: disable=import-error
+            draw_entries(self.layout, context, _entries(Separator))
             return
         col = self.layout.column(align=True)
         for entry in _entries():
-            entry.draw(col, as_icon=False)
+            if entry is SEPARATOR:
+                col.separator()
+            else:
+                entry.draw(col, as_icon=False)
 
 
 class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
@@ -1864,7 +1878,10 @@ class COWORKER_PT_sequencer_sidebar(Panel):  # type: ignore[misc]
         col = self.layout.column(align=True)
         col.scale_y = 1.4
         for entry in _entries():
-            entry.draw(col, as_icon=False)
+            if entry is SEPARATOR:
+                col.separator()
+            else:
+                entry.draw(col, as_icon=False)
         _draw_progress_box(self.layout, context)
 
 
@@ -1908,8 +1925,11 @@ def _draw_strip_menu(self: Any, context: Any) -> None:
     layout.operator_context = "INVOKE_DEFAULT"
     # One Coworker section for every Coworker video tool (#331, #376, #333): each once.
     icons.operator(layout, SPEC.bl_idname, name=SPEC.icon, fallback=SPEC.fallback_icon, text=SPEC.label + "...")
-    for idname, cls_name, text, icon, fallback in OTHERS:
-        if _registered(cls_name):
+    for row in _rows():
+        if row is None:
+            layout.separator()
+        else:
+            idname, _cls_name, text, icon, fallback = row
             icons.operator(layout, idname, name=icon, fallback=fallback,
                            text=text + ("" if idname in NO_DIALOG else "..."))
     for menu_id, icon, fallback in SUBMENUS:
@@ -1919,12 +1939,6 @@ def _draw_strip_menu(self: Any, context: Any) -> None:
             else:
                 from ..shared import icon as safe_icon
                 layout.menu(menu_id, icon=safe_icon(fallback))
-    last = [row for row in LAST if _registered(row[1])]
-    if last:
-        layout.separator()
-        for idname, _cls_name, text, icon, fallback in last:
-            icons.operator(layout, idname, name=icon, fallback=fallback,
-                           text=text + ("" if idname in NO_DIALOG else "..."))
 
 
 _REGISTERED: list[type] = []

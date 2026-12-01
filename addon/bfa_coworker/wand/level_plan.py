@@ -49,9 +49,13 @@ from __future__ import annotations
 
 __all__ = (
     "CEILING_DB",
+    "DEFAULT_HEADROOM_DB",
     "DEFAULT_TARGET_DB",
+    "HEADROOMS",
     "HYSTERESIS_DB",
     "MAX_CHANGE_DB",
+    "MAX_HEADROOM_DB",
+    "MIN_HEADROOM_DB",
     "MIN_RAMP_S",
     "Plan",
     "QUIET_BELOW_DB",
@@ -61,6 +65,8 @@ __all__ = (
     "db_to_volume",
     "expand_keys",
     "guard",
+    "headroom_for",
+    "headroom_id",
     "measure",
     "phrase_threshold",
     "phrases",
@@ -90,6 +96,15 @@ TARGETS = (
 DEFAULT_TARGET_DB = -16.0
 MAX_CHANGE_DB = 12.0        # the most a sentence is moved around the strip's level (up or down)
 CEILING_DB = -1.0           # the loudest sample stays under this (dB below full scale)
+# (id, plain name, dB under full scale, tooltip): the Headroom the dialog offers (#748).  The first is CEILING_DB.
+HEADROOMS = (
+    ("STANDARD", "Standard", 1.0, "The loudest sound stays 1 dB under full scale"),
+    ("SAFE", "Safe", 3.0, "The loudest sound stays 3 dB under full scale: more room for a later mix, music or a limiter"),
+    ("EXTRA", "Extra Safe", 6.0, "The loudest sound stays 6 dB under full scale: the most room, the voice lands lower"),
+)
+DEFAULT_HEADROOM_DB = -CEILING_DB
+MIN_HEADROOM_DB = 0.5       # the chat tool takes any number between these
+MAX_HEADROOM_DB = 12.0
 HYSTERESIS_DB = 2.0
 MIN_RAMP_S = 0.15
 DIP_PAD_S = 0.05            # a dip is this much wider than the sound each side: Blender reads the curve once a frame, a dip
@@ -111,6 +126,16 @@ def target_for(name: Any) -> float | None:
         if text in (ident.lower(), label.lower(), "{:s} ({:.0f})".format(label, value).lower()):
             return value
     return None
+
+
+def headroom_for(ident: str) -> float:
+    """The dB under full scale of the Headroom choice *ident* (the standard one for an unknown id)."""
+    return next((v for i, _l, v, _t in HEADROOMS if i == ident), DEFAULT_HEADROOM_DB)
+
+
+def headroom_id(value: float) -> str:
+    """The id of the Headroom choice at *value* dB, or ``""`` when it is none of them."""
+    return next((i for i, _l, v, _t in HEADROOMS if abs(v - value) < 1e-9), "")
 
 
 def target_label(value: float) -> str:
@@ -329,7 +354,7 @@ def plan(sentences: Sequence[tuple[float, float]], env: Sequence[float], peaks: 
         keys, dips = guard(keys, peaks, window_s, ceiling_db - base_db, min_ramp_s)
     stats = stats_of(items, target_db, strength)
     stats.update(dips=dips, overall=whole if strip_level is not None else 0.0, strip_level=strip_level,
-                 raise_whole=bool(raise_whole), limit=limit)
+                 raise_whole=bool(raise_whole), limit=limit, headroom=-float(ceiling_db))
     return Plan(sentences=items, keys=keys, stats=stats)
 
 
@@ -457,6 +482,10 @@ def stats_of(items: list[dict[str, Any]], target_db: float, strength: float) -> 
     return stats
 
 
+def _headroom_text(db: float) -> str:
+    return "{:g} dB".format(round(float(db), 1))
+
+
 def _signed(db: float) -> str:
     return "{:+.0f} dB".format(db) if abs(db) >= 0.5 else "0 dB"
 
@@ -487,7 +516,8 @@ def preview_lines(stats: dict[str, Any], label: str, what: str = "sentence", ove
         parts.append("{:d} held at the limit".format(held))
     peak = int(stats.get("limited_peak", 0))
     if peak:
-        parts.append("{:d} limited by a peak".format(peak))
+        parts.append("{:d} held back by the headroom ({:s} under full scale)".format(
+            peak, _headroom_text(stats.get("headroom", DEFAULT_HEADROOM_DB))))
     dips = int(stats.get("dips", 0))
     if dips:
         parts.append("{:d} loud sound{:s} between sentences dipped to stay under full scale".format(dips, "" if dips == 1 else "s"))

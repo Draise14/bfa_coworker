@@ -96,6 +96,13 @@ class Scene:
         self.animation_data = types.SimpleNamespace(action=types.SimpleNamespace(
             layers=[types.SimpleNamespace(strips=[part])]))
         self.strips = []
+        self._props = {}
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
+
+    def __setitem__(self, key, value):
+        self._props[key] = value
 
 
 class Strip:

@@ -65,7 +65,7 @@ class Layout:
 
 
 class Op:
-    scope, target, strength, max_change, raise_whole = "SELECTED", "PODCAST", 100.0, 12.0, True
+    scope, target, strength, max_change, raise_whole, headroom = "SELECTED", "PODCAST", 100.0, 12.0, True, "STANDARD"
 
 
 def _prepared(scene, n=2):
@@ -95,7 +95,7 @@ class TestDialog(unittest.TestCase):
         layout = Layout()
         OPS._draw_dialog(layout, Op())
         props = [c[1][1] for c in layout.named("prop")]
-        self.assertEqual(props, ["scope", "target", "raise_whole", "strength", "max_change"])
+        self.assertEqual(props, ["scope", "target", "raise_whole", "headroom", "strength", "max_change", "reset_defaults"])
         headers = [c[2]["text"] for c in layout.named("label")]
         self.assertTrue(any(h.startswith("Which") for h in headers), headers)
         self.assertTrue(any(h.startswith("Target") for h in headers), headers)
@@ -233,7 +233,7 @@ class TestExecute(unittest.TestCase):
     def _op(self):
         op = OPS.BFACW_OT_level_voice.__new__(OPS.BFACW_OT_level_voice)
         op.scope, op.target, op.strength, op.max_change, op.raise_whole = "SELECTED", "PODCAST", 100.0, 12.0, True
-        op.read_done = False
+        op.headroom, op.read_done = "STANDARD", False
         op.report = lambda kind, text: self.reports.append((kind, text))
         return op
 

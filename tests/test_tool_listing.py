@@ -2019,6 +2019,7 @@ EXPECTED_TOOLS = [
 "            max_change: Most a sentence moves around the strip's level (dB, 0..30).\n"
 "            raise_to_target: False: no whole-strip gain, only the sentences evened out.\n"
 "            action: ``\"level\"`` or ``\"remove\"``.\n"
+"            headroom_db: Loudest sample stays this far under full scale (0.5..12; 3 or 6 for more room).\n"
         "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,\n"
@@ -2073,6 +2074,11 @@ EXPECTED_TOOLS = [
                     "default": "level",
                     "title": "Action",
                     "type": "string"
+                },
+                "headroom_db": {
+                    "default": 1.0,
+                    "title": "Headroom Db",
+                    "type": "number"
                 }
             },
             "title": "level_voiceArguments",

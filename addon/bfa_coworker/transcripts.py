@@ -36,8 +36,14 @@ __all__ = (
     "DTW_OFFSET_S",
     "MAX_WORD_S",
     "PIECES_SCHEME",
+    "MERGE_GAP_S",
+    "WHOLE_FILE_BELOW_S",
+    "WHOLE_FILE_MISSING_FRACTION",
+    "WINDOW_MARGIN_S",
     "cache_dir",
     "cache_path",
+    "covers",
+    "doc_spans",
     "find_cached",
     "from_openai",
     "from_verbose_json",
@@ -46,7 +52,14 @@ __all__ = (
     "load_for_media",
     "media_key",
     "media_to_frame",
+    "merge",
+    "merge_spans",
+    "merge_windows",
+    "missing",
+    "plan_spans",
     "read",
+    "shift_words",
+    "spans_text",
     "strip_words",
     "validate",
     "verbose_json_words",
@@ -78,6 +91,16 @@ _CAP_PER_LETTER_S = 0.09
 # 2, ...}); one made before -- a single whole-file request, which could loop -- isn't used
 # from the cache: the file is transcribed again.  Remote and imported transcripts are kept.
 PIECES_SCHEME = 2
+# A transcript may cover only some spans of its file (#739): the optional ``"covered": [[a, b], ...]``
+# (seconds in the media file, sorted, merged).  No field means the whole file, so every transcript made
+# before stays valid.  A request reads only the part the strips show (plus WINDOW_MARGIN_S each side) unless
+# the file is shorter than WHOLE_FILE_BELOW_S or what is missing is WHOLE_FILE_MISSING_FRACTION or more of it.
+WHOLE_FILE_BELOW_S = 600.0
+WHOLE_FILE_MISSING_FRACTION = 0.6
+WINDOW_MARGIN_S = 2.0
+MERGE_GAP_S = 30.0              # windows of one file closer than this are one span (Auto Captions)
+_SPAN_EPS_S = 0.05              # spans this close touch
+_WHOLE_TOL_S = 0.5              # covered up to this near the file's start and end = the whole file
 _MIB = 1 << 20
 _KEY_RE = re.compile(r"^[0-9a-f]{16}$")
 _NAME_PART_RE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -215,6 +238,8 @@ def validate(doc: Any) -> list[str]:
                 errs.append("engine.{:s} missing".format(name))
         if "timing" in engine and engine["timing"] not in ("dtw", "token", "remote"):
             errs.append("engine.timing is {!r}".format(engine["timing"]))
+    if "covered" in doc and _spans_of(doc["covered"]) is None:
+        errs.append("covered is not a list of [start, end] spans")
     if not isinstance(doc["language"], str):
         errs.append("language is not a string")
     if not isinstance(doc["words"], list):
@@ -274,6 +299,155 @@ def _now() -> str:
 def _media_block(media_path: str, key: str, size: int, duration: float) -> dict[str, Any]:
     return {"path": str(media_path).replace("\\", "/"), "key": key, "size": int(size),
             "duration_s": round(float(duration or 0.0), 3)}
+
+
+# -- Partial transcripts (#739) -----------------------------------------------------------
+
+def _spans_of(raw: Any) -> list[tuple[float, float]] | None:
+    """*raw* (a ``covered`` value) as sorted, merged ``(a, b)`` spans; ``None`` when it is not a list of them."""
+    if not isinstance(raw, (list, tuple)):
+        return None
+    out = []
+    for item in raw:
+        if not (isinstance(item, (list, tuple)) and len(item) == 2 and _is_number(item[0]) and _is_number(item[1])
+                and item[1] > item[0] >= 0):
+            return None
+        out.append((float(item[0]), float(item[1])))
+    return merge_spans(out)
+
+
+def merge_spans(spans: Any, gap: float = _SPAN_EPS_S) -> list[tuple[float, float]]:
+    """*spans* sorted, with the ones closer than *gap* seconds joined."""
+    out: list[tuple[float, float]] = []
+    for a, b in sorted((float(a), float(b)) for a, b in spans if float(b) > float(a)):
+        if out and a <= out[-1][1] + gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def merge_windows(windows: Any, gap: float = MERGE_GAP_S) -> list[tuple[float, float]]:
+    """The union of the *windows* of one file, ones closer than *gap* seconds to each other as one."""
+    return merge_spans(windows, gap)
+
+
+def doc_spans(doc: Any) -> list[tuple[float, float]] | None:
+    """The spans *doc* covers; ``None`` for the whole file (no ``covered`` field)."""
+    if not isinstance(doc, dict) or "covered" not in doc:
+        return None
+    return _spans_of(doc["covered"]) or []
+
+
+def _duration(doc: Any) -> float:
+    media = doc.get("media") if isinstance(doc, dict) else None
+    value = media.get("duration_s") if isinstance(media, dict) else 0
+    return float(value) if _is_number(value) else 0.0
+
+
+def covers(doc: Any, a: float, b: float) -> bool:
+    """*doc* has the words of seconds *a* to *b* of its file: no ``covered`` field means all of it."""
+    if not isinstance(doc, dict):
+        return False
+    spans = doc_spans(doc)
+    if spans is None:
+        return True
+    return any(s <= a + _SPAN_EPS_S and e >= b - _SPAN_EPS_S for s, e in spans)
+
+
+def missing(doc: Any, a: float, b: float) -> list[tuple[float, float]]:
+    """The parts of seconds *a* to *b* that *doc* does not cover yet (all of it for ``None``)."""
+    if b <= a:
+        return []
+    spans = doc_spans(doc) if isinstance(doc, dict) else []
+    if spans is None:
+        return []
+    out, pos = [], a
+    for s, e in spans:
+        if e <= pos:
+            continue
+        if s >= b:
+            break
+        if s > pos + _SPAN_EPS_S:
+            out.append((pos, min(s, b)))
+        pos = max(pos, e)
+        if pos >= b:
+            break
+    if pos < b - _SPAN_EPS_S:
+        out.append((pos, b))
+    return out
+
+
+def merge(doc: dict[str, Any] | None, part_doc: dict[str, Any], span: tuple[float, float]) -> dict[str, Any]:
+    """*doc* with the words of *span* (seconds in the file) replaced by those of *part_doc* (times already in
+    file time).  The others stay; ``covered`` grows by *span*, and is dropped when it reaches the whole file
+    (within :data:`_WHOLE_TOL_S`).  *doc* ``None`` (nothing before): *part_doc* covering *span*.  A *doc* that
+    covers the whole file stays whole."""
+    a, b = float(span[0]), float(span[1])
+    duration = max(_duration(doc), _duration(part_doc))
+    base = dict(doc) if isinstance(doc, dict) else dict(part_doc, words=[])
+    spans = doc_spans(base) if isinstance(doc, dict) else []
+    top = float("inf") if duration and b >= duration - _WHOLE_TOL_S else b
+    low = 0.0 if a <= _WHOLE_TOL_S else a
+    kept = [w for w in words(base) if not low <= float(w["start"]) < top]
+    added = [w for w in words(part_doc) if low <= float(w["start"]) < top]
+    base["words"] = sorted(kept + added, key=lambda w: float(w["start"]))
+    media = dict(base.get("media") or {})
+    if duration:
+        media["duration_s"] = round(duration, 3)
+    base["media"] = media
+    pieces = (part_doc.get("engine") or {}).get("pieces") if isinstance(part_doc.get("engine"), dict) else None
+    if pieces is not None and isinstance(base.get("engine"), dict):
+        base["engine"] = dict(base["engine"], pieces=pieces)        # the newest part's (what it left out)
+    if spans is None:
+        base.pop("covered", None)
+        return base
+    joined = merge_spans(spans + [(a, b)])
+    if duration and joined and joined[0][0] <= _WHOLE_TOL_S and joined[-1][1] >= duration - _WHOLE_TOL_S \
+            and len(joined) == 1:
+        base.pop("covered", None)
+    else:
+        base["covered"] = [[round(s, 3), round(e, 3)] for s, e in joined]
+    return base
+
+
+def shift_words(doc: dict[str, Any], offset: float) -> dict[str, Any]:
+    """*doc* with every word *offset* seconds later (a part read from the middle of a file)."""
+    if offset:
+        for w in words(doc):
+            w["start"] = round(w["start"] + offset, 3)
+            w["end"] = round(w["end"] + offset, 3)
+    return doc
+
+
+def plan_spans(doc: Any, need: Any, duration: float) -> list[tuple[float, float]] | None:
+    """What a request has to transcribe: ``None`` the whole file, ``[]`` nothing, else the spans still missing.
+
+    *need*: the spans (seconds in the file) the strips show, ``None`` for the whole file.  The whole file when
+    its length is not known, is under :data:`WHOLE_FILE_BELOW_S`, or the missing spans are
+    :data:`WHOLE_FILE_MISSING_FRACTION` of it or more."""
+    if need is None or duration <= 0:
+        return [] if (isinstance(doc, dict) and doc_spans(doc) is None) else None
+    todo: list[tuple[float, float]] = []
+    for a, b in merge_spans(need):
+        todo.extend(missing(doc, max(0.0, a), min(duration, b)))
+    todo = merge_spans(todo)
+    if not todo:
+        return []
+    if duration < WHOLE_FILE_BELOW_S or sum(e - s for s, e in todo) >= WHOLE_FILE_MISSING_FRACTION * duration:
+        return None
+    return todo
+
+
+def spans_text(spans: Any, duration: float = 0.0) -> str:
+    """"12:30 to 14:45 of 2:01:10": *spans* in plain words (at most three, then "and N more")."""
+    def clock(seconds: float) -> str:
+        seconds = max(0, int(round(seconds)))
+        return "{:d}:{:02d}:{:02d}".format(seconds // 3600, seconds // 60 % 60, seconds % 60) if seconds >= 3600 \
+            else "{:d}:{:02d}".format(seconds // 60, seconds % 60)
+    rows = ["{:s} to {:s}".format(clock(a), clock(b)) for a, b in list(spans)[:3]]
+    text = ", ".join(rows) + (" and {:d} more".format(len(spans) - 3) if len(spans) > 3 else "")
+    return text + (" of " + clock(duration) if duration else "")
 
 
 # -- whisper-server verbose_json -> words -------------------------------------------------

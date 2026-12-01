@@ -346,18 +346,41 @@ def _speech() -> Any:
         return None
 
 
-def untranscribed(sources: list, language: str | None) -> list:
-    """The media strips of *sources* (one per media file) that have no cached transcript."""
-    mod = _transcripts()
-    if mod is None or not hasattr(mod, "load_for_media"):
-        return []
-    out, seen = [], set()
+def _file_groups(sources: list) -> dict[str, tuple[str, list]]:
+    """The media strips of *sources* by media file: ``{source key: (path, [strips])}``, in order."""
+    groups: dict[str, tuple[str, list]] = {}
     for s in _media_strips(sources):
         path = media_path(s)
         key = source_key(path) if path else ""
-        if not key or key in seen:
-            continue
-        seen.add(key)
+        if key:
+            groups.setdefault(key, (path, []))[1].append(s)
+    return groups
+
+
+def _file_need(scene: Any, path: str, strips: list, join: bool = True) -> tuple[Any, float]:
+    """``(spans, duration)``: the seconds of the file *path* its *strips* show, with a margin (#739); with *join*
+    windows closer than ``transcripts.MERGE_GAP_S`` are one (what one request asks for), without only touching
+    ones (each strip's own part).  Spans ``None`` (the whole file) when the length is not known or one strip's
+    window can't be told (retimed, another frame rate)."""
+    sp, mod = _speech(), _transcripts()
+    if sp is None or mod is None or scene is None or not hasattr(sp, "media_duration"):
+        return None, 0.0
+    duration = sp.media_duration(path)
+    windows = [sp.strip_window(scene, s, duration) for s in strips]
+    if duration <= 0 or not windows or any(w is None for w in windows):
+        return None, duration
+    return (mod.merge_windows(windows) if join else mod.merge_spans(windows)), duration
+
+
+def untranscribed(sources: list, language: str | None, scene: Any = None) -> list:
+    """The media strips of *sources* (one per media file) whose files lack a transcript of the part the strips
+    show (#739): none cached, or a partial one that doesn't cover the strips' windows.  Without *scene* the
+    strips' parts can't be told, and a transcript that exists counts as enough."""
+    mod = _transcripts()
+    if mod is None or not hasattr(mod, "load_for_media"):
+        return []
+    out = []
+    for path, strips in _file_groups(sources).values():
         try:
             try:
                 found = mod.load_for_media(path, model=None, language=language, fallback_dir=_fallback_dir())
@@ -366,7 +389,11 @@ def untranscribed(sources: list, language: str | None) -> list:
         except Exception:  # pylint: disable=broad-exception-caught
             found = None
         if found is None:
-            out.append(s)
+            out.append(strips[0])
+        elif scene is not None and hasattr(mod, "plan_spans") and mod.doc_spans(found) is not None:
+            need, duration = _file_need(scene, path, strips, join=False)
+            if mod.plan_spans(found, need, duration) != []:
+                out.append(strips[0])
     return out
 
 
@@ -423,12 +450,17 @@ def transcribe_then_caption(scene: Any, sources: list, params: dict[str, Any], u
     for them does).  Returns the job: ``state`` "running" with ``message`` what to tell the
     artist now, or "done" when nothing had to wait (the captions are made; no undo step)."""
     sp = _speech()
-    todo = untranscribed(sources, params.get("language"))
+    todo = untranscribed(sources, params.get("language"), scene)
+    groups = _file_groups(sources)
     checkers, errors = [], []
     for s in todo:
+        # One request per file, for the union of the parts of it the selected strips show (#739).
+        path, strips = groups.get(source_key(media_path(s)), (media_path(s), [s]))
+        need, _duration = _file_need(scene, path, strips)
         # Auto Captions' own: Esc stops these, Stop in a chat doesn't (#522).
         res = sp.transcribe_strip(s.name, language=params.get("language") or "",
-                                  owner=getattr(sp, "CAPTIONS", "captions"))
+                                  owner=getattr(sp, "CAPTIONS", "captions"),
+                                  spans=need if need is not None else getattr(sp, "WHOLE", None))
         if callable(res):
             checkers.append(res)
             _show_job(sp, res)
@@ -2969,7 +3001,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         scene = seq_scene(context)
         sources = [s for s in _media_strips(_top(scene.sequence_editor)) if s.select]
         language = None if self.language == "auto" else self.language
-        todo = [] if self.transcript_path else untranscribed(sources, language)
+        todo = [] if self.transcript_path else untranscribed(sources, language, scene)
         if todo:
             problem = transcription_problem(language)
             if problem and problem != cap.NO_TRANSCRIPTION:
@@ -3128,7 +3160,7 @@ def _dialog_state(context: Any, language: str) -> tuple[list[str], str]:
     lang = None if language == "auto" else language
     key = (scene.name, tuple(s.name for s in sources), lang)
     if _DIALOG.get("key") != key:
-        todo = [s.name for s in untranscribed(sources, lang)]
+        todo = [s.name for s in untranscribed(sources, lang, scene)]
         problem = transcription_problem(lang) if todo else ""
         _DIALOG.update(key=key, todo=todo, problem="" if problem == cap.NO_TRANSCRIPTION else problem)
     return list(_DIALOG["todo"]), _DIALOG["problem"]

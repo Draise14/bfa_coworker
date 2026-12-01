@@ -18,6 +18,10 @@ worker is done a timer applies the result on the main thread:
   scale, offset and crop, so each part shows its subject at its usual size;
 * nothing found: the shot keeps its centre crop and the message says so.
 
+A face camera (a small picture in a corner that changes a little all the time, seen in a third picture a second later, #732) is
+only a hint on its own: with *Faces and Screen* and layout Automatic a face the model found inside it puts the face on top and the
+screen below; every other choice frames as it would without the camera and the message says what to try.
+
 Nothing leaves the machine except, on a Remote engine, the small sampled pictures sent for face
 finding; ``Follow = screen`` sends nothing.  Frames are never downloaded or saved outside the
 temporary folder.
@@ -60,7 +64,7 @@ _RUN: dict[str, Any] = {}
 # #694: the pictures are made in one block on the main thread, which holds the window (the 10 to 15 s pause at the start on
 # a long video).  The line says so before it starts; then, while the model is asked (off the main thread, the window is free),
 # it counts: "asking the model, request 5 of 40, 14 s. Stop: Reframe menu."
-MOMENT_S = 0.22              # measured order of magnitude: seconds the window is held per sampled moment (three small renders)
+MOMENT_S = 0.22              # measured order of magnitude: seconds the window is held per sampled moment (three small renders: the moment, an eighth of a second later, a second later)
 SLOW_S = 1.0                 # #732: a third picture this long after the moment: a facecam changes too little in an eighth of a second
 _PROGRESS = WandProgress("Follow Subject", "Stop: Reframe menu.", video_panel=True)
 # Analyses ready for a strip whose Track All split is being built (the build asks for tracking once more).
@@ -382,9 +386,8 @@ def apply_split(scene: Any, base_name: str, analysis: Any) -> str:
 def split_status(base_name: str, analysis: Any, second: list, top_keys: int, bottom_keys: int) -> str:
     """The status text of a keyed split: what each part follows, or which of the two was not found (#732)."""
     if not second:
-        if sf.is_corner_cam(analysis.primary[0]):          # the camera is found, the screen below did not move
-            return "{:s}: top follows the {:s}; no screen activity found, so the bottom keeps its centre crop".format(
-                base_name, analysis.primary[0].kind)
+        if getattr(analysis, "forced", False):          # a face is confirmed in the camera box, the screen below did not move
+            return "{:s}: top follows the face; no screen activity found, so the bottom keeps its centre crop".format(base_name)
         return "{:s}: one subject found; the top part follows it, the bottom keeps its crop".format(base_name)
     return "{:s}: top follows the {:s}, bottom the {:s} ({:d} + {:d} keys)".format(
         base_name, analysis.primary[0].kind, second[0].kind, top_keys, bottom_keys)
@@ -395,6 +398,14 @@ def _single(scene: Any, results: dict[str, Any]) -> dict[str, int]:
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
     samples = {name: sf.smooth_segments(list(a.primary), "cx", fps) for name, a in results.items()}
     return reframe.apply_follow(scene, samples, smooth=False)
+
+
+def _camera_hint(analysis: Any, layout: str) -> str:
+    """#732: a small picture in a corner changes like a face camera but no face was found in it: say what to try.  Only said for
+    Layout Automatic; the framing is never changed by it."""
+    if getattr(analysis, "camera", None) is None or getattr(analysis, "forced", False) or layout != "auto":
+        return ""
+    return "; a small picture in a corner may be a face camera: Faces and Screen splits on it when the model finds a face in it"
 
 
 def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]:
@@ -413,7 +424,7 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
             continue
         in_split = tagged is not None and tagged["layout"] == "track_all"
         if not analysis.primary:
-            lines.append("{:s}: no subject found, it keeps the centre crop".format(name))
+            lines.append("{:s}: no subject found, it keeps the centre crop{:s}".format(name, _camera_hint(analysis, layout)))
             continue
         want_split = in_split or analysis.layout == "split"
         if want_split and not in_split:
@@ -434,7 +445,7 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
         keyed = _single(scene, singles)
         for name, n in keyed.items():
             kind = singles[name].primary[0].kind
-            lines.append("{:s}: one crop follows the {:s} ({:d} keys)".format(name, kind, n))
+            lines.append("{:s}: one crop follows the {:s} ({:d} keys){:s}".format(name, kind, n, _camera_hint(singles[name], layout)))
     return lines
 
 

@@ -47,11 +47,12 @@ import ast
 import functools
 import json
 import re
+import time
 import urllib.parse
 from typing import Any, Callable
 
 from .answer_envelope import answer_of, answers_in_full
-from .approvals import ApprovalRequest, Approvals
+from .approvals import ANSWER_WAIT_S, ApprovalRequest, Approvals, unanswered_response
 
 # The open "may I?" questions about risky steps (the chat shows them like the agent's).
 APPROVALS = Approvals()
@@ -294,6 +295,7 @@ def wrap(code: str, strict_json: bool, why: str, execute: Callable[[str, bool], 
     request = ApprovalRequest(tool=kind if why else tool, source=source, args=card_args(tool, code, inputs),
                               coworker_tool=True, reason=why, thread=thread, name=tool)
     APPROVALS.ask(request, lambda choice: state.__setitem__("answer", choice))
+    asked_at = time.monotonic()
 
     # #487: the card's answer is the call's whole answer, envelope included (one envelope).
     @answers_in_full
@@ -301,6 +303,11 @@ def wrap(code: str, strict_json: bool, why: str, execute: Callable[[str, bool], 
         if state["inner"] is not None:          # allowed, and the code itself is deferred (a render)
             return answer_of(state["inner"], state["inner"](), state["extra"])
         answer = state["answer"]
+        if answer is None and time.monotonic() - asked_at >= ANSWER_WAIT_S:
+            # #730: no one answered; end the call before the client's own time-out, card taken down.
+            if APPROVALS.expire(request.id):
+                return unanswered_response()
+            answer = state["answer"]            # answered at this very moment
         if answer is None:
             return None
         if answer in ("deny", "cancel"):

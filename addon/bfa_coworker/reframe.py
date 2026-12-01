@@ -68,6 +68,7 @@ from . import reframe_follow
 from . import reframe_math as rm
 from . import reframe_plain as rp
 from .shared import icon
+from .strip_file import movie_filepath
 from .wand import reframe_apply as _layouts
 from .wand import scene as _seq
 from .wand.spec import agent_line, model_line
@@ -352,7 +353,7 @@ def source_size(strip: Any) -> tuple[int, int]:
                 if img.users == 0:
                     bpy.data.images.remove(img)
         if strip.type == "MOVIE":
-            clip = bpy.data.movieclips.load(bpy.path.abspath(strip.filepath))
+            clip = bpy.data.movieclips.load(bpy.path.abspath(movie_filepath(strip)))
             try:
                 if clip.size[0] and clip.size[1]:
                     return int(clip.size[0]), int(clip.size[1])
@@ -832,7 +833,7 @@ def render_samples(strip: Any, frames: list[int], outdir: str, width: int = 384)
         tmp.view_settings.view_transform = 'Standard'
         ed = tmp.sequence_editor_create()
         if strip.type == "MOVIE":
-            src = ed.strips.new_movie("src", bpy.path.abspath(strip.filepath), 1, 1, fit_method='FIT')
+            src = ed.strips.new_movie("src", bpy.path.abspath(movie_filepath(strip)), 1, 1, fit_method='FIT')
         elif strip.type == "IMAGE":
             first = bpy.path.abspath(os.path.join(strip.directory, strip.elements[0].filename))
             src = ed.strips.new_image("src", first, 1, 1, fit_method='FIT')

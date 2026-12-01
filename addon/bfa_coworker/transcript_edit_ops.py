@@ -55,6 +55,7 @@ from bpy.types import Operator, Panel  # pylint: disable=import-error
 
 from . import transcript_edit as te
 from .shared import icon as safe_icon
+from .strip_file import movie_filepath
 from .wand import scene as _seq_scene
 from .wand.spec import agent_line
 
@@ -114,7 +115,7 @@ def _norm(path: str) -> str:
 
 def strip_path(strip: Any) -> str:
     if strip.type == 'MOVIE':
-        path, lib = strip.filepath, None
+        path, lib = movie_filepath(strip), None
     elif strip.type == 'SOUND' and strip.sound is not None:
         path, lib = strip.sound.filepath, strip.sound.library
     else:

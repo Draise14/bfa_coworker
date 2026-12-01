@@ -60,6 +60,7 @@ import time
 from typing import Any, Callable
 
 from . import speech_cache
+from .strip_file import movie_filepath
 from . import transcripts
 from . import whisper_manager
 
@@ -219,7 +220,7 @@ def strip_media(strip: Any) -> tuple[str, str]:
         raw = getattr(sound, "filepath", "") if sound is not None else ""
         lib = getattr(sound, "library", None)
     elif kind == "MOVIE":
-        raw = getattr(strip, "filepath", "")
+        raw = movie_filepath(strip)
         lib = None
     else:
         return "", ("'{:s}' is a {:s} strip: it has no sound. Pass a sound or movie strip.".format(

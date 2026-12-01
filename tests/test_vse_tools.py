@@ -316,6 +316,18 @@ class TestStripDetail(_BpyTest):
         title = mod.main(mod.Params(strip_name="Title"))._asdict()["strip"]
         self.assertEqual(title["text"]["text"], "Hello")
 
+    def test_movie_path_cut_short_is_repaired_734(self):
+        """Bforartists 5.2.3 reads //clip60.m for clip60.mp4; the other paths stay as they are."""
+        cases = (("//clip60.m", "clip60.mp4", "//clip60.mp4"), ("//sub\\x.mp4", "x.mp4", "//sub\\x.mp4"),
+                 ("C:/m/clip.mp4", "clip.mp4", "C:/m/clip.mp4"), ("//clip60.m", None, "//clip60.m"))
+        for raw, element, want in cases:
+            elements = [types.SimpleNamespace(filename=element)] if element else []
+            movie = _Strip("Clip", "MOVIE", 1, 1, 61, filepath=raw, elements=elements)
+            _install_bpy(_scene(strips=[movie]))
+            mod = _load("get_vse_strip_detail_toolcode")
+            out = mod.main(mod.Params(strip_name="Clip"))._asdict()
+            self.assertEqual(out["strip"]["source"]["filepath"], want)
+
     def test_not_found(self):
         _install_bpy(_scene(strips=_timeline()))
         mod = _load("get_vse_strip_detail_toolcode")

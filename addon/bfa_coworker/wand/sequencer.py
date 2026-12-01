@@ -85,6 +85,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty  # pylint: disab
 from bpy.types import Operator, Panel  # pylint: disable=import-error
 
 from .. import short_plan
+from ..strip_file import movie_filepath
 from . import cut_plan, icons, silences
 from .scene import poll as _sequencer_poll, sequencer_scene
 from .spec import OperatorSpec, Param, Place, agent_line
@@ -214,7 +215,7 @@ def _abspath(path: str, library: Any = None) -> str:
 def _facts(strip: Any) -> dict:
     path = ""
     if strip.type == "MOVIE":
-        path = _abspath(getattr(strip, "filepath", ""))
+        path = _abspath(movie_filepath(strip))
     elif strip.type == "SOUND" and strip.sound is not None:
         path = _abspath(strip.sound.filepath, strip.sound.library)
     connected = []

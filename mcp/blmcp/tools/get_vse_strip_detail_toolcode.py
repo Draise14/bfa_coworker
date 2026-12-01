@@ -67,7 +67,16 @@ def _source(strip: Any) -> dict[str, Any]:
     kind = str(strip.type)
     out: dict[str, Any] = {}
     if kind == "MOVIE":
-        out["filepath"] = getattr(strip, "filepath", "")
+        raw = str(getattr(strip, "filepath", "") or "")
+        # #734: Bforartists 5.2.3 reads a movie next to the .blend two characters short (//clip60.m);
+        # the folder is right and elements[0].filename has the name. Same rule as the add-on's strip_file.py.
+        elements = list(getattr(strip, "elements", []) or [])
+        name = str(elements[0].filename or "") if elements else ""
+        if raw and name:
+            cut = max(raw.rfind("/"), raw.rfind("\\")) + 1
+            if raw[cut:] != name:
+                raw = raw[:cut] + name
+        out["filepath"] = raw
         out.update(_props(strip, ("fps", "stream_index")))
     elif kind == "IMAGE":
         elements = list(getattr(strip, "elements", []) or [])

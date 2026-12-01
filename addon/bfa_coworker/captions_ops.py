@@ -81,6 +81,7 @@ from . import glyphs
 from . import short_plan
 from .captions import CaptionsError
 from .shared import icon as safe_icon
+from .strip_file import movie_filepath
 from .wand import scene as _seq
 from .wand.spec import agent_line
 
@@ -172,7 +173,7 @@ def _edited(strip: Any) -> bool:
 
 def media_path(strip: Any) -> str:
     if strip.type == 'MOVIE':
-        path, lib = strip.filepath, None
+        path, lib = movie_filepath(strip), None
     elif strip.type == 'SOUND' and strip.sound is not None:
         path, lib = strip.sound.filepath, strip.sound.library
     else:

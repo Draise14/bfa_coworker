@@ -92,7 +92,6 @@ from ..wand_progress import WandProgress, about_text as _estimate_text, video_pa
 
 CATEGORY = "Coworker"
 PANEL = "Video"
-HEADER_ICON = "FILE_MOVIE"      # the toolshelf panel's header (#504)
 # The Sequencer views with a timeline: where the panel and the Strip-menu section show (#504).
 VIEWS = frozenset({"SEQUENCER", "SEQUENCER_PREVIEW"})
 
@@ -1828,12 +1827,6 @@ class COWORKER_PT_sequencer_toolshelf(Panel):  # type: ignore[misc]
         space = context.space_data
         return bool(getattr(space, "show_toolshelf_tabs", False)) and \
             getattr(space, "view_type", "") in VIEWS
-
-    def draw_header(self, _context):
-        # The toolshelf's default width leaves room for about two letters ("Vi", like
-        # Bforartists' own "Cl" and "Im"): an icon names the panel there (#504).
-        from ..shared import icon as safe_icon
-        self.layout.label(icon=safe_icon(HEADER_ICON))
 
     def draw(self, context):
         try:

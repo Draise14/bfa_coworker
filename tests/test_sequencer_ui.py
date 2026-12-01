@@ -140,10 +140,11 @@ class TestPanels(unittest.TestCase):
             self.seq._draw_strip_menu(SimpleNamespace(layout=layout), _ctx(view=view))
             self.assertEqual(bool(layout.calls), shown, view)
 
-    def test_toolshelf_header_icon(self):
-        layout = _Layout()
-        self.seq.COWORKER_PT_sequencer_toolshelf.draw_header(SimpleNamespace(layout=layout), None)
-        self.assertEqual(layout.calls, [("label", "", "FILE_MOVIE")])
+    def test_toolshelf_has_no_header_icon(self):
+        # Bforartists' standard: no icon in a panel header but the Coworker Chat's (the narrow toolshelf's two
+        # letters, like its own "Cl" and "Im", are wanted; #504 had an icon there).
+        self.assertNotIn("draw_header", vars(self.seq.COWORKER_PT_sequencer_toolshelf))
+        self.assertFalse(hasattr(self.seq, "HEADER_ICON"))
         self.assertEqual(self.seq.COWORKER_PT_sequencer_toolshelf.bl_label, "Video")
         self.assertEqual(self.seq.COWORKER_PT_sequencer_sidebar.bl_label, "Video")
 

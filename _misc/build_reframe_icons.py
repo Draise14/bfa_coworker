@@ -34,6 +34,9 @@ _REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 OUT_DIR = os.path.join(_REPO, "addon", "bfa_coworker", "icons", "wand")
 NAMES = ("reframe_full", "reframe_full_blur", "reframe_full_tracked", "reframe_split_half",
          "reframe_split_top", "reframe_split_bottom", "reframe_track_all")
+# Zoom To's regions (#742): a landscape shot, the part it zooms into in strong blue.
+ZOOM_NAMES = ("reframe_zoom_top_left", "reframe_zoom_top_right", "reframe_zoom_center", "reframe_zoom_bottom_left",
+              "reframe_zoom_bottom_right")
 SIZES = (32, 64)
 THEMES = ("dark", "light")
 SS = 4                      # supersampling
@@ -201,7 +204,27 @@ def seam(c: Canvas, x0: float, x1: float, y: float) -> None:
     c.rect(x0, y - 0.8, x1, y + 0.8, WHITE)
 
 
+def draw_zoom(name: str) -> Canvas:
+    """A landscape shot (white halo, bold dark outline, pale inside) and the region Zoom To zooms into: a blue
+    rectangle (half the width and height) in the corner or the middle, with a dark edge."""
+    c = Canvas(BASE)
+    fx0, fy0, fx1, fy1 = 1, 12, 63, 52
+    c.rect(fx0, fy0, fx1, fy1, WHITE)
+    c.rect(fx0 + 2, fy0 + 2, fx1 - 2, fy1 - 2, DARK)
+    x0, y0, x1, y1 = fx0 + 5, fy0 + 5, fx1 - 5, fy1 - 5
+    c.rect(x0, y0, x1, y1, PALE)
+    w, h = (x1 - x0) * 0.55, (y1 - y0) * 0.55
+    where = name[len("reframe_zoom_"):]
+    left = x0 if "left" in where else x1 - w if "right" in where else (x0 + x1 - w) / 2
+    top = y0 if "top" in where else y1 - h if "bottom" in where else (y0 + y1 - h) / 2
+    c.rect(left - 1.5, top - 1.5, left + w + 1.5, top + h + 1.5, DARK)
+    c.rect(left, top, left + w, top + h, BIG)
+    return c
+
+
 def draw(name: str) -> Canvas:
+    if name in ZOOM_NAMES:
+        return draw_zoom(name)
     c = Canvas(BASE)
     x0, y0, x1, y1 = frame(c)
     height = y1 - y0
@@ -237,7 +260,7 @@ def draw(name: str) -> Canvas:
 
 
 def main() -> None:
-    for name in NAMES:
+    for name in NAMES + ZOOM_NAMES:
         canvas = draw(name)
         for size in SIZES:
             rgba = canvas.to_rgba(size)

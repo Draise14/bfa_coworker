@@ -354,7 +354,7 @@ def summary(store: dict[str, Any], fps: float, frame_start: int = 1) -> str:
     picks = store["picks"]
     if not picks:
         return "No highlights found."
-    lines = ["{:d} highlight{:s} found. They are in the Sequencer's Coworker tab, Highlights panel:".format(
+    lines = ["{:d} highlight{:s} found. They are in the Sequencer's Marker tab, Highlights panel:".format(
         len(picks), "" if len(picks) == 1 else "s")]
     for k, p in enumerate(picks, 1):
         lines.append("{:d}. {:s} ({:s}, {:.0f} s)".format(k, p["title"], clock(p["start"] - frame_start, fps), p["seconds"]))

@@ -135,7 +135,9 @@ class TestPanels(unittest.TestCase):
                 self.assertIn(True, self._polls(view, tabs), (view, tabs))
 
     def test_strip_menu_section_per_view(self):
-        for view, shown in (("SEQUENCER", True), ("SEQUENCER_PREVIEW", True), ("PREVIEW", False)):
+        # #742: the Preview alone shows the entries that work on the picture (Make Vertical and the two Reframe menus),
+        # not the ones that read or cut the timeline
+        for view, shown in (("SEQUENCER", True), ("SEQUENCER_PREVIEW", True), ("PREVIEW", True), ("", False)):
             layout = _Layout()
             self.seq._draw_strip_menu(SimpleNamespace(layout=layout), _ctx(view=view))
             self.assertEqual(bool(layout.calls), shown, view)

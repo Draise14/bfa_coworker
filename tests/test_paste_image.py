@@ -17,7 +17,7 @@ stubbed ``image.clipboard_paste``.
    Paste Image (*force*) takes the picture.
 4. The chat: Ctrl V attaches to the box's chat or pastes the text; Paste Image attaches to
    the tab whose popover started it; the right-click menu's Paste does what Ctrl V does;
-   Paste Image is in the popover, the Chat menu, the right-click menu and the toolbar.
+   Paste Image is in the popover, the Chat menu, the right-click menu (the editor has no toolbar, #740).
 
 Run with::
 
@@ -445,8 +445,7 @@ class TestChat(unittest.TestCase):
 
     def test_the_menus_offer_paste_image(self):
         for start, end in (("class BFACW_MT_editor_chat(", "\n\n\nclass "),
-                           ("class BFACW_MT_chat_context(", "\n\n\n"),
-                           ("class BFACW_PT_editor_tools_attach(", "\n\n\nclass ")):
+                           ("class BFACW_MT_chat_context(", "\n\n\n")):
             self.assertIn("bfacw.chat_paste_image", _slice(self.src, start, end), start)
         self.assertIn("BFACW_OT_chat_paste_image", _slice(self.src, "_CLASSES = (", ")\n"))
         ui = (_ADDON / "ui_chat.py").read_text(encoding="utf-8")

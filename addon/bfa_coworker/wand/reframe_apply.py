@@ -12,7 +12,7 @@ stopped, Follow Subject) is a *backend* object the caller passes; the geometry i
 Every picture strip carries the layout it is in as a tag (``coworker_layout``): ``layout`` (the
 id), ``part`` (0 = the strip itself, the top part; 1 = its duplicate, the bottom one), ``group``
 (the name of the part-0 strip when the layout was made) and ``partner`` (the other part's name).
-A strip without a tag but with the Reframe modifier is Make Vertical's: Full Frame, or Blur Fill.
+A strip without a tag but with the Reframe modifier is Make Vertical's: Centre Crop, or Blur Fill.
 
 Changing a layout always starts from a clean strip: the partner strip is removed, the Reframe
 modifier and its Follow Subject keys, the crop and the transform are cleared, then the new layout
@@ -238,8 +238,8 @@ def find_partner(strips: Any, strip: Any) -> Any:
 
 
 def current_layout(strip: Any, backend: Backend) -> str:
-    """The layout *strip* is in: a split's tag, else what its Reframe modifier shows (Full Frame, Blur Fill, or
-    Tracked once Offset X is keyed), else ``""`` (a tag whose modifier the artist removed counts for nothing)."""
+    """The layout *strip* is in: a split's tag, else what its Reframe modifier shows (Centre Crop, Blur Fill, or
+    Follow Subject once Offset X is keyed), else ``""`` (a tag whose modifier the artist removed counts for nothing)."""
     tag = tag_of(strip)
     if tag is not None and _is_split(tag["layout"]):
         return tag["layout"]
@@ -514,7 +514,7 @@ def apply_layout(scene: Any, strips: Any, layout_id: str, names: list[str], back
             status = backend.start_tracking(scene, [_by_name(strips)[n] for n in track])
             note = status
         except LayoutError as ex:
-            note = "Tracking did not start ({!s}): the strips stay Full Frame".format(ex)
+            note = "Tracking did not start ({!s}): the strips stay Centre Crop".format(ex)
     message = _summary(layout_id, done, created, skipped, note)
     if unchanged and not done:
         message = "{:s}: already in this layout ({:s})".format(item.label, ", ".join(unchanged[:4]))
@@ -609,7 +609,7 @@ def swap_parts(scene: Any, strips: Any, names: list[str], backend: Backend) -> d
 
 
 def reset_framing(scene: Any, strips: Any, names: list[str], backend: Backend) -> dict[str, Any]:
-    """Put each strip named back to the default framing of its part (a Full Frame strip: the centred
+    """Put each strip named back to the default framing of its part (a Centre Crop strip: the centred
     framing of its Reframe modifier, Follow Subject keys removed).  A split's partner is not touched
     unless it is named too."""
     found = _by_name(strips)

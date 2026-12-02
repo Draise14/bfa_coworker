@@ -100,9 +100,9 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   with Strip > Reframe, or select the strip and run `bpy.ops.bfacw.reframe(action=...)` (`LEFT` `RIGHT` `UP` `DOWN`
   `ZOOM_IN` `ZOOM_OUT` `RESET_FRAMING`; `step` 0.1 by default): it works on either form. `reframe_strips` changes layouts and zooms into a region.
 - `reframe_strips(layout, strips=None, swap=False, pan_x=None, pan_y=None, zoom=None, key=False, zoom_to="", punch_in=False)` — Change the vertical layout of the named (or selected) movie /
-  image / scene strips, after `reframe_vertical` or on any strips; one undo step. `layout`: `full` (centre fills
-  the frame), `full_blur` (whole shot over a blurred copy), `full_tracked` (follows the subject: the tracking needs
-  a vision model, the layout does not), `split_half` (two crops, 50 / 50), `split_top` (2/3 on top, 1/3 below),
+  image / scene strips, after `reframe_vertical` or on any strips; one undo step. `layout`: `full` (Centre Crop: centre fills
+  the frame), `full_blur` (Blur Fill: whole shot over a blurred copy), `full_tracked` (Follow Subject: follows the subject: the tracking needs
+  a vision model, the layout does not; the Reframe menu's Follow Subject asks what to find first), `split_half` (two crops, 50 / 50), `split_top` (2/3 on top, 1/3 below),
   `split_bottom` (1/3 on top, 2/3 below); `track_all` (each part follows its own subject; no Swap). A split is two ordinary strips of the
   same source (the strip, and its duplicate below on the next free channel) with crop and transform each; it
   replaces the earlier layout, so any order of layouts ends the same as the last one alone. `swap=true` exchanges
@@ -117,7 +117,7 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   up to 4, 2 when not given); without it `zoom` is Frame Inside's. `zoom_to` cannot be combined with `pan_x`, `pan_y` or `key`: refused. `punch_in=true` keys it over the strip instead (eases
   in, holds, eases out; for tutorials). Reset Framing undoes either. The same from a script:
   `bpy.ops.bfacw.reframe_zoom_to(region='TOP_LEFT', zoom='2.0', punch_in=False)` on the selected strips.
-- Chapters for a video's description: the user's Make Chapters wand (Strip > Coworker, the Video panel, the Transcript
+- Chapters for a video's description: the user's Make Chapters wand (Marker > Make Chapters..., the Marker tab, the Transcript
   panel) asks the model for sentence numbers and titles and makes timeline markers `CH1: Title` ... and a text
   "Chapters" with `0:00 Title` lines. It needs Local or Remote (an External Agent or Harness runs its own model); from
   a script: `bpy.ops.bfacw.make_chapters(count_auto=True, min_seconds=10)`; it runs in the background and writes when it

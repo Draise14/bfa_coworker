@@ -54,7 +54,7 @@ def _scene() -> Any:
 
 def _running_message() -> str:
     return ("A highlights search is running (get_job_status shows it). Wait for it to end, or ask the user to press "
-            "Stop in the Highlights panel.") if ops._JOB["running"] else ""     # pylint: disable=protected-access
+            "Stop in the Marker menu.") if ops._JOB["running"] else ""     # pylint: disable=protected-access
 
 
 def _error(message: str, **more: Any) -> dict[str, Any]:

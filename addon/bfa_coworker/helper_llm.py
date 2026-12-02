@@ -245,6 +245,28 @@ def ready_now() -> bool:
         return _state.phase == "ready" and _proc is not None and _proc.poll() is None and bool(_state.port)
 
 
+def ready_target(vision: bool = False) -> tuple[str, str, str] | None:
+    """The ``(url, key, model)`` of the helper when it is ready right now (and, for *vision*, sees images), else ``None``.
+    It never starts the helper, never waits for a start in progress and never turns a refusal into a start: for a tool
+    that may use the model only when it is already up (Frame Subject).  Counts as a use for the idle clock."""
+    with _lock:
+        ok = _state.phase == "ready" and _proc is not None and _proc.poll() is None and bool(_state.port)
+        if not ok or (vision and _state.vision is False):
+            return None
+        _state.last_used = clock()
+        return ("http://127.0.0.1:{:d}/v1/chat/completions".format(_state.port), "", "")
+
+
+def use_ready(transport: Callable[..., Any]) -> Callable[..., Any]:
+    """*transport* that counts each request as a use of the running helper (the idle clock, the request in flight)."""
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        with job():
+            return transport(*args, **kwargs)
+    wrapped.error_kind = getattr(transport, "error_kind", None)  # type: ignore[attr-defined]
+    wrapped.endpoint_key = endpoint_key  # type: ignore[attr-defined]
+    return wrapped
+
+
 def running_ctx() -> int:
     """The context the running helper was started with (0: it does not run).  The tools size requests from it."""
     with _lock:

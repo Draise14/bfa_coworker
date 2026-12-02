@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_helper_model_757 as B  # noqa: E402
 import test_highlights_616 as T616  # noqa: E402
 import test_translate_batches_694 as T694  # noqa: E402
+import test_follow_motion_758 as T758  # noqa: E402
 
 hl, llm, aj, pg, FakeProc = B.hl, B.llm, B.aj, B.pg, B.FakeProc
 _ADDON = B._ADDON
@@ -888,6 +889,90 @@ class TestTheChatsStartWithTheHelperStoppingFirst(B.Base):
             mod._yield_to_chat()
         self.assertNotIn("relative import", buf.getvalue())
         self.assertEqual(buf.getvalue(), "")
+
+
+class TestFrameSubjectUsesTheHelperOnlyWhenItIsUp(T758.TestAsker):
+    """Frame Subject (#758) never starts a model: it may use the helper only when it is ready right now."""
+
+    def setUp(self):
+        self.h = importlib.import_module(T758.rf.reframe_follow.__package__ + ".helper_llm")
+        self.addCleanup(self.reset)
+        self.reset()
+        self.kick = mock.patch.object(self.h, "kick").start()
+        self.begin = mock.patch.object(self.h, "begin_start").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def reset(self):
+        with self.h._lock:
+            self.h._proc = None
+            for k, v in dataclasses_asdict().items():
+                setattr(self.h._state, k, v)
+
+    def state(self, phase, port=0, vision=True, alive=True):
+        with self.h._lock:
+            self.h._proc = types.SimpleNamespace(poll=lambda: None if alive else 1, terminate=lambda: None)
+            self.h._state.phase, self.h._state.port, self.h._state.vision = phase, port, vision
+            self.h._state.last_used = 1.0
+
+    def assert_never_started(self):
+        self.kick.assert_not_called()
+        self.begin.assert_not_called()
+        self.assertEqual(self.h._state.phase in ("checking",), False)
+
+    def test_helper_off_looks_at_what_moves(self):
+        self.assertEqual(self._ask("EXTERNAL_AGENT", False), (None, "no face finding with an agent: looked at what moves"))
+        self.assertEqual(self._ask("LOCAL_LLM", False), (None, "no model running: looked at what moves"))
+        self.assertEqual(self.h._state.phase, "off")
+        self.assert_never_started()
+
+    def test_helper_starting_or_checking_is_not_waited_for(self):
+        for phase in ("checking", "starting"):
+            self.state(phase, port=5555)
+            self.assertEqual(self._ask("LOCAL_LLM", False), (None, "no model running: looked at what moves"))
+            self.assertEqual(self.h._state.phase, phase)
+        self.kick.assert_not_called()
+        self.begin.assert_not_called()
+
+    def test_helper_ready_is_asked_and_counts_as_a_use(self):
+        for mode in ("LOCAL_LLM", "EXTERNAL_AGENT", "EXTERNAL_HARNESS"):
+            self.state("ready", port=5555)
+            ask, note = self._ask(mode, False)
+            self.assertTrue(callable(ask) and ask != "ASKER", mode)
+            self.assertEqual(note, "asked the Local model that was running")
+            self.assertGreater(self.h._state.last_used, 1.0)
+        self.assert_never_started()
+
+    def test_each_request_counts_as_a_use(self):
+        self.state("ready", port=5555)
+        seen = []
+        wrapped = self.h.use_ready(lambda *a, **k: seen.append(self.h._state.in_flight) or {"ok": 1})
+        wrapped("u")
+        self.assertEqual(seen, [1])
+        self.assertEqual(self.h._state.in_flight, 0)
+
+    def test_helper_ready_without_a_projector_or_with_a_dead_process_is_not_used(self):
+        self.state("ready", port=5555, vision=False)
+        self.assertEqual(self._ask("LOCAL_LLM", False)[0], None)
+        self.state("ready", port=5555, alive=False)
+        self.assertEqual(self._ask("LOCAL_LLM", False)[0], None)
+        self.assert_never_started()
+
+    def test_the_chats_own_server_running_is_asked_first(self):
+        self.state("ready", port=5555)
+        self.assertEqual(self._ask("LOCAL_LLM", True), ("ASKER", ""))
+
+    def test_a_remote_engine_never_uses_the_helper_and_faces_only_is_refused(self):
+        self.state("ready", port=5555)
+        self.assertEqual(self._ask("REMOTE_API", False, url="https://x")[0], None)
+        self.state("off")
+        with self.assertRaises(T758.rf.reframe_follow.Unavailable):
+            self._ask("LOCAL_LLM", False, "face")
+        self.assert_never_started()
+
+
+def dataclasses_asdict():
+    import dataclasses
+    return dataclasses.asdict(hl.HelperState())
 
 
 if __name__ == "__main__":

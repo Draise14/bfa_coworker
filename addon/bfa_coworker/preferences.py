@@ -2095,7 +2095,7 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
             lock_row = ctx_box.row(align=True)
             lock_row.label(
                 text=("Fixed while the model is loaded -- stop it to change" if _chat_loaded else
-                      "Fixed while the video tools' model runs (it stops by itself after 5 minutes)"),
+                      "Fixed while the video tools' model runs"),
                 icon='LOCKED',
             )
             _stop = lock_row.operator("bfacw.stop_llm", text="Stop Model", icon='PAUSE')

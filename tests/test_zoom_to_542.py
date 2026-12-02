@@ -21,6 +21,7 @@ Run with::
 
 __all__ = ()
 
+import os
 import re
 import sys
 import types
@@ -311,15 +312,28 @@ class TestRefusals(unittest.TestCase):
         self.assertEqual(rz.zoom_to(self.scene, other, "TOP_LEFT", 2.0), "zoomed")
         self.assertEqual(other.modifiers, [])
 
-    def test_a_part_of_a_split_is_refused(self):
+    def test_a_part_of_a_split_zooms_inside_the_part(self):
+        # #741: handed to Frame Inside (reframe_part_741 has the maths), not refused
         strip = _strip(self.scene)
         strip["is_split"] = True
-        with self.assertRaises(rf.ReframeError):
-            rz.zoom_to(self.scene, strip, "CENTER", 2.0)
+        with mock.patch.object(rz, "_zoom_part", return_value="zoomed") as part:
+            self.assertEqual(rz.zoom_to(self.scene, strip, "TOP_LEFT", 1.5), "zoomed")
+        part.assert_called_once_with(self.scene, strip, "TOP_LEFT", 1.5, False)
+
+    def test_a_part_of_a_split_has_no_punch_in_and_a_limit(self):
+        strip = _strip(self.scene)
+        strip["is_split"] = True
+        with self.assertRaises(rf.ReframeError) as cm:
+            rz.zoom_to(self.scene, strip, "CENTER", 2.0, True)
+        self.assertIn("Punch In is not available inside a part", str(cm.exception))
+        with self.assertRaises(rf.ReframeError) as cm:
+            rz.zoom_to(self.scene, strip, "CENTER", 6.0)
+        self.assertIn("up to 4", str(cm.exception))
 
     def test_zoom_strips_says_what_it_did_and_what_it_left(self):
         a, b = _strip(self.scene, name="A"), _strip(self.scene, name="B")
-        b["is_split"] = True
+        rf.reframe_strip(self.scene, b, "CROP")
+        rf.apply_follow(self.scene, {"B": [(1, 0.3), (25, 0.5), (49, 0.8)]})
         out = rz.zoom_strips(self.scene, [a, b], "TOP_LEFT", 2.0)
         self.assertEqual(out["done"], ["A"])
         self.assertEqual([s["strip"] for s in out["skipped"]], ["B"])
@@ -393,19 +407,22 @@ class TestPunchInAndTheRest(unittest.TestCase):
             self.assertTrue(_covers(self.strip, self.scene, _at(curves["scale_x"], frame),
                                     (_at(curves["offset_x"], frame), _at(curves["offset_y"], frame))), frame)
 
-    def test_a_hand_keyed_zoom_survives_follow_subject_and_reset_framing_as_before(self):
+    def test_follow_subject_replaces_a_hand_keyed_zoom_and_reset_framing_takes_the_pan(self):
         rf.reframe_strip(self.scene, self.strip, "CROP")
         for frame, scale in ((11, 1.8), (60, 2.4)):
             self.strip.transform.scale_x = scale
             self.strip.transform.keyframe_insert("scale_x", frame=frame)
             self.strip.transform.offset_y = frame * 1.0
             self.strip.transform.keyframe_insert("offset_y", frame=frame)
-        rf.apply_follow(self.scene, {"Shot": [(11, 0.3), (40, 0.7)]})
+        replaced = {}
+        rf.apply_follow(self.scene, {"Shot": [(11, 0.3), (40, 0.7)]}, replaced=replaced)
         paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}
-        self.assertEqual(paths, {"scale_x", "offset_y", "offset_x"})       # Follow Subject added its pan; the zoom keys stay
-        rf.clear_plain(self.scene, self.strip)                              # what Follow Subject's own clearing path does
-        paths = {fc.data_path.rsplit(".", 1)[1] for fc in self.scene.fcurves}
-        self.assertEqual(paths, {"scale_x", "offset_y"})                    # only the pan keys went, as before this change
+        self.assertEqual(paths, {"offset_x"})                               # Follow Subject replaces the framing animation (#745)
+        self.assertEqual(replaced, {"Shot": 4})
+        rf._clear_plain_keys(self.scene, self.strip)                        # pylint: disable=protected-access
+        self.assertEqual({fc.data_path for fc in self.scene.fcurves}, set())   # its own clearing path takes the pan keys
+        rf.clear_plain(self.scene, self.strip)                              # Reset Framing: every framing key goes (#745)
+        self.assertEqual(self.scene.fcurves, [])
 
     def test_zoom_to_replaces_every_framing_key_because_it_is_the_new_framing(self):
         rf.reframe_strip(self.scene, self.strip, "CROP")
@@ -504,14 +521,146 @@ class TestToolArguments(unittest.TestCase):
         self.assertIn("Cannot be combined with ``pan_x``", tool)
 
 
+class _Rec:
+    """A layout stand-in recording the buttons drawn."""
+
+    def __init__(self):
+        self.log = []
+        self.operator_context = ""
+        self.scale_y = 1.0
+
+    def separator(self):
+        self.log.append(("--",))
+
+    def column(self, align=False):
+        return self
+
+    def row(self, align=False):
+        return self
+
+    def label(self, text="", icon="NONE"):
+        pass
+
+    def operator(self, idname, text="", icon="NONE", icon_value=0):
+        op = types.SimpleNamespace()
+        self.log.append((idname, text, icon_value or icon, op))
+        return op
+
+
+class TestPresetsAreOneList(unittest.TestCase):
+    """#742: the submenu and the Zoom To panels show the same presets, each region with its own icon."""
+
+    def _rows(self, log):
+        return [(r[1], r[2], getattr(r[3], "region", None), getattr(r[3], "zoom", None), getattr(r[3], "dialog", None))
+                for r in log if r[0] != "--"]
+
+    def setUp(self):
+        from unittest import mock
+        self.real_icons = R._import("wand.icons")
+        patcher = mock.patch.dict(sys.modules, {R._PKG + ".wand.icons": types.SimpleNamespace(icon_id=lambda name: 0)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_regions_are_in_the_frames_order_and_each_has_its_own_icon(self):
+        self.assertEqual(rz.PANEL_ORDER, ("TOP_LEFT", "TOP_RIGHT", "CENTER", "BOTTOM_LEFT", "BOTTOM_RIGHT"))
+        self.assertEqual(set(rz.REGION_ICONS), {r[0] for r in rz.REGIONS})
+        self.assertEqual(len(set(rz.REGION_ICONS.values())), 5)                      # none repeated
+        icons = self.real_icons
+        for name in rz.REGION_ICONS.values():
+            self.assertIn(name, icons.LAYOUT_ICON_NAMES)
+            for theme in icons.THEMES:
+                for size in icons.SIZES:
+                    self.assertTrue(os.path.isfile(icons.png_path(name, theme, size)), name)
+
+    def test_the_menu_draws_the_presets_in_that_order_with_those_icons(self):
+        menu = _Rec()
+        rz.BFACW_MT_reframe_zoom_to.draw(types.SimpleNamespace(layout=menu), None)
+        rows = self._rows(menu.log)
+        self.assertEqual(len(rows), 11)
+        self.assertEqual([r[2] for r in rows[:5]], list(rz.PANEL_ORDER))
+        self.assertEqual(menu.log[5][0], "--")                    # a separator after each zoom block
+        self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
+
+    def test_a_sub_panel_has_the_five_regions_of_its_zoom_as_toolshelf_entries(self):
+        for z_id, z_label, *_a in rz.ZOOMS:
+            entries = rz.region_buttons(z_id)
+            self.assertEqual([e.region for e in entries], list(rz.PANEL_ORDER))
+            self.assertEqual({e.zoom for e in entries}, {z_id})
+            self.assertEqual([e.label for e in entries], ["Top Left", "Top Right", "Centre", "Bottom Left", "Bottom Right"])
+            self.assertEqual(rz.zoom_label(z_id), z_label)
+            self.assertTrue(all(e.poll and callable(e.draw) for e in entries))          # for Bforartists' draw_entries
+        self.assertEqual([rz.zoom_label(z[0]) for z in rz.ZOOMS], ["2x", "1.5x"])
+
+    def test_the_entries_draw_their_own_icon_and_names_only_when_wide(self):
+        wide, narrow = _Rec(), _Rec()
+        for entry in rz.region_buttons("2.0"):
+            entry.draw(wide, as_icon=False)
+            entry.draw(narrow, as_icon=True)
+        self.assertEqual([r[1] for r in wide.log], ["Top Left", "Top Right", "Centre", "Bottom Left", "Bottom Right"])
+        self.assertTrue(all(r[1] == "" for r in narrow.log))
+        self.assertEqual([r[2] for r in wide.log], ["ANCHOR_TOP", "ANCHOR_TOP", "ANCHOR_CENTER", "ANCHOR_BOTTOM", "ANCHOR_BOTTOM"])
+        self.assertEqual([r[3].region for r in wide.log], list(rz.PANEL_ORDER))
+        self.assertTrue(all(r[3].zoom == "2.0" and r[3].punch_in is False for r in wide.log))
+
+    def test_the_toolshelf_draws_through_draw_entries_and_falls_back_to_a_column(self):
+        seen = []
+        rz.draw_toolshelf_entries(_Rec(), None, rz.region_buttons("1.5"),
+                                  types.SimpleNamespace(draw_entries=lambda lay, ctx, ents: seen.append(ents)))
+        self.assertEqual(len(seen[0]), 5)
+        column = _Rec()
+        rz.draw_toolshelf_entries(column, None, rz.region_buttons("1.5"), types.SimpleNamespace())
+        self.assertEqual(len(self._rows(column.log)), 5)
+        self.assertTrue(all(r[1] for r in column.log))                    # full-width buttons with names
+
+        def boom(*_a):
+            raise RuntimeError("changed")
+        column = _Rec()
+        rz.draw_toolshelf_entries(column, None, rz.region_buttons("1.5"), types.SimpleNamespace(draw_entries=boom))
+        self.assertEqual(len(self._rows(column.log)), 5)
+
+    def test_every_preset_sets_its_region_and_zoom_and_the_dialog_one_opens_the_dialog(self):
+        panel = _Rec()
+        for z_id, *_a in rz.ZOOMS:
+            rz.draw_column(panel, rz.region_buttons(z_id))
+        rz.draw_column(panel, [rz.dialog_button()])
+        rows = self._rows(panel.log)
+        self.assertEqual({(r[2], r[3]) for r in rows[:-1]},
+                         {(r_id, z_id) for z_id, *_a in rz.ZOOMS for r_id, *_b in rz.REGIONS})
+        self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
+
+    def test_each_button_has_its_own_tooltip(self):
+        tips = set()
+        for z_id, z_label, *_a in rz.ZOOMS:
+            for r_id, r_label, *_b in rz.REGIONS:
+                tip = rz.BFACW_OT_reframe_zoom_to.description(None, types.SimpleNamespace(region=r_id, zoom=z_id, dialog=False))
+                tips.add(tip)
+                self.assertIn(z_label, tip)
+        self.assertEqual(len(tips), 10)
+        self.assertTrue(any(t.startswith("Zoom to the top left corner of the picture, 2x") for t in tips))
+        self.assertTrue(any(t.startswith("Zoom to the centre of the picture, 1.5x") for t in tips))
+        self.assertIn("options", rz.BFACW_OT_reframe_zoom_to.description(None, types.SimpleNamespace(region="", zoom="", dialog=True)))
+
+    def test_the_icon_script_draws_the_five_icons(self):
+        text = (_ROOT / "_misc" / "build_reframe_icons.py").read_text(encoding="utf-8")
+        for name in rz.REGION_ICONS.values():
+            self.assertIn('"{:s}"'.format(name), text)
+
+
 class TestWhereItIs(unittest.TestCase):
 
     def test_the_menu_entries_all_have_icons_and_only_the_dialog_one_has_dots(self):
+        # #742: the submenu and the Zoom To panels draw the same presets (``preset_rows``)
+        icons = (_ROOT / "tests" / "data" / "blender_icons.txt").read_text(encoding="utf-8").split()
+        rows = [row for row in rz.preset_rows() if row is not None]
+        self.assertEqual(len(rows), 11)
+        for label, _region, _zoom, icon_name, _png in rows:
+            self.assertIn(icon_name, icons, label)
+        self.assertEqual([r[0] for r in rows if r[0].endswith("...")], ["Zoom To..."])
         src = (_ADDON / "reframe_zoom.py").read_text(encoding="utf-8")
         menu = src[src.index("class BFACW_MT_reframe_zoom_to"):src.index("_CLASSES =")]
-        self.assertEqual(len(re.findall(r"layout\.operator\(", menu)), 2)
-        self.assertEqual(len(re.findall(r"icon=icon\(", menu)), 2)
-        self.assertEqual(menu.count("Zoom To..."), 1)
+        self.assertEqual(len(re.findall(r"layout\.operator\(", menu)), 0)       # drawn through the buttons
+        self.assertIn("button.draw(layout, as_icon=False)", menu)
+        self.assertIn("icon=icon(self.icon)", src[src.index("class ZoomButton"):src.index("def buttons")])
 
     def test_every_region_and_zoom_has_a_tooltip_and_a_blender_icon(self):
         icons = (_ROOT / "tests" / "data" / "blender_icons.txt").read_text(encoding="utf-8").split()
@@ -519,9 +668,10 @@ class TestWhereItIs(unittest.TestCase):
             self.assertTrue(label and tip and icon in icons, (ident, icon))
 
     def test_the_reframe_menu_lists_zoom_to_before_reset_framing(self):
-        src = (_ADDON / "reframe.py").read_text(encoding="utf-8")
-        menu = src[src.index("class BFACW_MT_reframe(Menu)"):src.index("_CLASSES = (BFACW_OT_make_vertical")]
-        self.assertLess(menu.index("BFACW_MT_reframe_zoom_to"), menu.index("Reset Framing"))
+        entries = R._import("wand.reframe_entries")
+        ids = [e.id for e in entries.rows("reframe", "x") if e is not entries.SEPARATOR]
+        self.assertLess(ids.index("zoom_to"), ids.index("reset"))
+        self.assertEqual(next(e for e in entries.ENTRIES if e.id == "zoom_to").menu, "BFACW_MT_reframe_zoom_to")
 
     def test_registered_with_reframe(self):
         src = (_ADDON / "reframe.py").read_text(encoding="utf-8")

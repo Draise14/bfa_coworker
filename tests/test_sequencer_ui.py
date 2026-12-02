@@ -135,7 +135,9 @@ class TestPanels(unittest.TestCase):
                 self.assertIn(True, self._polls(view, tabs), (view, tabs))
 
     def test_strip_menu_section_per_view(self):
-        for view, shown in (("SEQUENCER", True), ("SEQUENCER_PREVIEW", True), ("PREVIEW", False)):
+        # #742: the Preview alone shows the entries that work on the picture (Make Vertical and the two Reframe menus),
+        # not the ones that read or cut the timeline
+        for view, shown in (("SEQUENCER", True), ("SEQUENCER_PREVIEW", True), ("PREVIEW", True), ("", False)):
             layout = _Layout()
             self.seq._draw_strip_menu(SimpleNamespace(layout=layout), _ctx(view=view))
             self.assertEqual(bool(layout.calls), shown, view)
@@ -226,9 +228,12 @@ class TestCaptionsPolls(unittest.TestCase):
         C._clip(scene)                        # a selected sound strip
         self.assertEqual(self._poll(cls, _ctx(scene, workspace=None)), (True, []))
         scene.sequence_editor.strips[0].select = False
+        # #750: Whole Edit and Scene Frame Range need no selection: the dialog opens with the fitting choice
+        self.assertEqual(self._poll(cls, _ctx(scene, workspace=None)), (True, []))
+        scene.sequence_editor.strips[0].type = "TEXT"
         ok, messages = self._poll(cls, _ctx(scene, workspace=None))
         self.assertFalse(ok)
-        self.assertEqual(messages, ["Select a sound or movie strip first"])
+        self.assertEqual(messages, ["Add a sound or movie strip first"])
 
     def test_541_a_selected_meta_strip_is_named_in_the_poll_message(self):
         cls = self.ops.BFACW_OT_auto_captions

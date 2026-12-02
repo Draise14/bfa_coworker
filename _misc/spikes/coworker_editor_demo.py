@@ -238,7 +238,6 @@ def _tick():
             from bfa_coworker import ui_chat  # pylint: disable=import-error
             draft = bpy.context.window_manager.bfacw_chat_props.chat_input
             RESULT["mouse_pick_updates_draft"] = draft.endswith("@Light ")
-            RESULT["native_popup_stayed_closed"] = not ui_chat._mention_popup_open
             ce = CTX["ce"]
             surface = next(s for s, r in ce._SURFACES.values() if not s.compact)
             RESULT["box_after_tab"] = surface.box.model.text

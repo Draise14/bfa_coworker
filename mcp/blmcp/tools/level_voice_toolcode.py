@@ -24,6 +24,8 @@ class Params(NamedTuple):
     max_change: float = 12.0
     raise_to_target: bool = True
     action: str = "level"
+    headroom_db: float = 1.0
+    scope: str = ""
 
 
 class Result(NamedTuple):
@@ -38,6 +40,7 @@ class Result(NamedTuple):
     strength: float | None = None
     max_change: float | None = None
     raise_to_target: bool | None = None
+    headroom_db: float | None = None
     overall_gain_db: dict[str, Any] | None = None
     loudness_before: dict[str, Any] | None = None
     loudness_planned: dict[str, Any] | None = None
@@ -68,5 +71,5 @@ def main(params: Params) -> Result:
     if isinstance(strips, str):
         strips = [strips] if strips else []
     out = wand.tool_level_voice(list(strips or ()), params.target, params.strength, params.max_change,
-                                params.raise_to_target, params.action)
+                                params.raise_to_target, params.action, params.headroom_db, params.scope or None)
     return Result(**{k: v for k, v in out.items() if k in Result._fields})

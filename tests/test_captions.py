@@ -947,7 +947,8 @@ class TestCaptionStrips(_OpsCase):
         op, _reports = self._operator()
         op.layout = layout = _Layout()
         op.draw(SimpleNamespace(scene=self.scene))
-        self.assertIn("transcribes it first", " ".join(x[1] for x in layout.log if x[0] == "label"))
+        self.assertIn("transcribes the whole file first", " ".join(x[1] for x in layout.log if x[0] == "label"),
+                      "the dialog says how much it will read: no length known here, so the whole file")
         self.assertNotIn("bfacw.open_addon_prefs", [x[1] for x in layout.log])
 
     def test_auto_captions_on_a_transcribed_clip_captions_at_once(self):
@@ -1182,7 +1183,7 @@ class TestTool(_OpsCase):
         # #594: then the style choices, each "as the style has it" when left out.
         # #594 Part 3: Animate, Line Animation and Word Animation, none chosen.
         # #605: and Line Easing, Word Easing and Speed, none chosen.
-        none = ("STYLE", None, None, None, 1.0, None, None, None, None, None, None, None, None)
+        none = ("STYLE", None, None, None, 1.0, None, None, None, None, None, None, None, None, None)   # #750: and the Range, none chosen
         self.assertEqual(calls[0], ("STYLE", "BOTTOM", 0, False, False, []) + none)
         self.assertEqual(calls[1], ("FADE", "TOP", 12, True, True, [{"strip": "speech", "name": "Ana"}]) + none)
         self.assertEqual(set(out._asdict()), set(toolcode.Result._fields))

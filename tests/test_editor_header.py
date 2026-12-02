@@ -73,7 +73,7 @@ class _Layout:
 def _load(status, thumb="M", tabs=("All editors",)):
     src = (_ADDON / "chat_editor.py").read_text(encoding="utf-8")
     start = src.index("# The header's widths")
-    code = src[start:src.index("# -- Toolshelf and sidebar", start)]
+    code = src[start:src.index("# -- Sidebar panels", start)]
     drawn = []
     ui_chat = types.SimpleNamespace(
         _tab_label=lambda t: t,

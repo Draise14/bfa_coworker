@@ -157,21 +157,27 @@ def _vertical(short: Any, kind: str) -> str:
         "Blur Fill" if mode == "BLUR_FILL" else "Centre Crop", count, "" if count == 1 else "s"))
 
 
-def _last_caption_style() -> str:
-    """The style Auto Captions was last used with (Blender keeps the last settings of an operator), else Clean."""
-    try:
-        props = bpy.context.window_manager.operator_properties_last("bfacw.auto_captions")
-        return str(props.style) if props is not None else "CLEAN"
-    except (AttributeError, RuntimeError, TypeError):
-        return "CLEAN"
+def _last_caption_style(*scenes: Any) -> str:
+    """The style Auto Captions was last run with (the memory it keeps on the scene, the same for Auto Captions and Make
+    Captions; the first of *scenes* that has one), else Clean."""
+    from . import captions
+    from . import captions_memory
+    for scene in scenes:
+        try:
+            style = captions_memory.MEMORY.recall(scene).get("style")
+        except (AttributeError, TypeError, RuntimeError):
+            continue
+        if isinstance(style, str) and captions.style_key(style) == style:
+            return style
+    return "CLEAN"
 
 
-def _captions(short: Any, first: int, last: int) -> str:
+def _captions(short: Any, first: int, last: int, source: Any = None) -> str:
     from . import captions_ops
     sources = _media(short.sequence_editor, first, last + 1)
     if not sources:
         return sp.step_line("Auto Captions", "skipped", "no sound in the range")
-    style = _last_caption_style()
+    style = _last_caption_style(source, short)
     try:
         result = captions_ops.add_captions(short, sources, style=style, frame_range=(first, last + 1))
     except captions_ops.CaptionsError as ex:
@@ -358,7 +364,7 @@ def build(scene: Any, pick: dict[str, Any], steps: dict[str, bool], window: Any 
         captioned = False
         before_captions = _caption_names(short)
         if steps.get("captions"):
-            lines.append(_captions(short, first, last))
+            lines.append(_captions(short, first, last, scene))
             captioned = lines[-1].startswith("Auto Captions: done")
         if steps.get("hook"):
             lines.append(_hook(short, pick, first, last, captioned, before_captions))
@@ -369,6 +375,7 @@ def build(scene: Any, pick: dict[str, Any], steps: dict[str, bool], window: Any 
     if ops.edit_signature(scene) != before:
         lines.append("Warning: the long edit's strips changed while the short was made. Press Ctrl+Z.")
     _show(window, scene, short)
+    lines = lines + [m for m in (got.get("report") or {}).get("messages", []) if m.startswith("Not transcribed")]
     return {"scene": short, "first": first, "last": last, "lines": lines}
 
 

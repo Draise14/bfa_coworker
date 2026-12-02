@@ -37,7 +37,11 @@ __all__ = (
     "apply",
     "compute",
     "curve_of",
+    "forget_session",
+    "has_levelling",
     "prepare",
+    "recall",
+    "remember",
     "remove",
     "state",
     "tool_level_voice",
@@ -51,9 +55,12 @@ from typing import Any, Callable, NamedTuple
 import bpy  # pylint: disable=import-error
 
 from . import level_plan as lp
+from . import scope as _scope
 from . import sequencer as seq
+from .settings_memory import Memory
 
 TAG = "bfacw_level"          # custom property on a levelled strip: {"volume", "keys", "fp", "target"}
+SETTINGS_PROP = "bfacw_level_settings"   # the scene's custom property: the settings Level Voice was last run with (JSON, #748)
 _ACTIONS = ("level", "remove")
 _MAX_VOLUME = 100.0
 
@@ -63,6 +70,7 @@ class LevelSettings(NamedTuple):
     strength: float = 1.0
     max_change_db: float = lp.MAX_CHANGE_DB
     raise_whole: bool = True
+    headroom_db: float = lp.DEFAULT_HEADROOM_DB      # how far under full scale the loudest sample stays (#748)
 
 
 class Prepared(NamedTuple):
@@ -72,6 +80,50 @@ class Prepared(NamedTuple):
     items: list
     skipped: list
     notes: list
+
+
+# -- what the dialog remembers (#748) ---------------------------------------------------------------------
+
+_MEMORY = Memory(SETTINGS_PROP)         # the shared rules of what a dialog remembers (wand/settings_memory.py)
+
+
+def forget_session(*_args: Any) -> None:
+    """A file was loaded: the session copy belongs to the scenes of the file before."""
+    _MEMORY.forget_session()
+
+
+def remember(scene: Any, values: dict[str, Any]) -> None:
+    """Keep the settings of a run on the scene (saved with the file), like Highlights and Make Chapters keep theirs.  The
+    property is part of the run's undo step, so Ctrl+Z takes it back; a copy in this session, with the time of the run,
+    wins over an older scene property, so an undo does not roll the remembered settings back."""
+    _MEMORY.remember(scene, values)
+
+
+def recall(scene: Any) -> dict[str, Any]:
+    """The settings the scene remembers (the newer of the scene property and this session's copy), ``{}`` when it has
+    none or they can't be read."""
+    return _MEMORY.recall(scene)
+
+
+def has_levelling(scene: Any, whole_edit: bool = False, limit: tuple[int, int] | None = None) -> bool:
+    """True when a selected sound strip (or the sound of a selected movie or picture) carries Level Voice's tag; with
+    *whole_edit*, when any sound strip of the edit does.  Cheap (Remove Levelling's poll runs on every redraw): reads the
+    tag, not the curves, and looks for partners only among the tagged sounds.  *limit* (#750): only the strips that play
+    inside these frames ``(first, end)`` count (Scene Frame Range)."""
+    editor = getattr(scene, "sequence_editor", None)
+    if editor is None:
+        return False
+    strips, _channels = seq._level(editor)  # pylint: disable=protected-access
+    tagged = [s for s in strips if s.type == "SOUND" and _tag(s) is not None]
+    if limit is not None:
+        from . import scope as _scope
+        tagged = _scope.overlapping(tagged, limit)
+    if not tagged or whole_edit:
+        return bool(tagged)
+    if any(s.select for s in tagged):
+        return True
+    picked = [s for s in strips if s.select and s.type != "SOUND"]
+    return bool(picked) and bool(seq._listen(tagged + picked, picked))  # pylint: disable=protected-access
 
 
 # -- the strip's volume curve --------------------------------------------------------------------------
@@ -227,11 +279,30 @@ def _condensed(refused: dict[str, list[tuple[str, str]]], few: int = 3) -> list[
     return out
 
 
+def _heard_peaks(scene: Any, strip: Any, peaks: Any, summed: Any) -> tuple[Any, bool]:
+    """The loudest sample per window as it plays (#748): the loudest channel, but a sound with Mono on plays the channels
+    added (on stereo outputs by 3 dB less than the sum), and a scene that mixes down to mono plays them added.
+    *summed*: the largest sample of the added channels per window (None for a mono file).  ``(peaks, whether used)``."""
+    if not summed or not peaks:
+        return peaks, False
+    mono_out = getattr(getattr(getattr(scene, "render", None), "ffmpeg", None), "audio_channels", "") == "MONO"
+    if mono_out:
+        factor = 1.0
+    elif getattr(getattr(strip, "sound", None), "use_mono", False) is True:
+        factor = math.sqrt(0.5)
+    else:
+        return peaks, False
+    return [max(a, b * factor) for a, b in zip(peaks, summed)], True
+
+
 def prepare(scene: Any, sounds: list, context: Any = None, report_progress: bool = True, sentences: list | None = None,
-            media_key: Callable[[Any], str] | None = None, channels: Any = None) -> Prepared:
+            media_key: Callable[[Any], str] | None = None, channels: Any = None,
+            limit: tuple[int, int] | None = None) -> Prepared:
     """Read what Level Voice needs for the sound strips *sounds*: the strips it can level, each with its envelope, its
     peaks, its sentences (the transcript's, else phrases found in the sound) and the volume it plays at; the strips it
-    leaves alone and why; notes.  *sentences*: the edit's sentences (read from the scene reader when None)."""
+    leaves alone and why; notes.  *sentences*: the edit's sentences (read from the scene reader when None).  *limit*
+    (#750): ``(first, end)`` frames, Scene Frame Range: only that part of each sound is read and levelled, and the
+    levelling leaves the volume before and after it as it was (:func:`apply`)."""
     refused: dict[str, list[tuple[str, str]]] = {}
     notes: list[str] = []
     todo, kinds = [], {}
@@ -246,7 +317,7 @@ def prepare(scene: Any, sounds: list, context: Any = None, report_progress: bool
     if not todo:
         return Prepared([], skipped, notes)
     infos, problems, _blocked = seq._analyse(  # pylint: disable=protected-access
-        scene, todo, context, report_progress, peaks=True, label="Level Voice")
+        scene, todo, context, report_progress, peaks=True, label="Level Voice", **({} if limit is None else {"limit": limit}))
     for text in problems:
         if seq._UNREAD_MARK not in text:  # pylint: disable=protected-access
             notes.append(text)
@@ -274,7 +345,13 @@ def prepare(scene: Any, sounds: list, context: Any = None, report_progress: bool
             notes.append("{:d} stretch{:s} of the sound of “{:s}” could not be read: no change there".format(
                 len(gaps), "" if len(gaps) == 1 else "es", strip.name))
         volume = _base_volume(strip, kinds[strip.name])
-        items.append({"strip": strip, "name": strip.name, "env": info["env"], "peaks": info["peaks"],
+        heard, summed = _heard_peaks(scene, strip, info["peaks"], info.get("peaks_sum"))
+        free = info.get("free") or (info["left"], info["right"])
+        items.append({"strip": strip, "name": strip.name, "env": info["env"], "peaks": heard,
+                      "span": (info["left"], info["right"]),
+                      "edges": (info["left"] > free[0] if limit is not None else False,       # the range cut the sound here: the
+                                info["right"] < free[1] if limit is not None else False),    # volume outside it stays as it was
+                      "stereo": bool(info.get("peaks_sum")), "summed": summed,
                       "sentences": mine, "source": source, "gaps": gaps, "frame0": frame0, "fps": fps,
                       "volume": volume, "base_db": 20.0 * math.log10(volume) if volume > 1e-6 else -120.0,
                       "offset_db": -float(info.get("mix_db", 0.0)), "kind": kinds[strip.name]})
@@ -293,13 +370,14 @@ def compute(prepared: Prepared, settings: LevelSettings) -> dict[str, Any]:
         plans.append((item, lp.plan(
             item["sentences"], item["env"], item["peaks"], target_db=settings.target_db, strength=settings.strength,
             max_change_db=settings.max_change_db, gaps=item["gaps"], window_s=seq.WINDOW_S, base_db=item["base_db"],
-            level_offset_db=item["offset_db"], raise_whole=settings.raise_whole)))
+            level_offset_db=item["offset_db"], raise_whole=settings.raise_whole, ceiling_db=-settings.headroom_db)))
     rows = [r for _i, p in plans for r in p.sentences]
     stats = lp.stats_of(rows, settings.target_db, settings.strength)
     stats["keys"] = sum(len(lp.expand_keys(p.keys)) for _i, p in plans)
     stats["dips"] = sum(int(p.stats.get("dips", 0)) for _i, p in plans)
     stats["strips"] = len(plans)
     stats["raise_whole"] = settings.raise_whole
+    stats["headroom"] = settings.headroom_db
     stats["overall_by_strip"] = {i["name"]: round(p.stats.get("overall", 0.0), 2) for i, p in plans}
     stats["overall"] = max(stats["overall_by_strip"].values(), default=0.0)
     phrases = bool(plans) and all(i["source"] == "phrases" for i, _p in plans)
@@ -315,6 +393,11 @@ def remove(scene: Any, strip: Any) -> bool:
     Keys that are not ours (no tag, or changed by hand) stay."""
     kind, _why = state(scene, strip)
     if kind != "ours":
+        if kind in ("free", "edited") and _tag(strip) is not None:
+            try:
+                del strip[TAG]                 # a tag with no keys of ours behind it: take it off, the button goes grey
+            except (KeyError, TypeError, AttributeError):
+                pass
         return False
     tag = _tag(strip) or {}
     bag, fcurve = curve_of(scene, strip)
@@ -345,13 +428,89 @@ def _frames(keys: list[tuple[float, float]], frame0: float, fps: float, volume: 
     return out
 
 
+def _old_points(scene: Any, strip: Any) -> list[tuple[float, float]]:
+    """The ``(frame, volume)`` keys of the strip's volume curve now."""
+    _bag, fcurve = curve_of(scene, strip)
+    if fcurve is None:
+        return []
+    return sorted((float(k.co[0]), float(k.co[1])) for k in fcurve.keyframe_points)
+
+
+def value_at(points: list[tuple[float, float]], frame: float, default: float) -> float:
+    """The volume curve *points* plays at *frame*: linear between keys, held before the first and after the last;
+    *default* without keys."""
+    if not points:
+        return default
+    if frame <= points[0][0]:
+        return points[0][1]
+    for (f0, v0), (f1, v1) in zip(points, points[1:]):
+        if frame <= f1:
+            return v0 if f1 <= f0 else v0 + (v1 - v0) * (frame - f0) / (f1 - f0)
+    return points[-1][1]
+
+
+def _gain_db(value: float, volume: float) -> float:
+    """How far *value* is above the strip's own *volume*, in dB."""
+    return 20.0 * math.log10(max(value, 1e-6) / max(volume, 1e-6))
+
+
+def edge_keys(keys: list[tuple[float, float]], left: float | None, right: float | None, start_db: float = 0.0,
+              end_db: float = 0.0, ramp_db_per_s: float = lp.RAMP_DB_PER_S, min_ramp_s: float = lp.MIN_RAMP_S,
+              offset_s: float = lp.RAMP_OFFSET_S) -> list[tuple[float, float]]:
+    """The curve *keys* (``(second, gain dB)``) of a levelling that only covers part of a sound (Scene Frame Range,
+    #750), tied to what plays outside.  With *left* (the second the range starts at): a key there at *start_db*, held,
+    and then a ramp to the first key's gain that ends :data:`level_plan.RAMP_OFFSET_S` before the first sentence (the
+    ramp between two sentences), or right at the start of the range when the range begins inside the sentence; with
+    *right* the same at the end, back to *end_db*.  A side that is ``None`` is left as it is."""
+    if not keys:
+        return []
+    out = list(keys)
+    if left is not None:
+        g0 = out[0][1]
+        width = max(min_ramp_s, abs(g0 - start_db) / ramp_db_per_s)
+        end = max(left + width, out[0][0] - offset_s)
+        if right is not None:
+            end = min(end, right)
+        begin = max(left, end - width)
+        out = [(left, start_db), (begin, start_db), (end, g0)] + [k for k in out if k[0] > end]
+    if right is not None:
+        g1 = out[-1][1]
+        width = max(min_ramp_s, abs(g1 - end_db) / ramp_db_per_s)
+        begin = max(left if left is not None else 0.0, min(out[-1][0] + offset_s, right - width))
+        end = min(right, begin + width)
+        out = [k for k in out if k[0] < begin] + [(begin, g1), (end, end_db), (right, end_db)]
+    return out
+
+
 def apply(scene: Any, plans: list[tuple[dict, lp.Plan]]) -> dict[str, Any]:
     """Write each plan's keys on its strip (the keys of an earlier levelling go first).  A plan with no keys leaves its
-    strip as it was (an earlier levelling is taken off).  Returns ``{"levelled": [...], "unchanged": [...], "keys"}``."""
+    strip as it was (an earlier levelling is taken off).  Returns ``{"levelled": [...], "unchanged": [...], "keys"}``.
+
+    A plan of Scene Frame Range (``item["edges"]``: the range cut the sound at its start and / or end) keeps what plays
+    outside the range as it was: the keys of an earlier levelling outside it stay, the volume at the range's edges is
+    the one the strip had there, and the curve ramps from it to the first sentence (:func:`edge_keys`)."""
     levelled, unchanged, total = [], [], 0
     for item, plan in plans:
         strip = item["strip"]
-        keys = _frames(plan.keys, item["frame0"], item["fps"], item["volume"])
+        left_cut, right_cut = item.get("edges") or (False, False)
+        old = _old_points(scene, strip) if (left_cut or right_cut) and item.get("kind") == "ours" else []
+        gain_keys = list(plan.keys)
+        frame0, fps, volume = item["frame0"], item["fps"], item["volume"]
+        if (left_cut or right_cut) and old and not gain_keys:
+            gain_keys = [(0.0, 0.0), (max(0.0, (item["span"][1] - frame0) / fps), 0.0)]      # flat at the strip's own volume
+        if (left_cut or right_cut) and gain_keys:
+            lo, hi = item["span"]
+            gain_keys = edge_keys(
+                gain_keys,
+                (lo - frame0) / fps if left_cut else None, (hi - frame0) / fps if right_cut else None,
+                _gain_db(value_at(old, lo, volume), volume) if left_cut else 0.0,
+                _gain_db(value_at(old, hi, volume), volume) if right_cut else 0.0)
+        keys = _frames(gain_keys, frame0, fps, volume)
+        if keys and old:
+            lo_frame, hi_frame = keys[0][0], keys[-1][0]
+            head = [k for k in old if left_cut and k[0] < lo_frame]
+            tail = [k for k in old if right_cut and k[0] > hi_frame]
+            keys = [(round(f, 3), v) for f, v in head] + keys + [(round(f, 3), v) for f, v in tail]
         remove(scene, strip)
         strip.volume = item["volume"]
         if not keys:
@@ -373,7 +532,8 @@ def apply(scene: Any, plans: list[tuple[dict, lp.Plan]]) -> dict[str, Any]:
 
 # -- the one report line ---------------------------------------------------------------------------------
 
-def report_line(applied: dict[str, Any], stats: dict[str, Any], prepared: Prepared) -> str:
+def report_line(applied: dict[str, Any], stats: dict[str, Any], prepared: Prepared,
+                limit: tuple[int, int] | None = None) -> str:
     """What it did, in one line: ``"Levelled “voice”: whole strip +19 dB to Podcast (-16), 312 sentences evened out, ..."``."""
     names = applied["levelled"]
     if not names:
@@ -398,35 +558,49 @@ def report_line(applied: dict[str, Any], stats: dict[str, Any], prepared: Prepar
     if phrases:
         text += "; no transcript: phrases found in the sound"
     if stats["limited_peak"]:
-        text += "; {:d} limited by a peak".format(stats["limited_peak"])
+        text += "; {:d} held back by the headroom ({:g} dB)".format(stats["limited_peak"], round(stats["headroom"], 1))
+    if stats.get("over_headroom"):
+        text += "; {:d} already louder than the headroom, left as they are".format(stats["over_headroom"])
     if stats["at_limit"]:
         text += "; {:d} held at the limit".format(stats["at_limit"])
+    if limit is not None:
+        text += "; only inside frames {:,d} to {:,d}, the volume outside is as it was".format(limit[0], limit[1] - 1)
     return text
 
 
 # -- the agent tool ---------------------------------------------------------------------------------------
 
-def _pick(scene: Any, names: list[str]) -> tuple[list, str]:
-    """The sound strips a call names (a movie brings its sound); none named: the selected ones, else every sound strip."""
+def _pick(scene: Any, names: list[str], choice: str | None = None) -> tuple[list, str, tuple[int, int] | None]:
+    """The sound strips a call names (a movie brings its sound); none named: the selected ones, else every sound strip.
+    *choice* (#750): the Range choice (:mod:`wand.scope`); with it the named strips take the place of the selection and
+    of the whole edit.  Also the frames the levelling keeps to (Scene Frame Range; else ``None``)."""
     editor = scene.sequence_editor
     level, _channels = seq._level(editor)  # pylint: disable=protected-access
     every = list(level)
+    pool = {s.name: s for s in every}
+    missing = [n for n in names if n not in pool]
+    if missing:
+        return [], "No strip named {:s} here".format(", ".join("“{:s}”".format(n) for n in missing)), None
+    if choice is not None:
+        sounds, limit, _chosen = seq.range_sounds(scene, choice, [pool[n] for n in names] if names else None)
+        return sounds, "", limit
     if names:
-        pool = {s.name: s for s in every}
-        missing = [n for n in names if n not in pool]
-        if missing:
-            return [], "No strip named {:s} here".format(", ".join("“{:s}”".format(n) for n in missing))
-        return seq._listen(every, [pool[n] for n in names]), ""  # pylint: disable=protected-access
+        return seq._listen(every, [pool[n] for n in names]), "", None  # pylint: disable=protected-access
     chosen = [s for s in every if s.select]
     if chosen:
-        return seq._listen(every, chosen), ""  # pylint: disable=protected-access
-    return sorted((s for s in every if s.type == "SOUND"), key=seq._left), ""  # pylint: disable=protected-access
+        return seq._listen(every, chosen), "", None  # pylint: disable=protected-access
+    return sorted((s for s in every if s.type == "SOUND"), key=seq._left), "", None  # pylint: disable=protected-access
 
 
 def tool_level_voice(strips: Any = None, target: Any = "podcast", strength: float = 100.0,
                      max_change: float = lp.MAX_CHANGE_DB, raise_to_target: bool = True,
-                     action: str = "level") -> dict[str, Any]:
-    """``level_voice`` (MCP): the wand's work without a UI, one undo step."""
+                     action: str = "level", headroom_db: Any = lp.DEFAULT_HEADROOM_DB,
+                     scope: Any = None) -> dict[str, Any]:
+    """``level_voice`` (MCP): the wand's work without a UI, one undo step.  *scope* (#750): ``selected``, ``scene_range`` or
+    ``whole_edit`` (:mod:`wand.scope`); left out: the named strips, else the selected ones, else every sound strip."""
+    choice, problem = _scope.choice_for_tool(scope)
+    if problem:
+        return {"status": "error", "message": problem}
     act = str(action or "level").strip().lower()
     if act not in _ACTIONS:
         return {"status": "error", "message": "action is \"level\" or \"remove\""}
@@ -437,11 +611,12 @@ def tool_level_voice(strips: Any = None, target: Any = "podcast", strength: floa
     editor = scene.sequence_editor if scene is not None else None
     if editor is None:
         return {"status": "error", "message": "The Sequencer's scene has no strips"}
-    sounds, problem = _pick(scene, names)
+    sounds, problem, limit = _pick(scene, names, choice)
     if problem:
         return {"status": "error", "message": problem}
     if not sounds:
-        return {"status": "error", "message": "No sound strip to level: name one, or select it"}
+        return {"status": "error", "message": ("No sound strip plays inside the scene's frame range" if limit is not None else
+                                               "No sound strip to level: name one, or select it")}
     if act == "remove":
         done = [s.name for s in sounds if remove(scene, s)]
         if done:
@@ -457,28 +632,34 @@ def tool_level_voice(strips: Any = None, target: Any = "podcast", strength: floa
             value = float(target)
         strength = float(strength)
         max_change = float(max_change)
+        headroom = lp.DEFAULT_HEADROOM_DB if headroom_db is None else float(headroom_db)
     except (TypeError, ValueError):
-        return {"status": "error", "message": "target is {:s} or a number of dB (-30 to -6); strength and max_change are "
-                                              "numbers".format(", ".join("{:s}".format(lp.target_label(t[2])) for t in lp.TARGETS))}
+        return {"status": "error", "message": "target is {:s} or a number of dB (-30 to -6); strength, max_change and "
+                                              "headroom_db are numbers".format(", ".join("{:s}".format(lp.target_label(t[2])) for t in lp.TARGETS))}
     if not -30.0 <= value <= -6.0 or not 0.0 <= strength <= 100.0 or not 0.0 <= max_change <= 30.0:
         return {"status": "error", "message": "target is -30 to -6 dB, strength 0 to 100 (%), max_change 0 to 30 (dB)"}
-    prepared = prepare(scene, sounds, bpy.context, False, channels=seq._level(editor)[1])  # pylint: disable=protected-access
+    if not lp.MIN_HEADROOM_DB <= headroom <= lp.MAX_HEADROOM_DB:
+        return {"status": "error", "message": "headroom_db is {:g} to {:g} (dB under full scale)".format(
+            lp.MIN_HEADROOM_DB, lp.MAX_HEADROOM_DB)}
+    prepared = prepare(scene, sounds, bpy.context, False, channels=seq._level(editor)[1], limit=limit)  # pylint: disable=protected-access
     if not prepared.items:
         return {"status": "refused", "refused": [{"strip": n, "reason": r} for n, r in prepared.skipped],
                 "message": prepared.skipped[0][1] if prepared.skipped else "Nothing could be read",
                 "problems": prepared.notes}
-    computed = compute(prepared, LevelSettings(value, strength / 100.0, max_change, bool(raise_to_target)))
+    computed = compute(prepared, LevelSettings(value, strength / 100.0, max_change, bool(raise_to_target), headroom))
     applied = apply(scene, computed["plans"])
     if applied["levelled"] or applied["unchanged"]:
         seq._push_undo("Level Voice")  # pylint: disable=protected-access
     st = computed["stats"]
-    return {"status": "ok", "message": report_line(applied, st, prepared), "levelled": applied["levelled"],
+    return {"status": "ok", "message": report_line(applied, st, prepared, limit), "levelled": applied["levelled"],
             "unchanged": applied["unchanged"], "keys": applied["keys"], "sentences": st["sentences"],
             "target": value, "strength": strength, "max_change": max_change, "raise_to_target": bool(raise_to_target),
+            "headroom_db": headroom,
             "overall_gain_db": st["overall_by_strip"],
             "loudness_before": {k: round(st["before"][k], 1) for k in ("min", "p10", "median", "p90", "max")},
             "loudness_planned": {k: round(st["after"][k], 1) for k in ("min", "p10", "median", "p90", "max")},
             "held_at_limit": st["at_limit"], "limited_by_peak": st["limited_peak"], "dips": st["dips"],
+            "over_headroom": st.get("over_headroom", 0),
             "preview": computed["lines"],
             "source": ("phrases" if all(i["source"] == "phrases" for i in prepared.items) else "transcript"),
             "refused": [{"strip": n, "reason": r} for n, r in prepared.skipped], "problems": prepared.notes,

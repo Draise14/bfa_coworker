@@ -22,6 +22,8 @@ zoom is 1.5 or 2 over what just covers the frame.
   at the ends).  The strip carries ``coworker_punch_in`` so Reframe's nudges leave it alone and Reset Framing takes
   every key and the tag away.
 
+On a part of a split (#741) the same preset is applied inside that part, in Frame Inside's terms (static only: no Punch In).
+
 Reframe's Follow Subject keys the same strip (its pan); a strip that is followed is not zoomed (Reset Framing
 first), and one that is zoomed is not followed.
 """
@@ -33,6 +35,13 @@ __all__ = (
     "BFACW_OT_reframe_zoom_to",
     "REGIONS",
     "ZOOMS",
+    "buttons",
+    "dialog_button",
+    "draw_column",
+    "draw_toolshelf_entries",
+    "region_buttons",
+    "zoom_label",
+    "preset_rows",
     "punch_frames",
     "redo_punch",
     "region_id",
@@ -106,8 +115,6 @@ def _error(message: str) -> Exception:
 def _plain_ready(scene: Any, strip: Any) -> None:
     """Give *strip* the plain Centre Crop framing Zoom To works on, or say why it cannot."""
     from . import reframe
-    if _layouts.is_split_part(strip):
-        raise _error("'{:s}' is part of a split: use the Reframe layouts (Strip > Reframe Layout) to change it.".format(strip.name))
     if strip.type not in reframe.STRIP_TYPES:
         raise _error("'{:s}' is not a movie, image or scene strip.".format(strip.name))
     if reframe.find_modifier(strip) is not None and not reframe.to_plain(scene, strip):
@@ -116,7 +123,26 @@ def _plain_ready(scene: Any, strip: Any) -> None:
     if reframe.plain_marker(strip) is None:
         reframe.reframe_strip(scene, strip, "CROP")
     if reframe.plain_keyed(scene, strip) and strip.get(rp.PUNCH) is None:
-        raise _error("'{:s}' follows a subject (its pan is keyed): Reset Framing first, then zoom.".format(strip.name))
+        raise _error("'{:s}' has framing keys (Follow Subject, Auto Keying): Reset Framing first, then zoom."
+                     .format(strip.name))
+
+
+def _zoom_part(scene: Any, strip: Any, region: str, zoom: float, punch_in: bool) -> str:
+    """Zoom To inside *strip*, a part of a split (#741): the region at *zoom* in Frame Inside's terms (the same units as the
+    preset's offsets), the part's own framing and keys replaced; the other part is untouched."""
+    from .wand import reframe_inside as ri
+    if punch_in:
+        raise _error("'{:s}' is part of a split: Punch In is not available inside a part. Zoom To without it, or key Frame "
+                     "Inside at two frames.".format(strip.name))
+    if zoom > ri.MAX_ZOOM:
+        raise _error("Inside a part of a split the zoom goes up to {:g}.".format(ri.MAX_ZOOM))
+    from . import reframe_layouts
+    ox, oy = _OFFSETS[region]
+    out = _layouts.zoom_inside(scene, [strip], [strip.name], reframe_layouts.BlenderBackend(scene), ox, oy, zoom)
+    if out["status"] != "ok":
+        reason = out["skipped"][0]["reason"] if out.get("skipped") else out["message"]
+        raise _error("'{:s}' {:s}".format(strip.name, reason))
+    return "zoomed"
 
 
 def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bool = False,
@@ -130,6 +156,8 @@ def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bo
     zoom = float(zoom)
     if not 1.0 < zoom <= 10.0:
         raise _error("The zoom is more than 1 and up to 10 (1.5 and 2 are the presets).")
+    if _layouts.is_split_part(strip):
+        return _zoom_part(scene, strip, region, zoom, punch_in)
     frames = None
     if punch_in:
         fps = float(scene.render.fps) / (float(scene.render.fps_base) or 1.0)
@@ -180,11 +208,13 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
                 ease_s: float = DEFAULT_EASE_S) -> dict[str, Any]:
     """:func:`zoom_to` for each of *strips*: ``{"done": [names], "skipped": [{strip, reason}], "message": text}``."""
     from .reframe import ReframeError
-    done, skipped = [], []
+    done, skipped, parts = [], [], []
     for strip in strips:
         try:
             zoom_to(scene, strip, region, zoom, punch_in, ease_s)
             done.append(strip.name)
+            if _layouts.is_split_part(strip):
+                parts.append(_layouts.part_label(strip))
         except ReframeError as ex:
             skipped.append({"strip": strip.name, "reason": str(ex)})
     label = next((r[1] for r in REGIONS if r[0] == region), region)
@@ -192,6 +222,8 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
     if done:
         message = "Zoomed {:d} strip{:s} to {:s} at {:g}x{:s}".format(
             len(done), "" if len(done) == 1 else "s", label, float(zoom), " as a punch-in (eases in, holds, eases out)" if punch_in else "")
+        if parts:
+            message += " (inside the " + ", ".join(parts) + ")"
     if skipped:
         message += ("; " if message else "") + "left alone: " + "; ".join(s["reason"] for s in skipped[:3])
     return {"done": done, "skipped": skipped, "message": message or "Nothing to zoom"}
@@ -209,6 +241,18 @@ class BFACW_OT_reframe_zoom_to(Operator):
     bl_label = "Zoom To"
     bl_description = agent_line(__doc__)
     bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def description(cls, _context: Any, properties: Any) -> str:
+        """The tooltip names the region and the zoom of the button (#742): "Zoom to the top left corner of the picture, 2x"."""
+        if getattr(properties, "dialog", False):
+            return agent_line("Zoom To with its options: the region, the zoom, and a punch-in that eases in and out")
+        region = next((r for r in REGIONS if r[0] == getattr(properties, "region", "")), None)
+        zoom = next((z for z in ZOOMS if z[0] == getattr(properties, "zoom", "")), None)
+        if region is None or zoom is None:
+            return cls.__doc__ or ""
+        where = "the centre" if region[0] == "CENTER" else "the {:s} corner".format(region[1].lower())
+        return agent_line("Zoom to {:s} of the picture, {:s}".format(where, zoom[1]))
 
     region: EnumProperty(name="Region", items=_items(REGIONS), default="CENTER")  # type: ignore[valid-type]
     zoom: EnumProperty(name="Zoom", items=_items(ZOOMS), default="2.0")  # type: ignore[valid-type]
@@ -252,9 +296,106 @@ class BFACW_OT_reframe_zoom_to(Operator):
         if not strips:
             self.report({'WARNING'}, "Select movie, image or scene strips to zoom.")
             return {'CANCELLED'}
+        active = getattr(getattr(editor, "active_strip", None), "name", None)
+        names, _refused = _layouts.pick_parts(editor.strips_all, [s.name for s in strips], active)   # one part of a split (#741)
+        strips = [s for s in strips if s.name in names]
         out = zoom_strips(scene, strips, self.region, float(self.zoom), self.punch_in, self.ease)
         self.report({'INFO'} if out["done"] else {'WARNING'}, out["message"])
         return {'FINISHED'} if out["done"] else {'CANCELLED'}
+
+
+DIALOG_LABEL, DIALOG_ICON = "Zoom To...", "KEYFRAME_HLT"
+# The regions in the order of the frame (top row, middle, bottom row), the same in the submenu and the panels; each has
+# its own full-colour icon (Coworker's, ``_misc/build_reframe_icons.py``), so the narrow, icons-only toolshelf can be read.
+PANEL_ORDER = ("TOP_LEFT", "TOP_RIGHT", "CENTER", "BOTTOM_LEFT", "BOTTOM_RIGHT")
+REGION_ICONS = {"TOP_LEFT": "reframe_zoom_top_left", "TOP_RIGHT": "reframe_zoom_top_right",
+                "CENTER": "reframe_zoom_center", "BOTTOM_LEFT": "reframe_zoom_bottom_left",
+                "BOTTOM_RIGHT": "reframe_zoom_bottom_right"}
+
+
+def _region(region_id: str) -> tuple:
+    return next(r for r in REGIONS if r[0] == region_id)
+
+
+def preset_rows() -> list[tuple | None]:
+    """The presets of Zoom To, once, for the submenu (#742): ``(label, region, zoom, Blender icon, Coworker icon)`` per
+    preset in the frame's order, ``None`` between the zoom blocks, and the dialog (``region`` and ``zoom`` ``""``) last."""
+    out: list[tuple | None] = []
+    for z_id, z_label, _tip, _icon in ZOOMS:
+        for r_id in PANEL_ORDER:
+            _r, r_label, _t, r_icon = _region(r_id)
+            out.append(("{:s} {:s}".format(r_label, z_label), r_id, z_id, r_icon, REGION_ICONS[r_id]))
+        out.append(None)
+    out.append((DIALOG_LABEL, "", "", DIALOG_ICON, ""))
+    return out
+
+
+class ZoomButton:
+    """One preset as an entry for Bforartists' ``draw_entries`` (icon only when the toolshelf is narrow) and for a plain
+    layout: its own colour icon (Coworker's PNG, else the Blender fallback)."""
+
+    __slots__ = ("label", "region", "zoom", "icon", "png", "poll")
+
+    def __init__(self, label: str, region: str, zoom: str, icon_name: str, png: str = ""):
+        self.label, self.region, self.zoom, self.icon, self.png, self.poll = label, region, zoom, icon_name, png, True
+
+    def draw(self, layout: Any, *, as_icon: bool) -> None:
+        from .wand import icons as wand_icons
+        value = wand_icons.icon_id(self.png) if self.png else 0
+        text = "" if as_icon else self.label
+        if value:
+            op = layout.operator("bfacw.reframe_zoom_to", text=text, icon_value=value)
+        else:
+            op = layout.operator("bfacw.reframe_zoom_to", text=text, icon=icon(self.icon))
+        if self.region:
+            op.region, op.zoom, op.punch_in = self.region, self.zoom, False
+        else:
+            op.dialog = True
+
+
+def buttons() -> list[ZoomButton | None]:
+    """The presets as buttons for the submenu, ``None`` between the zoom blocks."""
+    return [None if row is None else ZoomButton(*row) for row in preset_rows()]
+
+
+def zoom_label(zoom_id: str) -> str:
+    """The title of a zoom's sub-panel: "2x", "1.5x"."""
+    return next(z[1] for z in ZOOMS if z[0] == zoom_id)
+
+
+def region_buttons(zoom_id: str) -> list[ZoomButton]:
+    """One sub-panel's entries: the five regions of a zoom, in the frame's order, as standard responsive toolshelf entries."""
+    return [ZoomButton(_region(r)[1], r, zoom_id, _region(r)[3], REGION_ICONS[r]) for r in PANEL_ORDER]
+
+
+def dialog_button() -> ZoomButton:
+    return ZoomButton(DIALOG_LABEL, "", "", DIALOG_ICON)
+
+
+def draw_toolshelf_entries(layout: Any, context: Any, entries: list, tools: Any = None) -> None:
+    """Bforartists' own grid for *entries*: icons in 1 to 3 columns when narrow, full-width buttons with names at four (the
+    pattern of its UV toolshelf panels); a plain column where the helper is not there."""
+    if tools is None:
+        try:
+            from bl_ui import space_toolsystem_common as tools  # pylint: disable=import-error
+        except ImportError:
+            tools = None
+    draw = getattr(tools, "draw_entries", None)
+    if draw is not None:
+        try:
+            draw(layout, context, entries)
+            return
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    draw_column(layout, entries)
+
+
+def draw_column(layout: Any, entries: list) -> None:
+    """*entries* as full-width buttons with names (the sidebar, and the fallback)."""
+    col = layout.column(align=True)
+    col.scale_y = 1.4
+    for entry in entries:
+        entry.draw(col, as_icon=False)
 
 
 class BFACW_MT_reframe_zoom_to(Menu):
@@ -263,14 +404,12 @@ class BFACW_MT_reframe_zoom_to(Menu):
 
     def draw(self, _context: Any) -> None:
         layout = self.layout
-        layout.operator_context = 'EXEC_DEFAULT'
-        for z_id, z_label, _tip, _icon in ZOOMS:
-            for r_id, r_label, _t, r_icon in REGIONS:
-                op = layout.operator("bfacw.reframe_zoom_to", text="{:s} {:s}".format(r_label, z_label), icon=icon(r_icon))
-                op.region, op.zoom, op.punch_in = r_id, z_id, False
-            layout.separator()
-        layout.operator_context = 'INVOKE_DEFAULT'
-        layout.operator("bfacw.reframe_zoom_to", text="Zoom To...", icon=icon('KEYFRAME_HLT')).dialog = True
+        for button in buttons():
+            if button is None:
+                layout.separator()
+                continue
+            layout.operator_context = 'INVOKE_DEFAULT' if not button.region else 'EXEC_DEFAULT'
+            button.draw(layout, as_icon=False)
 
 
 _CLASSES = (BFACW_OT_reframe_zoom_to, BFACW_MT_reframe_zoom_to)

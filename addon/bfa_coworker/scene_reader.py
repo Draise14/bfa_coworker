@@ -105,6 +105,7 @@ def _place(source: dict, pieces: list[dict], fps: float, frame_start: int) -> li
             "frame": int(o["frame"]),
             "end_frame": max(float(o["frame"]), min(float(o["end_frame"]), float(piece["right"]))),
             "media": source.get("key", ""), "i": int(o["i"]), "piece": piece["name"],
+            "rev": int(source.get("revision", 0) or 0),
             "speaker": str(piece.get("speaker") or ""),
             "p": float(p) if isinstance(p, (int, float)) and not isinstance(p, bool) else None,
         })
@@ -266,8 +267,8 @@ def _sentences(merged: list[dict], fps: float, frame_start: int) -> list[dict[st
             "number": bool(_NUMBER.search(text)),
             "speaker": speaker,
             "speaker_change": bool(prev and speaker and prev["speaker"] and speaker != prev["speaker"]),
-            "first": {"media": first["media"], "i": first["i"]},
-            "last": {"media": last["media"], "i": last["i"]},
+            "first": dict({"media": first["media"], "i": first["i"]}, **({"rev": first["rev"]} if first.get("rev") else {})),
+            "last": dict({"media": last["media"], "i": last["i"]}, **({"rev": last["rev"]} if last.get("rev") else {})),
             "media": sorted({o["media"] for o in part}),
         })
         prev = out[-1]
@@ -280,7 +281,7 @@ def _frames(piece: dict) -> int:
     return max(0, int(piece["right"]) - int(piece["left"]))
 
 
-def read_scene(sources: Iterable[dict], fps: float, frame_start: int = 1) -> dict[str, Any]:
+def read_scene(sources: Iterable[dict], fps: float, frame_start: int = 1, what: str = "Highlights") -> dict[str, Any]:
     """The edit as numbered sentences: ``{"sentences", "report"}`` (see the module's text)."""
     fps = _fps(fps)
     sources = list(sources)
@@ -301,7 +302,7 @@ def read_scene(sources: Iterable[dict], fps: float, frame_start: int = 1) -> dic
                 if reason:
                     unsupported += _frames(piece)
                     bucket = skipped[reason]
-                elif src.get("words") is None:
+                elif src.get("words") is None or piece.get("uncovered"):
                     bucket = skipped["no_transcript"]
                 else:
                     use.append(piece)
@@ -333,28 +334,61 @@ def read_scene(sources: Iterable[dict], fps: float, frame_start: int = 1) -> dic
         "unsupported_seconds": round(unsupported / fps, 1),
         "duplicates": dropped,
     }
-    report["messages"] = _messages(report, fps)
+    report["messages"] = _messages(report, fps, what)
     return {"sentences": sentences, "report": report}
+
+
+def _clock(seconds: float) -> str:
+    s = int(max(0, round(seconds)))
+    h, rest = divmod(s, 3600)
+    m, sec = divmod(rest, 60)
+    return "{:d}:{:02d}:{:02d}".format(h, m, sec) if h else "{:d}:{:02d}".format(m, sec)
+
+
+def not_transcribed_line(entry: dict, fps: float, what: str = "Highlights") -> str:
+    """The one sentence every feature that reads the whole edit says about strips whose part of their file is not
+    transcribed (#739): which strips (two by name, then "and N more"), how long, what is lost, what to do.
+    *entry*: ``{"strips", "frames", "names"}`` (the report's ``skipped["no_transcript"]``).  ``""`` when none."""
+    names = [str(n) for n in entry.get("names") or []]
+    if not names:
+        return ""
+    shown = ", ".join("'{:s}'".format(n) for n in names[:2])
+    more = " (and {:d} more)".format(len(names) - 2) if len(names) > 2 else ""
+    return ("Not transcribed: {:s}{:s}, {:s} of the edit. {:s} there are not found. Select them and run Auto Captions "
+            "or Edit by Transcript first.").format(shown, more, _clock(float(entry.get("frames", 0)) / _fps(fps)), what)
+
+
+def untranscribed_entry(sources: Iterable[dict]) -> dict[str, Any]:
+    """What :func:`read_scene` would report as ``skipped["no_transcript"]`` for *sources*, without reading the words."""
+    entry: dict[str, Any] = {"strips": 0, "frames": 0, "names": []}
+    for src in sources:
+        for piece in src.get("pieces") or []:
+            if piece.get("skip") in ("muted", "retimed", "meta"):
+                continue
+            if src.get("words") is None or piece.get("uncovered"):
+                entry["strips"] += 1
+                entry["frames"] += _frames(piece)
+                entry["names"].append(piece["name"])
+    return entry
 
 
 def _plural(n: int, one: str, many: str = "") -> str:
     return "{:d} {:s}".format(n, one if n == 1 else (many or one + "s"))
 
 
-def _messages(report: dict, fps: float) -> list[str]:
+def _messages(report: dict, fps: float, what: str = "Highlights") -> list[str]:
     out: list[str] = []
     sk = report["skipped"]
-    for key, what in (("retimed", "changed in speed"), ("meta", "inside meta strips")):
+    for key, why in (("retimed", "changed in speed"), ("meta", "inside meta strips")):
         if key in sk:
             out.append("Skipped {:s} {:s}: {:.0f} s of sound, in this version.".format(
-                _plural(sk[key]["strips"], "strip"), what, sk[key]["frames"] / fps))
+                _plural(sk[key]["strips"], "strip"), why, sk[key]["frames"] / fps))
     if "retimed" in sk or "meta" in sk:
         out.append("Together that is {:.0f}% of the edit's sound.".format(100.0 * report["unsupported_share"]))
     if "muted" in sk:
         out.append("Skipped {:s} (muted).".format(_plural(sk["muted"]["strips"], "strip")))
     if "no_transcript" in sk:
-        out.append("{:s} without a transcript ({:.0f} s): transcribe them first.".format(
-            _plural(sk["no_transcript"]["strips"], "strip"), sk["no_transcript"]["frames"] / fps))
+        out.append(not_transcribed_line(sk["no_transcript"], fps, what))
     for d in report["duplicates"][:MAX_DUPLICATE_LINES]:
         out.append("The same speech was on “{:s}” and “{:s}”: kept “{:s}” (higher word confidence), "
                    "left out {:s}.".format(d["kept"], d["dropped"], d["kept"], _plural(d["words"], "word")))

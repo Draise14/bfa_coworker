@@ -88,6 +88,7 @@ EXPECTED_TOOLS = [
 "            word_easing: The same for each word's motion (word_animation POP, SCALE, RISE, FADE_IN).\n"
 "            speed: How long the ways in and out take: FAST, NORMAL (the default) or SLOW; never more\n"
 "                than a third of a caption in, a quarter out.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
 "\n"
 "        Returns:\n"
 "            ``lines_created``, ``channel``, ``first_frame`` / ``last_frame``, the style,\n"
@@ -343,6 +344,11 @@ EXPECTED_TOOLS = [
                     ],
                     "default": None,
                     "title": "Speed"
+                },
+                "scope": {
+                    "default": "",
+                    "title": "Scope",
+                    "type": "string"
                 }
             },
             "title": "add_captionsArguments",
@@ -2019,6 +2025,8 @@ EXPECTED_TOOLS = [
 "            max_change: Most a sentence moves around the strip's level (dB, 0..30).\n"
 "            raise_to_target: False: no whole-strip gain, only the sentences evened out.\n"
 "            action: ``\"level\"`` or ``\"remove\"``.\n"
+"            headroom_db: No sound is raised past this far under full scale (0.5..12; 3 or 6 for more room).\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
         "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,\n"
@@ -2072,6 +2080,16 @@ EXPECTED_TOOLS = [
                 "action": {
                     "default": "level",
                     "title": "Action",
+                    "type": "string"
+                },
+                "headroom_db": {
+                    "default": 1.0,
+                    "title": "Headroom Db",
+                    "type": "number"
+                },
+                "scope": {
+                    "default": "",
+                    "title": "Scope",
                     "type": "string"
                 }
             },
@@ -2694,8 +2712,8 @@ EXPECTED_TOOLS = [
 "                part that already has keys is keyed by any pan or zoom you set.\n"
 "            zoom_to: Zoom each strip into a region of its picture (Zoom To), after the layout: ``centre``,\n"
 "                ``top_left``, ``top_right``, ``bottom_left`` or ``bottom_right``, by the factor ``zoom``. The shot\n"
-"                stays covered (no black edges). Empty: no zoom. Reset Framing undoes it. A split's parts and strips\n"
-"                that follow a subject are skipped (``skipped`` says why). Cannot be combined with ``pan_x``,\n"
+"                stays covered (no black edges). Empty: no zoom. Reset Framing undoes it. On a split's part it zooms\n"
+"                inside that part (no ``punch_in``); strips that follow a subject are skipped (``skipped`` says why). Cannot be combined with ``pan_x``,\n"
 "                ``pan_y`` or ``key`` (those frame the picture inside a split's part): the call is refused.\n"
 "            punch_in: With ``zoom_to``: key the zoom over each strip's range instead of setting it: it eases in,\n"
 "                holds and eases out to the framing the strip had (for tutorials).\n"
@@ -2902,6 +2920,7 @@ EXPECTED_TOOLS = [
 "                (and the preview range).\n"
 "            mode: ``\"cut\"`` (default: the quiet parts go) or ``\"speed_up\"`` (they play faster; the gaps always close).\n"
 "            speed: With ``speed_up``: 2, 4 or 8 times as fast.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
 "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``cuts``, ``seconds_removed``,\n"
@@ -2967,6 +2986,11 @@ EXPECTED_TOOLS = [
                     "default": 4.0,
                     "title": "Speed",
                     "type": "number"
+                },
+                "scope": {
+                    "default": "",
+                    "title": "Scope",
+                    "type": "string"
                 }
             },
             "title": "remove_silencesArguments",

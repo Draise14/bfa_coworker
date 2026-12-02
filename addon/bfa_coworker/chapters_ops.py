@@ -4,8 +4,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Make Chapters (#542), the Blender side: the **Make Chapters...** wand (the Sequencer's Video panel and Strip
-menu, the Transcript panel), its dialog, the search on a worker thread, and what it writes: timeline markers
+Make Chapters (#542), the Blender side: the **Make Chapters...** wand (the header's Marker menu and the Marker
+tabs, the Transcript panel), its dialog, the search on a worker thread, and what it writes: timeline markers
 (``CH1: Title``) and a text data-block with the list in the ``0:00 Title`` form video sites accept.  The checks and
 the texts are ``chapters.py`` (bpy-free).
 
@@ -41,6 +41,7 @@ from bpy.props import BoolProperty, FloatProperty, IntProperty  # pylint: disabl
 from bpy.types import Operator  # pylint: disable=import-error
 
 from . import chapters as ch
+from . import helper_llm
 from . import scene_reader_ops
 from .shared import icon as safe_icon
 from .wand_progress import WandProgress
@@ -176,7 +177,7 @@ def finish() -> tuple[set[str], str]:
         _PROGRESS.finish("stopped after {elapsed}: no answer")
     else:
         out = box["result"]
-        notes = " ".join(out["report"].get("messages") or [])
+        notes = " ".join(list(out["report"].get("messages") or []) + list(box.get("notes") or []))
         if out["chapters"]:
             info = apply(scene, out["chapters"], fps)
             _wand._push_undo("Make Chapters")      # pylint: disable=protected-access
@@ -214,6 +215,7 @@ def _work(box: dict[str, Any], asker: Any, opts: dict[str, Any], stop: Any, job_
         if _JOB["id"] == job_id:           # a worker from a job that was reset must not write into the next one
             _JOB["progress"] = str(text)
             _PROGRESS.step(str(text))
+    helper_llm.bind_job(stop.is_set, progress)      # #757: Esc ends the start of the helper model; its line is shown
     try:
         box["result"] = ch.find_chapters(
             box["sentences"], opts["fps"], opts["frame_start"], opts["end_frame"], asker, count=opts["count"],
@@ -231,11 +233,11 @@ def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
     if len(ed.meta_stack):
         return "Leave the meta strip first (Tab): the edit is read from its top level"
     try:
-        got = scene_reader_ops.read(scene, scene_reader_ops.context_tokens())
+        got = scene_reader_ops.read(scene, scene_reader_ops.context_tokens(), "Chapters")
     except Exception as ex:  # pylint: disable=broad-exception-caught
         return "Couldn't read the edit: {!s}".format(ex)
     if not got["sentences"]:
-        return ("No speech to make chapters from. Make a transcript first (Edit Transcript or Auto Captions). "
+        return ("No speech to make chapters from. Make a transcript first (Edit by Transcript or Auto Captions). "
                 + " ".join(got["report"]["messages"])).strip()
     from . import ask_json
     if asker is None:
@@ -243,7 +245,8 @@ def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
             asker = ask_json.resolve_asker("Make Chapters")
         except ask_json.Unavailable as ex:
             return str(ex)
-    box: dict[str, Any] = {"sentences": got["sentences"]}
+    box: dict[str, Any] = {"sentences": got["sentences"],
+                           "notes": [m for m in got["report"]["messages"] if m.startswith("Not transcribed")]}
     opts = {"fps": _wand._fps(scene), "frame_start": int(scene.frame_start),       # pylint: disable=protected-access
             "end_frame": int(scene.frame_end) + 1, "count": int(count), "min_seconds": float(min_seconds),
             "context": scene_reader_ops.context_tokens()}
@@ -267,7 +270,7 @@ def _wrapped(layout: Any, text: str, width: int) -> None:
 
 def _engine() -> tuple[str, str]:
     from .highlight_picks_ops import _engine as engine
-    text, kind = engine()
+    text, kind = engine("Make Chapters")
     return text.replace("Find Highlights", "Make Chapters").replace("The search needs", "Making chapters needs"), kind
 
 
@@ -297,6 +300,9 @@ def _auto_text(scene: Any) -> str:
 
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The dialog: options in boxes with a header each, then where the transcript text goes, then what removes."""
+    text = scene_reader_ops.not_transcribed_text(_seq.sequencer_scene(bpy.context) or bpy.context.scene, "Chapters")
+    if text:
+        _wrapped(layout, text, 56, "ERROR")
     box = layout.box()
     box.label(text="Count: about how many chapters", icon=safe_icon("SORTSIZE"))
     box.prop(op, "count_auto")
@@ -310,8 +316,9 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box.prop(op, "min_seconds")
     text, kind = _engine()
     box = layout.box()
-    box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind == "local" else "WORLD"))
+    box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind in ("local", "none") else "WORLD"))
     _wrapped(box, text, 56)
+    helper_llm.draw_line(box, purpose="Make Chapters")                         # #757: what will happen with the Local model
     if load(_seq.sequencer_scene(bpy.context) or bpy.context.scene)["markers"]:
         layout.separator()
         layout.operator("bfacw.chapters_remove", icon=safe_icon("X"))

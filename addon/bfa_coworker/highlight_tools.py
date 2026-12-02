@@ -54,7 +54,7 @@ def _scene() -> Any:
 
 def _running_message() -> str:
     return ("A highlights search is running (get_job_status shows it). Wait for it to end, or ask the user to press "
-            "Stop in the Highlights panel.") if ops._JOB["running"] else ""     # pylint: disable=protected-access
+            "Stop in the Marker menu.") if ops._JOB["running"] else ""     # pylint: disable=protected-access
 
 
 def _error(message: str, **more: Any) -> dict[str, Any]:
@@ -205,7 +205,8 @@ def tool_propose_highlights(picks: Any = None, kind: str = "auto", max_seconds: 
     ops._redraw()      # pylint: disable=protected-access
     return {"status": "ok", "added": len(stored), "refused": refused, "version": now, "picks": _store_rows(scene, store),
             "message": "{:d} pick{:s} added to the list{:s}.".format(
-                len(stored), "" if len(stored) == 1 else "s", ", {:d} refused (see refused)".format(len(refused)) if refused else ""),
+                len(stored), "" if len(stored) == 1 else "s", ", {:d} refused (see refused)".format(len(refused)) if refused else "")
+            + "".join(" " + m for m in got["report"]["messages"] if m.startswith("Not transcribed")),
             "next": "make_short(pick) builds one as its own scene; nothing is built until then."}
 
 

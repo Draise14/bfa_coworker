@@ -7,9 +7,9 @@ The geometry of Reframe's layouts (#606).  Free of ``bpy``.
 
 A *layout* says how one picture (``sw`` x ``sh`` pixels) fills the frame (``fw`` x ``fh``):
 
-* ``full``: one part, the picture's centre fills the frame (cover fit, nothing stretched);
-* ``full_blur``: the whole picture fitted, a blurred copy behind it (today's Blur Fill);
-* ``full_tracked``: one part that follows the subject (today's Follow Subject);
+* ``full``: one part, the picture's centre fills the frame (cover fit, nothing stretched): Centre Crop;
+* ``full_blur``: the whole picture fitted, a blurred copy behind it: Blur Fill;
+* ``full_tracked``: one part that follows the subject: Follow Subject (Centre Crop, then the subject is found);
 * ``split_half`` / ``split_top`` / ``split_bottom``: two parts, one above the other, 1/2 + 1/2,
   2/3 + 1/3, 1/3 + 2/3 of the frame's height, each a centred cover crop of the whole picture;
 * ``track_all``: a split whose parts each follow their own subject (the subject finding of #592, in
@@ -93,14 +93,14 @@ class Layout:
 
 
 LAYOUTS: tuple[Layout, ...] = (
-    Layout("full", "Full Frame",
+    Layout("full", "Centre Crop",
            "One picture filling the whole frame: the centre of the shot, cropped to fit, nothing stretched. "
            "Pan and zoom it afterwards from Strip > Reframe.",
            ((1, 1),), "CROP", False, "reframe_full", "FULLSCREEN_ENTER"),
-    Layout("full_blur", "Full Frame, Blur Fill",
+    Layout("full_blur", "Blur Fill",
            "The whole shot fitted inside the frame, over a blurred, dimmed copy of itself.",
            ((1, 1),), "BLUR_FILL", False, "reframe_full_blur", "IMAGE_BACKGROUND"),
-    Layout("full_tracked", "Full Frame, Tracked",
+    Layout("full_tracked", "Follow Subject",
            "One picture filling the frame that follows the subject: it samples a few frames and keys the pan "
            "from where a vision model sees the subject.",
            ((1, 1),), "CROP", True, "reframe_full_tracked", "TRACKER",
@@ -123,7 +123,7 @@ LAYOUTS: tuple[Layout, ...] = (
            ((1, 2), (1, 2)), "", True, "reframe_track_all", "TRACKING",
            needs="the faces, which need a connected vision-capable model (without one it follows what moves)"),
 )
-_SHORT = {'full': 'Full Frame', 'full_blur': 'Blur Fill', 'full_tracked': 'Tracked', 'split_half': 'Half and Half', 'split_top': 'Top Bias', 'split_bottom': 'Bottom Bias', 'track_all': 'Track All'}
+_SHORT = {'full': 'Centre Crop', 'full_blur': 'Blur Fill', 'full_tracked': 'Follow Subject', 'split_half': 'Half and Half', 'split_top': 'Top Bias', 'split_bottom': 'Bottom Bias', 'track_all': 'Track All'}
 LAYOUTS = tuple(Layout(**{**item.__dict__, "short": _SHORT[item.id]}) for item in LAYOUTS)
 _BY_ID = {item.id: item for item in LAYOUTS}
 
@@ -206,26 +206,37 @@ def _clamp(value: float, lo: float, hi: float) -> float:
 
 
 def part_for(index: int, rect: Rect, sw: int, sh: int, fw: int, fh: int,
-             framing: Framing = DEFAULT_FRAMING) -> Part:
+             framing: Framing = DEFAULT_FRAMING, margin: bool = False) -> Part:
     """The strip numbers that show *framing* of a *sw* x *sh* picture in *rect* of a *fw* x *fh* frame.
 
     The visible area always covers *rect* (crop edges are whole source pixels, rounded outward) and
     reaches past it only where that is outside the frame; an edge shared with another part (the seam)
-    sits exactly on the rectangle's edge, by a sub-pixel move of the picture."""
+    sits exactly on the rectangle's edge, by a sub-pixel move of the picture.
+
+    *margin* (a keyed part, #741): the visible area reaches ``scale + 1`` frame pixels (a source pixel and a frame pixel) past
+    the rectangle on every side (the seam and the frame's edges too), as far as the picture has room for it.  Blender rounds
+    an animated crop to whole pixels, so between two keys the visible edge can fall up to a pixel inside; the source pixel
+    covers that.  The frame pixel keeps the edge out of the one place Blender's renderer leaves a first row or column black:
+    an edge that lies between 0.94 and 1.0 pixel outside the frame (measured on Bforartists 5.2.3 at four scales).  Where the
+    picture has no room (zoom 1 on the axis it just covers) that axis gets no margin: there the crop is 0 at every key and the
+    edge cannot round inward."""
     _check(sw, sh, fw, fh)
     x0, y0, x1, y1 = rect
     rw, rh = x1 - x0, y1 - y0
     _check(rw, rh)
     zoom = max(1.0, float(framing.zoom))
     scale = cover_scale(rw, rh, sw, sh) * zoom
+    # The margin: a source pixel and a frame pixel a side, no more than the picture has room for.
+    mx = min(scale + 1.0, max(0.0, (sw * scale - rw) / 2.0)) if margin else 0.0
+    my = min(scale + 1.0, max(0.0, (sh * scale - rh) / 2.0)) if margin else 0.0
     # The focus stays where the visible part is inside the picture.
-    half_u = min(0.5, rw / (2.0 * scale) / sw)
-    half_v = min(0.5, rh / (2.0 * scale) / sh)
+    half_u = min(0.5, (rw + 2.0 * mx) / (2.0 * scale) / sw)
+    half_v = min(0.5, (rh + 2.0 * my) / (2.0 * scale) / sh)
     u = _clamp(float(framing.u), half_u, 1.0 - half_u)
     v = _clamp(float(framing.v), half_v, 1.0 - half_v)
-    # The rectangle in frame-centre coordinates, and where the picture's centre sits.
-    left, right = x0 - fw / 2.0, x1 - fw / 2.0
-    bottom, top = y0 - fh / 2.0, y1 - fh / 2.0
+    # The rectangle (with its margin) in frame-centre coordinates, and where the picture's centre sits.
+    left, right = x0 - mx - fw / 2.0, x1 + mx - fw / 2.0
+    bottom, top = y0 - my - fh / 2.0, y1 + my - fh / 2.0
     ox = (left + right) / 2.0 - (u * sw - sw / 2.0) * scale
     oy = (bottom + top) / 2.0 - (v * sh - sh / 2.0) * scale
     eps = 1e-9

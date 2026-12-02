@@ -12,7 +12,7 @@ stopped, Follow Subject) is a *backend* object the caller passes; the geometry i
 Every picture strip carries the layout it is in as a tag (``coworker_layout``): ``layout`` (the
 id), ``part`` (0 = the strip itself, the top part; 1 = its duplicate, the bottom one), ``group``
 (the name of the part-0 strip when the layout was made) and ``partner`` (the other part's name).
-A strip without a tag but with the Reframe modifier is Make Vertical's: Full Frame, or Blur Fill.
+A strip without a tag but with the Reframe modifier is Make Vertical's: Centre Crop, or Blur Fill.
 
 Changing a layout always starts from a clean strip: the partner strip is removed, the Reframe
 modifier and its Follow Subject keys, the crop and the transform are cleared, then the new layout
@@ -39,24 +39,32 @@ __all__ = (
     "free_channel",
     "is_split_part",
     "layouts_of",
+    "nudge_inside",
+    "part_label",
+    "pick_parts",
     "partners_of",
     "plan_channel",
     "inside_of",
+    "key_inside",
     "reset_framing",
     "set_inside",
     "swap_parts",
     "tag_of",
+    "zoom_inside",
 )
 
 from typing import Any, Callable
 
 from . import reframe_inside as ri
 from . import reframe_layout as rl
+from . import reframe_rule as rr
 
 TAG = "coworker_layout"
+NOW = "coworker_framing_now"          # the framing a part was last given by Frame Inside, with the transform it produced (#741)
 PICTURE_TYPES = frozenset({"MOVIE", "IMAGE", "SCENE"})
 PARTNER_SUFFIX = " (bottom)"
 MAX_CHANNEL = 128
+FOLLOW_KEYED = "is keyed to follow a subject: Reset Framing first, then frame it"
 NEEDS_SUBJECTS = "needs subject finding (coming)"
 
 
@@ -129,6 +137,9 @@ class Backend:
                  parts: list[tuple[int, rl.Part]]) -> None:
         """Replace *strip*'s keys by one key per ``(frame, part)`` of *parts* and remember *anchors*."""
         raise NotImplementedError
+
+    def set_active(self, scene: Any, strip: Any) -> None:
+        """Make *strip* the active strip (a split leaves both parts selected: the top part is the active one, #741)."""
 
     def current_frame(self, scene: Any) -> int:
         return 1
@@ -228,8 +239,8 @@ def find_partner(strips: Any, strip: Any) -> Any:
 
 
 def current_layout(strip: Any, backend: Backend) -> str:
-    """The layout *strip* is in: a split's tag, else what its Reframe modifier shows (Full Frame, Blur Fill, or
-    Tracked once Offset X is keyed), else ``""`` (a tag whose modifier the artist removed counts for nothing)."""
+    """The layout *strip* is in: a split's tag, else what its Reframe modifier shows (Centre Crop, Blur Fill, or
+    Follow Subject once Offset X is keyed), else ``""`` (a tag whose modifier the artist removed counts for nothing)."""
     tag = tag_of(strip)
     if tag is not None and _is_split(tag["layout"]):
         return tag["layout"]
@@ -294,7 +305,15 @@ def _partner_name(base: str, used: set[str]) -> str:
 
 # -- strip numbers ---------------------------------------------------------------------------
 
+def _forget_now(strip: Any) -> None:
+    try:
+        del strip[NOW]
+    except (KeyError, TypeError, AttributeError):
+        pass
+
+
 def _set_part(strip: Any, part: rl.Part) -> None:
+    _forget_now(strip)                    # whoever sets the numbers, the remembered framing is no longer sure
     strip.transform.scale_x = strip.transform.scale_y = part.scale
     strip.transform.offset_x, strip.transform.offset_y = part.offset
     _no_rotation(strip)
@@ -410,6 +429,7 @@ def _build(scene: Any, strips: Any, base_name: str, layout_id: str, backend: Bac
     base.select = True
     _set_part(base, parts[0])
     _write_tag(base, layout_id, 0, base_name, twin_name)
+    backend.set_active(scene, base)
     return item.tracked
 
 
@@ -495,7 +515,7 @@ def apply_layout(scene: Any, strips: Any, layout_id: str, names: list[str], back
             status = backend.start_tracking(scene, [_by_name(strips)[n] for n in track])
             note = status
         except LayoutError as ex:
-            note = "Tracking did not start ({!s}): the strips stay Full Frame".format(ex)
+            note = "Tracking did not start ({!s}): the strips stay Centre Crop".format(ex)
     message = _summary(layout_id, done, created, skipped, note)
     if unchanged and not done:
         message = "{:s}: already in this layout ({:s})".format(item.label, ", ".join(unchanged[:4]))
@@ -510,13 +530,28 @@ def _rect_of(layout_id: str, index: int, fw: int, fh: int) -> rl.Rect:
 
 
 def _framing(strip: Any, layout_id: str, index: int, sw: int, sh: int, fw: int, fh: int) -> rl.Framing:
+    """The framing *strip* shows.  The one Frame Inside last gave it is used as long as the strip's transform is still
+    what that framing produced (within a source pixel): ``rl.part_for`` moves the picture by up to a pixel to keep an edge on
+    the seam, and reading that back every time made the picture drift on each zoom step.  A part the artist moved by hand
+    is read from its transform."""
     t = strip.transform
-    return rl.framing_of(_rect_of(layout_id, index, fw, fh), float(t.scale_x), (float(t.offset_x), float(t.offset_y)),
-                         sw, sh, fw, fh)
+    rect = _rect_of(layout_id, index, fw, fh)
+    try:
+        raw = strip.get(NOW)
+        if raw is not None:
+            if (abs(float(raw["s"]) - float(t.scale_x)) * max(sw, sh) <= 1.0 and abs(float(raw["x"]) - float(t.offset_x)) <= 1.0
+                    and abs(float(raw["y"]) - float(t.offset_y)) <= 1.0):
+                return rl.Framing(float(raw["u"]), float(raw["v"]), float(raw["zoom"]))
+    except (AttributeError, TypeError, ValueError, KeyError):
+        pass
+    return rl.framing_of(rect, float(t.scale_x), (float(t.offset_x), float(t.offset_y)), sw, sh, fw, fh)
 
 
 def _show(strip: Any, layout_id: str, index: int, framing: rl.Framing, sw: int, sh: int, fw: int, fh: int) -> None:
-    _set_part(strip, rl.part_for(index, _rect_of(layout_id, index, fw, fh), sw, sh, fw, fh, framing))
+    part = rl.part_for(index, _rect_of(layout_id, index, fw, fh), sw, sh, fw, fh, framing)
+    _set_part(strip, part)
+    strip[NOW] = {"u": float(framing.u), "v": float(framing.v), "zoom": float(framing.zoom), "s": float(part.scale),
+                  "x": float(part.offset[0]), "y": float(part.offset[1])}
 
 
 def _split_pairs(strips: Any, names: list[str], skipped: list[dict]) -> list[tuple[str, str]]:
@@ -538,11 +573,13 @@ def swap_parts(scene: Any, strips: Any, names: list[str], backend: Backend) -> d
     if not pairs:
         return {"status": "nothing", "changed": [], "skipped": skipped,
                 "message": "Nothing to swap: select the strips of a split (Split, Half and Half and the like)"}
-    tracked = [b for b, _p in pairs if tag_of(_by_name(strips)[b])["layout"] == "track_all"]       # type: ignore[index]
-    if tracked:                          # the parts are keyed to their subjects: a swap would leave stale keys
+    found_now = _by_name(strips)
+    tracked = [b for b, p in pairs if tag_of(found_now[b])["layout"] == "track_all"          # type: ignore[index]
+               or any(backend.has_keys(scene, found_now[n]) and not backend.anchors(found_now[n]) for n in (b, p))]
+    if tracked:                          # a part is keyed to its subject: a swap would leave stale keys
         return {"status": "nothing", "changed": [], "skipped": skipped,
-                "message": "Swap is not available for Track All ({:s}): run Track All again, or Reset a part and use a "
-                           "plain split".format(", ".join(tracked[:3]))}
+                "message": "Swap is not available for Track All or a part that follows a subject ({:s}): run Track All "
+                           "again, or Reset Framing on the part first".format(", ".join(tracked[:3]))}
     fw, fh = backend.canvas_size(scene)
     done = []
     for base_name, partner_name in pairs:
@@ -573,7 +610,7 @@ def swap_parts(scene: Any, strips: Any, names: list[str], backend: Backend) -> d
 
 
 def reset_framing(scene: Any, strips: Any, names: list[str], backend: Backend) -> dict[str, Any]:
-    """Put each strip named back to the default framing of its part (a Full Frame strip: the centred
+    """Put each strip named back to the default framing of its part (a Centre Crop strip: the centred
     framing of its Reframe modifier, Follow Subject keys removed).  A split's partner is not touched
     unless it is named too."""
     found = _by_name(strips)
@@ -654,7 +691,7 @@ def inside_of(scene: Any, strip: Any, backend: Backend) -> dict[str, Any]:
 def _keyed_parts(strip: Any, layout_id: str, index: int, anchors: dict[int, tuple[float, float, float]],
                  sw: int, sh: int, fw: int, fh: int) -> list[tuple[int, rl.Part]]:
     rect = _rect_of(layout_id, index, fw, fh)
-    return [(frame, rl.part_for(index, rect, sw, sh, fw, fh, framing)) for frame, framing in ri.bake(anchors)]
+    return [(frame, rl.part_for(index, rect, sw, sh, fw, fh, framing, margin=True)) for frame, framing in ri.bake(anchors)]
 
 
 def set_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float | None = None,
@@ -681,7 +718,7 @@ def set_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: f
             fw, fh = backend.canvas_size(scene)
             anchors = dict(backend.anchors(strip))
             if backend.has_keys(scene, strip) and not anchors:
-                raise LayoutError("is keyed by Track All: Reset it first, then frame it")
+                raise LayoutError(FOLLOW_KEYED)
             now = ri.inside_from_framing(_framing(strip, layout_id, index, sw, sh, fw, fh), rect, sw, sh)
             wanted = ri.Inside(now.x if x is None else float(x), now.y if y is None else float(y),
                                now.zoom if zoom is None else float(zoom))
@@ -701,3 +738,156 @@ def set_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: f
                            ("".join(" ('{:s}' {:s})".format(s["strip"], s["reason"]) for s in skipped[:2]))}
     return {"status": "ok", "changed": done, "skipped": skipped,
             "message": "Framed inside {:d} part{:s}".format(len(done), "" if len(done) == 1 else "s")}
+
+
+# -- Pan, Zoom, Zoom To and Reset Framing on a part (#741) -----------------------------------
+
+_NUDGE_WORDS = {"LEFT": "Panned", "RIGHT": "Panned", "UP": "Panned", "DOWN": "Panned", "ZOOM_IN": "Zoomed", "ZOOM_OUT": "Zoomed"}
+
+
+def _inside_result(word: str, done: list[str], skipped: list[dict]) -> dict[str, Any]:
+    if not done:
+        return {"status": "nothing", "changed": [], "skipped": skipped,
+                "message": "Nothing to frame: select the parts of a split" +
+                           ("".join(" ('{:s}' {:s})".format(s["strip"], s["reason"]) for s in skipped[:2]))}
+    return {"status": "ok", "changed": done, "skipped": skipped,
+            "message": "{:s} inside {:d} part{:s}".format(word, len(done), "" if len(done) == 1 else "s")}
+
+
+def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, action: str,
+                 step: float = 0.1, auto_key: bool = False) -> dict[str, Any]:
+    """Strip > Reframe > Pan / Zoom on split parts: one step of *action* (``LEFT`` .. ``ZOOM_OUT``) of the Frame Inside values
+    of each part named, the strip itself (its partner is not touched).  The step is the plain strip's: a share of the room
+    the picture leaves (pan), a factor of ``1 + step`` (zoom).  Keys follow :func:`reframe_rule.rule` (#745): with *auto_key*
+    (Auto Keying on) a pan or zoom adds an anchor at the current frame, on a part with or without keys, and a zoom adds one with
+    the new zoom instead of rescaling the others; without it a part that has no keys stays unkeyed and a keyed one moves as a
+    whole: every anchor pans by the step or zooms, none is added (``every``: part -> anchors moved).  A part keyed by Follow Subject or Track All is refused: Reset Framing first.
+    ``keyed`` in the answer: the parts that got a key at the current frame."""
+    found = _by_name(strips)
+    done: list[str] = []
+    keyed: list[str] = []
+    every: dict[str, int] = {}
+    notes: list[str] = []                                  # limits said out loud (#759)
+    skipped: list[dict] = []
+    frame = int(backend.current_frame(scene))
+    for name in [str(n) for n in names]:
+        strip = found.get(name)
+        if strip is None:
+            skipped.append({"strip": name, "reason": "no strip of that name here"})
+            continue
+        why = _problem(strip)
+        if why:
+            skipped.append({"strip": name, "reason": why})
+            continue
+        try:
+            layout_id, index, rect, sw, sh = _inside_context(strip, backend, scene)
+            fw, fh = backend.canvas_size(scene)
+            anchors = dict(backend.anchors(strip))
+            if backend.has_keys(scene, strip) and not anchors:
+                raise LayoutError(FOLLOW_KEYED)
+            now = ri.inside_from_framing(_framing(strip, layout_id, index, sw, sh, fw, fh), rect, sw, sh)
+            wanted = ri.nudged(now, action, float(step))
+            how = rr.rule(action, bool(auto_key), bool(anchors))
+            if action in rr.ZOOM_ACTIONS and (ri.zoom_stopped(anchors, action, step, rect, sw, sh) if how.scope == rr.ALL
+                                              else abs(wanted.zoom - now.zoom) < 1e-9):
+                notes.append(rr.ZOOM_LIMIT[action])
+            if how.scope == rr.ALL and action in rr.PAN_ACTIONS:
+                stopped = ri.edge_count(anchors, action, float(step), rect, sw, sh)
+                if stopped:
+                    notes.append(rr.edge_note(stopped))
+            if not how.key:
+                _show(strip, layout_id, index, ri.framing_from_inside(wanted, rect, sw, sh), sw, sh, fw, fh)
+            else:
+                if how.scope == rr.ALL:                   # Auto Keying off: every anchor moves by the step, none is added
+                    move = ri.zoom_anchors if action in rr.ZOOM_ACTIONS else ri.pan_anchors
+                    anchors = move(anchors, action, float(step), rect, sw, sh)
+                    every[name] = len(anchors)
+                else:
+                    framing = ri.framing_from_inside(wanted, rect, sw, sh)
+                    anchors[frame] = (framing.u, framing.v, framing.zoom)
+                    keyed.append(name)
+                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
+        except (LayoutError, ValueError) as ex:
+            skipped.append({"strip": name, "reason": str(ex)})
+            continue
+        done.append(name)
+    out = _inside_result(_NUDGE_WORDS.get(action, "Framed"), done, skipped)
+    out["keyed"] = keyed
+    out["every"] = every
+    out["notes"] = list(dict.fromkeys(notes))
+    return out
+
+
+def zoom_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float, y: float,
+                zoom: float) -> dict[str, Any]:
+    """Zoom To on split parts: the region (*x*, *y* as Frame Inside's: -1 .. 1, a corner is +-1 +-1) at *zoom* inside each
+    part named, the way Zoom To frames a plain strip: the framing is the preset's and Frame Inside keys of the part go.  A
+    part keyed by Follow Subject or Track All is refused (its keys stay), as on a plain strip.  Static only (no Punch In)."""
+    found = _by_name(strips)
+    done: list[str] = []
+    skipped: list[dict] = []
+    for name in [str(n) for n in names]:
+        strip = found.get(name)
+        why = "no strip of that name here" if strip is None else _problem(strip)
+        if not why:
+            try:
+                _inside_context(strip, backend, scene)
+                if backend.has_keys(scene, strip) and not backend.anchors(strip):
+                    why = FOLLOW_KEYED
+            except LayoutError as ex:
+                why = str(ex)
+        if why:
+            skipped.append({"strip": name, "reason": why})
+            continue
+        backend.clear_keys(scene, strip)
+        out = set_inside(scene, strips, [name], backend, x=x, y=y, zoom=zoom)
+        if out["status"] != "ok":
+            skipped.extend(out["skipped"] or [{"strip": name, "reason": out["message"]}])
+            continue
+        done.append(name)
+    return _inside_result("Zoomed", done, skipped)
+
+
+def key_inside(scene: Any, strip: Any, backend: Backend, anchors: dict[int, tuple[float, float, float]]) -> None:
+    """Key the split part *strip* at the Frame Inside *anchors* (``frame -> (u, v, zoom)``), replacing its keys: what Key Framing
+    does, for a framing found by Follow Subject."""
+    layout_id, index, _rect, sw, sh = _inside_context(strip, backend, scene)
+    fw, fh = backend.canvas_size(scene)
+    backend.key_part(scene, strip, dict(anchors), _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
+
+
+def pick_parts(strips: Any, selected: list[str], active: str | None, only_fixed: bool = False) -> tuple[list[str], list[str]]:
+    """Which of the *selected* names to change (#741).  The two parts of a split are connected strips, so a click on one
+    selects both.  Both parts of one split selected: the active one alone when one of them is the active strip, else both
+    (``refused`` then names the pairs when *only_fixed*: Follow Subject takes one part).  A single part: that part.  Strips that
+    are no part go through.  *only_fixed*: the rule is for the parts of Half and Half, Top and Bottom Bias only; Track All's
+    parts and plain strips go through.  Returns ``(names, refused pairs)``."""
+    found = _by_name(strips)
+    chosen = set(str(n) for n in selected)
+    out: list[str] = []
+    refused: list[str] = []
+    for name in selected:
+        strip = found.get(name)
+        tag = tag_of(strip) if strip is not None else None
+        pair = tag is not None and _is_split(tag["layout"]) and not (only_fixed and tag["layout"] == "track_all")
+        partner = find_partner(strips, strip) if pair else None
+        if partner is None or partner.name not in chosen:
+            out.append(name)
+        elif active == name:
+            out.append(name)
+        elif active == partner.name:
+            continue
+        elif only_fixed:
+            if tag["group"] not in refused:           # type: ignore[index]
+                refused.append(tag["group"])          # type: ignore[index]
+        else:
+            out.append(name)
+    return out, refused
+
+
+def part_label(strip: Any) -> str:
+    """``top part of 'clip'`` for the report line."""
+    tag = tag_of(strip)
+    if tag is None:
+        return "'{:s}'".format(strip.name)
+    return "{:s} part of '{:s}'".format("top" if tag["part"] == 0 else "bottom", tag["group"] or strip.name)

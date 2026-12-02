@@ -172,8 +172,8 @@ def register() -> None:
 def _rollback(registered: list[type]) -> None:
     """Undo a failed ``_register()`` without ``unregister()``'s side effects: nothing
     saved, so the settings backup and the saved chat are left alone (#400)."""
-    from . import captions_ops, chat_editor, reframe, transcript_edit_ops, ui_chat, ui_context_menus, wand
-    for step in (transcript_edit_ops.unregister, reframe.unregister, captions_ops.unregister, wand.unregister,
+    from . import caption_edit_ops, captions_ops, chat_editor, reframe, transcript_edit_ops, ui_chat, ui_context_menus, wand
+    for step in (caption_edit_ops.unregister, transcript_edit_ops.unregister, reframe.unregister, captions_ops.unregister, wand.unregister,
                  ui_context_menus.unregister,
                  chat_editor.unregister, ui_chat.unregister,
                  coworker_api.unregister, mcp_to_blender_server.stop):
@@ -277,9 +277,12 @@ def _register() -> None:
     # Level Voice (#697): the wand next to Remove Silences, its dialog and Remove Levelling.
     from . import level_voice_ops
     level_voice_ops.register()
-    # Edit by Transcript (#498): Edit Transcript in the Video panel / Strip menu, the Text Editor's panel.
+    # Edit by Transcript (#498): Edit by Transcript in the Video panel / Strip menu, the Text Editor's panel.
     from . import transcript_edit_ops
     transcript_edit_ops.register()
+    # Edit Captions (#766): the captions as text in the same Text Editor, the mode switch, Insert Caption at Playhead.
+    from . import caption_edit_ops
+    caption_edit_ops.register()
 
     # Discover generative plugins (Tier 5).
     # This scans gen_plugins/ and populates the registry.
@@ -307,6 +310,12 @@ def _after_register_timer() -> None:
     _restore_settings_backup()
     _migrate_ctx_preset()
     _publish_secrets()      # the restored keys, whatever their update callbacks did (#346)
+    try:
+        from . import helper_llm
+        helper_llm.install_redraw_timer()       # draws the dialogs again when a thread finished its look (main thread only)
+        helper_llm.warm()       # the look at the Local model files, on a thread: the first dialog finds it done (#757)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
     _schedule_autostart()
     return None
 
@@ -513,6 +522,11 @@ def unregister() -> None:
         whisper_manager.cleanup()       # speech server (#375)
     except Exception:
         pass
+    try:
+        from . import helper_llm
+        helper_llm.cleanup()            # the Local model the video tools started (#757)
+    except Exception:
+        pass
 
     # Clean up generative controller (Tier 5).
     try:
@@ -521,7 +535,8 @@ def unregister() -> None:
         pass
 
     # Unregister chat UI (the Coworker editor first: it builds on ui_chat's panels).
-    from . import transcript_edit_ops
+    from . import caption_edit_ops, transcript_edit_ops
+    caption_edit_ops.unregister()
     transcript_edit_ops.unregister()
     from . import level_voice_ops
     level_voice_ops.unregister()

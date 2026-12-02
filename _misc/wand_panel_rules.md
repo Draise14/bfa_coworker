@@ -22,7 +22,8 @@ possible; vertical output only for now.
 
 1. **Order**: the main action first; what builds or adds next; what **cuts, removes or resets
    last** (separated by a divider in a menu). Inside the Sequencer's Video panel and Strip
-   menu the order stays the pipeline order of the tools (clean, caption, reframe, edit).
+   menu the order stays the pipeline order of the tools (clean, caption, reframe, edit). One
+   exception: Remove Levelling sits right after Level Voice, the two as a group between dividers (#748).
 2. **Wording**: a verb and its object, Title Case, no full stop (`Make Captions`,
    `Remove Silences`). A trailing `...` means a dialog opens first and **only** then.
    A toggle is named by what it switches on (`Live`, `Follow`), and shows pressed (`depress`).
@@ -53,9 +54,12 @@ way.
 
 | Same in both | May differ |
 |---|---|
-| The operators, the dialogs, the wording, the order, the icons (our own PNGs) | **Where** the entry is drawn: Bforartists' tabbed toolshelf (`show_toolshelf_tabs` on) has the Video panel and the Reframe buttons; Blender, and Bforartists with the tabs off, show them in the sidebar's Coworker tab. The Strip menu section is in both. |
+| The operators, the dialogs, the wording, the order, the icons (our own PNGs) | **Where** the entry is drawn: Bforartists' tabbed toolshelf (`show_toolshelf_tabs` on) has the Video, Reframe and Zoom To panels in its **Strip** tab (the header's Strip menu) and the Marker entries in its **Marker** tab (the header's Marker menu) (#742); Blender, and Bforartists with the tabs off, show them in the sidebar (Reframe's box and Zoom To in its Tool tab, the Marker entries with the picks in its Marker tab, Video in its Coworker tab). The operators are in the header first (Strip menu, Marker menu); the sidebar tab and the toolshelf tab carry the menu's name (#742). The menu section is in both. |
 | The tooltip line | Toolshelf buttons may be icon only (narrow); the sidebar shows icon and text |
 | Fallback icons from Blender's own set | Nothing is built on a Bforartists-only icon or API; a missing one falls back through `shared.icon()` |
+
+One name and one icon per action (#742): the Reframe entries are one list (`wand/reframe_entries.py`) that the
+Strip > Reframe menu, the Reframe Layout menu, the toolshelf and the sidebar box all draw from.
 
 A Reframe preview drawn in the sidebar while the toolshelf shows the same PNGs leaves the
 toolshelf's blank (measured, #606): the sidebar then uses the Blender fallback icons.

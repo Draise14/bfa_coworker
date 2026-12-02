@@ -49,9 +49,13 @@ from __future__ import annotations
 
 __all__ = (
     "CEILING_DB",
+    "DEFAULT_HEADROOM_DB",
     "DEFAULT_TARGET_DB",
+    "HEADROOMS",
     "HYSTERESIS_DB",
     "MAX_CHANGE_DB",
+    "MAX_HEADROOM_DB",
+    "MIN_HEADROOM_DB",
     "MIN_RAMP_S",
     "Plan",
     "QUIET_BELOW_DB",
@@ -61,6 +65,7 @@ __all__ = (
     "db_to_volume",
     "expand_keys",
     "guard",
+    "headroom_for",
     "measure",
     "phrase_threshold",
     "phrases",
@@ -90,6 +95,15 @@ TARGETS = (
 DEFAULT_TARGET_DB = -16.0
 MAX_CHANGE_DB = 12.0        # the most a sentence is moved around the strip's level (up or down)
 CEILING_DB = -1.0           # the loudest sample stays under this (dB below full scale)
+# (id, plain name, dB under full scale, tooltip): the Headroom the dialog offers (#748).  The first is CEILING_DB.
+HEADROOMS = (
+    ("STANDARD", "Standard", 1.0, "No sound is raised past 1 dB under full scale"),
+    ("SAFE", "Safe", 3.0, "No sound is raised past 3 dB under full scale: more room for a later mix, music or a limiter"),
+    ("EXTRA", "Extra Safe", 6.0, "No sound is raised past 6 dB under full scale: the most room, the voice lands lower"),
+)
+DEFAULT_HEADROOM_DB = -CEILING_DB
+MIN_HEADROOM_DB = 0.5       # the chat tool takes any number between these
+MAX_HEADROOM_DB = 12.0
 HYSTERESIS_DB = 2.0
 MIN_RAMP_S = 0.15
 DIP_PAD_S = 0.05            # a dip is this much wider than the sound each side: Blender reads the curve once a frame, a dip
@@ -111,6 +125,11 @@ def target_for(name: Any) -> float | None:
         if text in (ident.lower(), label.lower(), "{:s} ({:.0f})".format(label, value).lower()):
             return value
     return None
+
+
+def headroom_for(ident: str) -> float:
+    """The dB under full scale of the Headroom choice *ident* (the standard one for an unknown id)."""
+    return next((v for i, _l, v, _t in HEADROOMS if i == ident), DEFAULT_HEADROOM_DB)
 
 
 def target_label(value: float) -> str:
@@ -309,7 +328,7 @@ def plan(sentences: Sequence[tuple[float, float]], env: Sequence[float], peaks: 
             cap = max(0.0, ceiling_db - row["peak"])
             row["cap"] = cap
             if want > cap + 1e-9:
-                want, why = cap, "peak"
+                want, why = cap, ("over" if row["peak"] > ceiling_db + 1e-9 else "peak")
         row.update(want=want, why=why)
     heard = [r for r in items if r["kind"] != "quiet"]
     groups = _groups(heard, hysteresis_db, min_ramp_s)
@@ -318,6 +337,8 @@ def plan(sentences: Sequence[tuple[float, float]], env: Sequence[float], peaks: 
                                                             min(m["cap"] for m in group))
         for member in group:
             member["gain"] = gain
+            if member["why"] == "peak" and abs(gain - member["cap"]) > 1e-6:
+                member["why"] = ""            # held by a neighbour's limit, not its own: not counted as held back
     for index, row in enumerate(items):
         if row["kind"] == "quiet":
             row["gain"] = _neighbour_gain(items, index)
@@ -329,7 +350,7 @@ def plan(sentences: Sequence[tuple[float, float]], env: Sequence[float], peaks: 
         keys, dips = guard(keys, peaks, window_s, ceiling_db - base_db, min_ramp_s)
     stats = stats_of(items, target_db, strength)
     stats.update(dips=dips, overall=whole if strip_level is not None else 0.0, strip_level=strip_level,
-                 raise_whole=bool(raise_whole), limit=limit)
+                 raise_whole=bool(raise_whole), limit=limit, headroom=-float(ceiling_db))
     return Plan(sentences=items, keys=keys, stats=stats)
 
 
@@ -445,6 +466,7 @@ def stats_of(items: list[dict[str, Any]], target_db: float, strength: float) -> 
         "sentences": len(items), "measured": len(measured), "quiet": sum(1 for r in items if r["kind"] == "quiet"),
         "unread": sum(1 for r in items if r["kind"] == "unread"), "target": target_db, "strength": strength,
         "limited_peak": sum(1 for r in measured if r["why"] == "peak"),
+        "over_headroom": sum(1 for r in measured if r["why"] == "over"),
         "at_limit": sum(1 for r in measured if r["why"] == "limit"),
         "largest_gain": max([r["gain"] for r in measured], default=0.0),
         "smallest_gain": min([r["gain"] for r in measured], default=0.0),
@@ -457,6 +479,10 @@ def stats_of(items: list[dict[str, Any]], target_db: float, strength: float) -> 
     return stats
 
 
+def _headroom_text(db: float) -> str:
+    return "{:g} dB".format(round(float(db), 1))
+
+
 def _signed(db: float) -> str:
     return "{:+.0f} dB".format(db) if abs(db) >= 0.5 else "0 dB"
 
@@ -464,7 +490,7 @@ def _signed(db: float) -> str:
 def preview_lines(stats: dict[str, Any], label: str, what: str = "sentence", overall: Sequence[float] | None = None) -> list[str]:
     """The dialog's two lines in plain words.  The first is the whole strip ("Whole strip: +19 dB to reach Podcast (-16).
     Room noise comes up by the same."; *overall* lists the gains of several strips), the second sentence against
-    sentence ("Sentence by sentence: 312 sentences evened out, 14 held at the limit, 4 limited by a peak.").  *label*
+    sentence ("Sentence by sentence: 312 sentences evened out, 14 held at the limit, 4 held back by the headroom ...").  *label*
     names the target, *what* is ``"sentence"`` or ``"phrase"`` (no transcript)."""
     gains = list(overall) if overall else [float(stats.get("overall", 0.0))]
     if not stats.get("raise_whole", True):
@@ -487,8 +513,14 @@ def preview_lines(stats: dict[str, Any], label: str, what: str = "sentence", ove
         parts.append("{:d} held at the limit".format(held))
     peak = int(stats.get("limited_peak", 0))
     if peak:
-        parts.append("{:d} limited by a peak".format(peak))
+        parts.append("{:d} held back by the headroom ({:s} under full scale)".format(
+            peak, _headroom_text(stats.get("headroom", DEFAULT_HEADROOM_DB))))
     dips = int(stats.get("dips", 0))
     if dips:
         parts.append("{:d} loud sound{:s} between sentences dipped to stay under full scale".format(dips, "" if dips == 1 else "s"))
-    return [first, "Sentence by sentence: " + ", ".join(parts) + "."]
+    lines = [first, "Sentence by sentence: " + ", ".join(parts) + "."]
+    over = int(stats.get("over_headroom", 0))
+    if over:
+        lines.append("{:d} {:s} already louder than the headroom: left as {:s}.".format(
+            over, what + " was" if over == 1 else what + "s were", "it is" if over == 1 else "they are"))
+    return lines

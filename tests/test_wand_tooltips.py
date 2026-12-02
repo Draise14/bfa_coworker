@@ -34,18 +34,21 @@ _HELPERS = ("agent_line", "needs_agent_line", "model_line")
 # right-click menu of captions are drawn: (file, classes and functions whose body draws them).
 _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
              ("reframe.py", ("BFACW_MT_reframe",)),
-             ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header")),
+             ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header", "_draw_entry", "_entries", "BFACW_MT_text_document")),
              # the Reframe sidebar box, the toolshelf box and the Strip menu entries draw through these
              # (``layout.operator("bfacw.reframe_layout", icon_value=...)``: icon_value, not a wand-icon helper)
              ("reframe_layouts.py", ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf",
-                                     "BFACW_MT_reframe_layout", "_layout_button",
-                                     "_draw_buttons"),
-              # the toolshelf entries (#622): ``LayoutEntry.draw`` names its operator; Swap and Reset are table rows
-              # (``_SWAP`` / ``_RESET``: the id is the first string of the tuple), drawn by ``ActionEntry.draw``
+                                     "BFACW_PT_pan_zoom_sidebar", "BFACW_PT_pan_zoom_toolshelf", "_draw_pan_buttons",
+                                     "BFACW_MT_reframe_layout", "_draw_buttons"),
+              # the Reframe entries (#622, #742): one list (``wand/reframe_entries.py``); ``OPERATORS`` is the table of
+              # the operators it runs, drawn by the menus, the toolshelf and the sidebar box alike
               ),
-             ("wand/reframe_entries.py", ("LayoutEntry", "ActionEntry", "_SWAP", "_RESET")),
+             ("wand/reframe_entries.py", ("OPERATORS",)),
              # the Highlights panel (#614)
-             ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick")),
+             ("highlight_picks_ops.py", ("_draw_panel", "_draw_pick", "BFACW_PT_marker_sidebar", "BFACW_PT_marker_toolshelf")),
+             # the Marker entries (#742): one table of the operators, drawn by the Marker menu, the sidebar and the toolshelf
+             ("wand/marker_entries.py", ("OPERATORS",)),
+             ("wand/sequencer.py", ("_draw_marker_menu", "_draw_submenu")),
              # Make Chapters' dialog and Zoom To's menu (#542)
              ("chapters_ops.py", ("_draw_dialog", "_draw_progress")),
              ("reframe_zoom.py", ("BFACW_MT_reframe_zoom_to",)),
@@ -132,6 +135,15 @@ def _drawn_in_menus(classes: dict) -> set:
                            and isinstance(n.value, str) and n.value.startswith("bfacw."))
                 continue
             for node in ast.walk(top):
+                if isinstance(node, ast.Dict):           # a table of entries (the Text Editor's header and menu, #766)
+                    for key, value in zip(node.keys, node.values):
+                        if isinstance(key, ast.Constant) and key.value == "idname":
+                            if isinstance(value, ast.Constant) and str(value.value).startswith("bfacw."):
+                                ids.add(value.value)
+                            elif (isinstance(value, ast.Attribute) and value.attr == "bl_idname"
+                                  and getattr(value.value, "id", "") in by_class):
+                                ids.add(by_class[value.value.id])
+                    continue
                 if not isinstance(node, ast.Call) or getattr(node.func, "attr", getattr(node.func, "id", "")) not in (
                         "operator", "_wand", "_wand_op"):
                     continue
@@ -216,7 +228,8 @@ class EveryWand(unittest.TestCase):
             only = _drawn_in_menus(self.classes)
         finally:
             globals()["_DRAWN_IN"] = saved
-        self.assertEqual(only, {"bfacw.reframe_layout", "bfacw.reframe_swap", "bfacw.reframe_reset"})
+        self.assertEqual(only, {"bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject", "bfacw.reframe_frame_subject",
+                                "bfacw.reframe_follow_stop", "bfacw.reframe_swap", "bfacw.reframe_reset"})
         for idname in sorted(only):
             self.assertEqual(sorted(only - (set(SPEC.WAND_OPERATORS) - {idname})), [idname])
 

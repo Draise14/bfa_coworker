@@ -760,12 +760,13 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
     of each part named, the strip itself (its partner is not touched).  The step is the plain strip's: a share of the room
     the picture leaves (pan), a factor of ``1 + step`` (zoom).  Keys follow :func:`reframe_rule.rule` (#745): with *auto_key*
     (Auto Keying on) a pan or zoom adds an anchor at the current frame, on a part with or without keys, and a zoom adds one with
-    the new zoom instead of rescaling the others; without it a part that has no keys stays unkeyed, a keyed one gets an anchor
-    for a pan and every anchor zooms for a zoom.  A part keyed by Follow Subject or Track All is refused: Reset Framing first.
+    the new zoom instead of rescaling the others; without it a part that has no keys stays unkeyed and a keyed one moves as a
+    whole: every anchor pans by the step or zooms, none is added (``every``: part -> anchors moved).  A part keyed by Follow Subject or Track All is refused: Reset Framing first.
     ``keyed`` in the answer: the parts that got a key at the current frame."""
     found = _by_name(strips)
     done: list[str] = []
     keyed: list[str] = []
+    every: dict[str, int] = {}
     skipped: list[dict] = []
     frame = int(backend.current_frame(scene))
     for name in [str(n) for n in names]:
@@ -789,8 +790,10 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
             if not how.key:
                 _show(strip, layout_id, index, ri.framing_from_inside(wanted, rect, sw, sh), sw, sh, fw, fh)
             else:
-                if how.scope == rr.ALL:
-                    anchors = ri.zoom_anchors(anchors, action, float(step), rect, sw, sh)
+                if how.scope == rr.ALL:                   # Auto Keying off: every anchor moves by the step, none is added
+                    move = ri.zoom_anchors if action in rr.ZOOM_ACTIONS else ri.pan_anchors
+                    anchors = move(anchors, action, float(step), rect, sw, sh)
+                    every[name] = len(anchors)
                 else:
                     framing = ri.framing_from_inside(wanted, rect, sw, sh)
                     anchors[frame] = (framing.u, framing.v, framing.zoom)
@@ -802,6 +805,7 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
         done.append(name)
     out = _inside_result(_NUDGE_WORDS.get(action, "Framed"), done, skipped)
     out["keyed"] = keyed
+    out["every"] = every
     return out
 
 

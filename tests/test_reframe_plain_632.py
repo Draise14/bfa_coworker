@@ -174,25 +174,31 @@ class _KP:
         self.co = [float(frame), float(value)]
         self.handle_left = [float(frame) - 1, float(value)]
         self.handle_right = [float(frame) + 1, float(value)]
+        self.interpolation = 'BEZIER'          # Blender's default for a new key
 
 
 class _FC:
     def __init__(self, path):
         self.data_path = path
         self.keyframe_points = []
+        self.lock = False
 
     def update(self):
         self.keyframe_points.sort(key=lambda k: k.co[0])
 
     def evaluate(self, frame):
-        """The curve at *frame*: straight lines between keys, constant before the first and after the last (Blender's default
-        extrapolation; keys the tests write are linear)."""
+        """The curve at *frame*, as Blender reads it: constant before the first key and after the last; between two keys the
+        left key's interpolation decides (CONSTANT holds, LINEAR is a line, anything else an ease: smoothstep)."""
         pts = sorted(self.keyframe_points, key=lambda k: k.co[0])
         if frame <= pts[0].co[0]:
             return pts[0].co[1]
         for a, b in zip(pts, pts[1:]):
             if frame <= b.co[0]:
                 t = (frame - a.co[0]) / (b.co[0] - a.co[0])
+                if a.interpolation == 'CONSTANT':
+                    return a.co[1] if frame < b.co[0] else b.co[1]
+                if a.interpolation != 'LINEAR':
+                    t = t * t * (3.0 - 2.0 * t)
                 return a.co[1] + (b.co[1] - a.co[1]) * t
         return pts[-1].co[1]
 
@@ -317,7 +323,7 @@ def _with_modifier(strip, keyed=False, blur=False):
 
 
 def _keys(scene):
-    return {round(kp.co[0]): kp.co[1] for fc in scene.fcurves for kp in fc.keyframe_points}
+    return {round(kp.co[0]): kp.co[1] for fc in scene.fcurves if fc.data_path.endswith(".offset_x") for kp in fc.keyframe_points}
 
 
 def _shown(strip, scene, x=None):
@@ -332,11 +338,11 @@ def _shown(strip, scene, x=None):
 
 
 def _evaluate(strip, scene):
-    """What Blender does on a redraw: the animated pan takes the value of the key at the current frame."""
+    """What Blender does on a redraw: every animated framing property takes the value of its curve at the current frame."""
     for fc in scene.fcurves:
-        pts = sorted(fc.keyframe_points, key=lambda k: abs(k.co[0] - scene.frame_current))
-        if pts:
-            strip.transform.offset_x = pts[0].co[1]
+        prop = fc.data_path.rsplit(".", 1)[1]
+        if fc.keyframe_points and prop in ("offset_x", "offset_y", "scale_x", "scale_y"):
+            setattr(strip.transform, prop, fc.evaluate(scene.frame_current))
 
 
 def _covered(strip, scene):

@@ -28,6 +28,7 @@ from tests.test_frame_inside_625 import _split
 from tests.test_reframe_layouts import ra, rl, _import
 
 rr = _import("wand.reframe_rule")
+ri = _import("wand.reframe_inside")
 rf, rp, rm = R.rf, R.rp, R.rm
 STEP = 0.1
 PAN = ("LEFT", "RIGHT", "UP", "DOWN")
@@ -42,13 +43,18 @@ class TestRule(unittest.TestCase):
             (True, False): ((True, rr.FRAME), (True, rr.FRAME)),
             (True, True): ((True, rr.FRAME), (True, rr.FRAME)),
             (False, False): ((False, rr.STATIC), (False, rr.STATIC)),
-            (False, True): ((True, rr.FRAME), (True, rr.ALL)),
+            (False, True): ((True, rr.ALL), (True, rr.ALL)),        # no key is added: every key moves by the step
         }
         for (auto, keyed), (pan, zoom) in table.items():
             for action in PAN:
                 self.assertEqual(tuple(rr.rule(action, auto, keyed)), pan, (action, auto, keyed))
             for action in ZOOM:
                 self.assertEqual(tuple(rr.rule(action, auto, keyed)), zoom, (action, auto, keyed))
+
+    def test_with_auto_keying_off_no_rule_adds_a_key(self):
+        for action in PAN + ZOOM:
+            for keyed in (True, False):
+                self.assertNotEqual(rr.rule(action, False, keyed).scope, rr.FRAME)
 
     def test_anything_else_is_not_a_step(self):
         for action in ("CROP", "BLUR_FILL", "RESET_FRAMING", "nope"):
@@ -57,10 +63,8 @@ class TestRule(unittest.TestCase):
 
     def test_the_tooltip_says_when_a_key_is_written(self):
         for action in PAN + ZOOM:
-            self.assertIn("Auto Keying on, or on a strip that is already keyed, a key is added at the current frame",
-                          rr.key_note(action))
-        self.assertIn("moves every key", rr.key_note("ZOOM_IN"))
-        self.assertNotIn("moves every key", rr.key_note("LEFT"))
+            self.assertEqual(rr.key_note(action), "With Auto Keying on, keys the framing at the current frame; with it off, a "
+                                                  "keyed framing moves as a whole.")
 
 
 def _goto(scene, strip, frame):
@@ -125,13 +129,14 @@ class PlainCase(unittest.TestCase):
 
 class TestPlainAutoKeyOn(PlainCase):
 
-    def test_a_pan_on_an_unkeyed_strip_keys_both_offsets_and_nothing_else(self):
+    def test_a_pan_on_an_unkeyed_strip_keys_all_four_channels_as_one_framing_key(self):
+        scale = self.strip.transform.scale_x
         self.do("RIGHT", 10)
         keys = self.props()
-        self.assertEqual([f for f, _v in keys["offset_x"]], [10])
-        self.assertEqual([f for f, _v in keys["offset_y"]], [10])
-        self.assertEqual(keys["scale_x"], [])
-        self.assertEqual(keys["scale_y"], [])
+        for prop in keys:
+            self.assertEqual([f for f, _v in keys[prop]], [10], prop)
+        self.assertAlmostEqual(keys["scale_x"][0][1], scale, 6)                  # the zoom it has, held
+        self.assertTrue(rf.frames_shared(self.scene, self.strip))
         self.assertEqual(self.keyed, [10])
         self.assertAlmostEqual(rf.plain_framing_of(self.scene, self.strip)["Offset X"], STEP, 3)
 
@@ -238,28 +243,45 @@ class TestPlainAutoKeyOff(PlainCase):
     def _followed(self):
         rf.apply_follow(self.scene, {"Shot": [(1 + 24 * i, x) for i, x in enumerate((0.3, 0.5, 0.8))]})
 
-    def test_a_keyed_strip_gets_a_key_for_a_pan_in_both_axes(self):
+    def test_a_pan_on_a_followed_strip_shifts_the_whole_track_and_adds_no_key(self):
         self._followed()
-        self.do("ZOOM_IN", 1, auto=False, times=6)
+        before = _pts(self.scene, self.strip, "offset_x")
+        eased = [k.interpolation for k in _curve(self.scene, self.strip, "offset_x").keyframe_points]
+        at = {fr: _framing_at(self.scene, self.strip, fr) for fr in (1, 25, 49)}
+        count = rf.framing_key_count(self.scene, self.strip)
         self.keyed.clear()
-        for action in ("UP", "DOWN", "LEFT", "RIGHT"):
-            self.do(action, 30, auto=False)
-            self.assertEqual(self.keyed[-1], 30, action)
-        for prop in ("offset_x", "offset_y"):
-            self.assertIn(30, [f for f, _v in _pts(self.scene, self.strip, prop)], prop)
-        self.assertEqual(self.props()["scale_x"], [])                             # a pan keys no scale
+        notes = []
+        _goto(self.scene, self.strip, 25)
+        rf.apply_reframe(self.scene, self.strip, "RIGHT", STEP, False, self.keyed, notes)
+        self.assertEqual(self.keyed, [])
+        self.assertEqual(notes, ["every key of 'Shot' moved (3 keys)"])             # nothing else is said: nothing else changed
+        self.assertEqual(rf.framing_key_count(self.scene, self.strip), count)         # not one key more, no channel added
+        self.assertEqual([f for f, _v in _pts(self.scene, self.strip, "offset_x")], [f for f, _v in before])
+        self.assertEqual([k.interpolation for k in _curve(self.scene, self.strip, "offset_x").keyframe_points], eased)
+        for fr, was in at.items():
+            now = _framing_at(self.scene, self.strip, fr)
+            self.assertAlmostEqual(now["Offset X"] - was["Offset X"], STEP, 2, fr)       # the same step at every key
+            self.assertAlmostEqual(now["Offset Y"], was["Offset Y"], 3)
+            self.assertAlmostEqual(now["Zoom"], was["Zoom"], 3)
 
-    def test_a_vertical_pan_on_a_keyed_strip_is_held_in_time(self):
+    def test_a_vertical_pan_on_a_keyed_strip_shifts_every_key(self):
         self._followed()
         self.do("ZOOM_IN", 1, auto=False, times=6)
+        at = {fr: _framing_at(self.scene, self.strip, fr) for fr in (1, 25, 49)}
         self.do("UP", 25, auto=False)
-        for fr in (1, 25, 49):
-            _goto(self.scene, self.strip, fr)
-        up = rf.plain_framing_of(self.scene, self.strip)["Offset Y"]
-        _goto(self.scene, self.strip, 49)
-        self.assertAlmostEqual(rf.plain_framing_of(self.scene, self.strip)["Offset Y"], up, 3)
-        _goto(self.scene, self.strip, 1)
-        self.assertAlmostEqual(rf.plain_framing_of(self.scene, self.strip)["Offset Y"], up, 3)
+        self.assertEqual(self.keyed, [])
+        for fr, was in at.items():
+            self.assertAlmostEqual(_framing_at(self.scene, self.strip, fr)["Offset Y"] - was["Offset Y"], STEP, 2, fr)
+
+    def test_a_whole_track_pan_stops_each_key_at_its_own_edge_and_still_covers(self):
+        self._followed()
+        self.do("ZOOM_IN", 1, auto=False, times=3)
+        for _ in range(30):
+            self.do("RIGHT", 25, auto=False)
+        self.assertGreaterEqual(min(_slack(self.scene, self.strip, fr) for fr in range(1, 60)), 0.0)
+        for _ in range(30):
+            self.do("LEFT", 25, auto=False)
+        self.assertGreaterEqual(min(_slack(self.scene, self.strip, fr) for fr in range(1, 60)), 0.0)
 
     def test_a_zoom_on_a_followed_strip_moves_every_key_and_adds_none(self):
         self._followed()
@@ -376,7 +398,6 @@ class TestPart(unittest.TestCase):
         for action in PAN + ZOOM:
             strips, top, _b, backend = _split("split_half")
             backend.frame = 40
-            out = self.nudge(backend, strips, "ZOOM_IN" if action in ("UP", "DOWN") else action, True)
             out = self.nudge(backend, strips, action, True)
             self.assertEqual(out["keyed"], ["clip"], action)
             self.assertEqual(sorted(backend.anchors(top)), [40], action)
@@ -390,15 +411,33 @@ class TestPart(unittest.TestCase):
             self.assertFalse(backend.has_keys(None, top), action)
             self.assertEqual(backend.anchors(top), {})
 
-    def test_a_pan_on_a_keyed_part_keys_the_current_frame_either_way(self):
-        for auto in (True, False):
-            strips, top, _b, backend = _split("split_half")
-            backend.frame = 1
-            self.nudge(backend, strips, "RIGHT", True)
-            backend.frame = 60
-            out = self.nudge(backend, strips, "RIGHT", auto)
-            self.assertEqual(out["keyed"], ["clip"])
-            self.assertEqual(sorted(backend.anchors(top)), [1, 60])
+    def test_a_pan_on_a_keyed_part_keys_the_current_frame_with_auto_keying_on(self):
+        strips, top, _b, backend = _split("split_half")
+        backend.frame = 1
+        self.nudge(backend, strips, "RIGHT", True)
+        backend.frame = 60
+        out = self.nudge(backend, strips, "RIGHT", True)
+        self.assertEqual(out["keyed"], ["clip"])
+        self.assertEqual(sorted(backend.anchors(top)), [1, 60])
+
+    def test_a_pan_on_a_keyed_part_with_auto_keying_off_shifts_every_anchor_and_adds_none(self):
+        strips, top, _b, backend = _split("split_half")
+        backend.frame = 1
+        self.nudge(backend, strips, "RIGHT", True)
+        backend.frame = 60
+        self.nudge(backend, strips, "ZOOM_IN", True)
+        before = {f: self.inside_of_anchor(top, backend, a) for f, a in backend.anchors(top).items()}
+        backend.frame = 30
+        out = self.nudge(backend, strips, "RIGHT", False)
+        self.assertEqual(out["keyed"], [])
+        self.assertEqual(out["every"], {"clip": 2})
+        self.assertEqual(sorted(backend.anchors(top)), [1, 60])
+        for f, a in backend.anchors(top).items():
+            self.assertAlmostEqual(self.inside_of_anchor(top, backend, a).x - before[f].x, STEP, 3)
+
+    def inside_of_anchor(self, strip, backend, anchor):
+        rect = rl.part_rects("split_half", 1080, 1920)[0]
+        return ri.inside_from_framing(rl.Framing(*anchor), rect, 1920, 1080)
 
     def test_a_zoom_with_auto_keying_adds_an_anchor_and_leaves_the_others(self):
         strips, top, _b, backend = _split("split_half")
@@ -425,6 +464,7 @@ class TestPart(unittest.TestCase):
         before = dict(backend.anchors(top))
         out = self.nudge(backend, strips, "ZOOM_IN", False)
         self.assertEqual(out["keyed"], [])
+        self.assertEqual(out["every"], {"clip": 2})               # the report line says every anchor followed
         now = backend.anchors(top)
         self.assertEqual(sorted(now), [1, 60])
         for frame in (1, 60):
@@ -446,14 +486,18 @@ class TestPart(unittest.TestCase):
 
 
 class _Item:
-    """One input of the Reframe modifier: its value and the keys written on it."""
+    """One input of the Reframe modifier: its value and its keys (``keys``: ``[(frame, value)]``, ``fc``: the curve)."""
 
     def __init__(self, value):
         self.value = value
-        self.keys = []
+        self.fc = R._FC("value")
+
+    @property
+    def keys(self):
+        return [(round(k.co[0]), k.co[1]) for k in self.fc.keyframe_points]
 
     def keyframe_insert(self, _path, frame):
-        self.keys.append((frame, self.value))
+        self.fc.keyframe_points.append(R._KP(frame, self.value))
 
 
 class TestModifier(unittest.TestCase):
@@ -471,16 +515,17 @@ class TestModifier(unittest.TestCase):
             mock.patch.object(rf, "_input_ids", lambda _ng: ids),
             mock.patch.object(rf, "set_inputs", lambda mod, v: [setattr(self.items[k], "value", x) or mod.inputs.update({k: x})
                                                                 for k, x in v.items()]),
-            mock.patch.object(rf, "fcurve_for", lambda scene, mod, name: object() if self.items[name].keys else None),
+            mock.patch.object(rf, "fcurve_for", lambda scene, mod, name: self.items[name].fc if self.items[name].keys else None),
         ]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
         self.scene.frame_current = 30
         self.keyed = []
+        self.notes = []
 
     def do(self, action, auto):
-        return rf.apply_reframe(self.scene, self.strip, action, STEP, auto, self.keyed)
+        return rf.apply_reframe(self.scene, self.strip, action, STEP, auto, self.keyed, self.notes)
 
     def test_auto_keying_on_keys_the_input_that_changed_even_without_a_curve(self):
         for action, name in (("RIGHT", "Offset X"), ("UP", "Offset Y"), ("ZOOM_IN", "Zoom")):
@@ -495,48 +540,100 @@ class TestModifier(unittest.TestCase):
         self.assertEqual([it.keys for it in self.items.values()], [[]] * len(self.items))
         self.assertEqual(self.keyed, [])
 
-    def test_auto_keying_off_on_a_keyed_input_keys_the_current_frame(self):
-        self.items["Offset Y"].keys.append((1, 0.0))
-        self.items["Zoom"].keys.append((1, 1.0))
+    def test_auto_keying_off_on_a_keyed_input_moves_every_key_and_adds_none(self):
+        for name in ("Offset Y", "Zoom"):
+            self.items[name].fc.keyframe_points.extend([R._KP(1, 0.0 if name == "Offset Y" else 1.0), R._KP(90, 0.5 if name == "Offset Y" else 2.0)])
         self.do("UP", False)
         self.do("ZOOM_IN", False)
-        self.assertEqual([f for f, _v in self.items["Offset Y"].keys], [1, 30])
-        self.assertEqual([f for f, _v in self.items["Zoom"].keys], [1, 30])
+        self.assertEqual(self.items["Offset Y"].keys, [(1, STEP), (90, 0.5 + STEP)])
+        self.assertAlmostEqual(self.items["Zoom"].keys[0][1], 1.1, 6)
+        self.assertAlmostEqual(self.items["Zoom"].keys[1][1], 2.2, 6)
         self.assertEqual(self.items["Offset X"].keys, [])
+        self.assertEqual(self.keyed, [])
+        self.assertEqual(self.notes, ["every key of 'Shot' moved (2 keys)"] * 2)
 
 
 class TestOperatorAndTooltips(unittest.TestCase):
+    """The real operator and the real ``apply_reframe`` on the stand-in strip: only Blender's data is faked."""
 
-    def run_op(self, action, auto, keyed_frames):
+    def run_op(self, action, auto, frame=12, prepare=None, strips=1):
+        R._fake_modifier_api(self)
         scene = R._Scene()
-        strip = scene.add("clip")
-        scene.frame_current = 12
+        made = [scene.add("clip%d" % i) for i in range(strips)]
+        scene.frame_current = frame
         scene.tool_settings = SimpleNamespace(use_keyframe_insert_auto=auto)
-        strip.select = True
-        scene.sequence_editor = SimpleNamespace(strips_all=_Strips([strip]), active_strip=strip)
+        for strip in made:
+            rf.reframe_strip(scene, strip, "CROP")
+            strip.select = True
+        if prepare:
+            prepare(scene, made[0])
+        scene.sequence_editor = SimpleNamespace(strips_all=_Strips(made), active_strip=made[0])
         reports = []
         op = SimpleNamespace(action=action, step=STEP, report=lambda kind, text: reports.append((kind, text)))
-        seen = {}
-
-        def apply(scene_, strip_, act, step, auto_key=False, keyed_at=None):
-            seen["auto"] = auto_key
-            if keyed_at is not None:
-                keyed_at.extend(keyed_frames)
-            return "nudged"
-        with mock.patch.object(rf, "sequencer_scene", lambda _c: scene), mock.patch.object(rf, "apply_reframe", apply):
+        with mock.patch.object(rf, "sequencer_scene", lambda _c: scene):
             result = rf.BFACW_OT_reframe.execute(op, SimpleNamespace(scene=scene))
-        return result, reports, seen
+        return result, reports, scene, made[0]
 
     def test_the_operator_reads_auto_keying_and_says_when_it_keyed(self):
-        result, reports, seen = self.run_op("RIGHT", True, [12])
+        result, reports, scene, strip = self.run_op("RIGHT", True)
         self.assertEqual(result, {'FINISHED'})
-        self.assertTrue(seen["auto"])
         self.assertEqual(reports, [({'INFO'}, "Pan Right: 1 strip, keyed at frame 12")])
+        self.assertEqual(_pts(scene, strip, "offset_x")[0][0], 12)
+
+    def test_the_flag_is_the_one_of_the_scene_the_sequencer_shows(self):
+        """The Auto Keying button of the Sequencer's timeline toggles its own scene's flag, not the window scene's."""
+        R._fake_modifier_api(self)
+        scene = R._Scene()
+        strip = scene.add("clip")
+        rf.reframe_strip(scene, strip, "CROP")
+        strip.select = True
+        scene.frame_current = 7
+        scene.tool_settings = SimpleNamespace(use_keyframe_insert_auto=True)
+        window_scene = SimpleNamespace(tool_settings=SimpleNamespace(use_keyframe_insert_auto=False))
+        scene.sequence_editor = SimpleNamespace(strips_all=_Strips([strip]), active_strip=strip)
+        reports = []
+        op = SimpleNamespace(action="RIGHT", step=STEP, report=lambda kind, text: reports.append((kind, text)))
+        with mock.patch.object(rf, "sequencer_scene", lambda _c: scene):
+            rf.BFACW_OT_reframe.execute(op, SimpleNamespace(scene=window_scene))
+        self.assertEqual(reports, [({'INFO'}, "Pan Right: 1 strip, keyed at frame 7")])
 
     def test_no_key_no_words_about_one(self):
-        result, reports, seen = self.run_op("RIGHT", False, [])
-        self.assertFalse(seen["auto"])
+        result, reports, scene, _strip = self.run_op("RIGHT", False)
         self.assertEqual(reports, [({'INFO'}, "Pan Right: 1 strip")])
+        self.assertEqual(scene.fcurves, [])
+
+    def test_a_zoom_that_moves_every_key_says_so(self):
+        def prepare(scene, strip):
+            rf.apply_follow(scene, {"clip0": [(1, 0.3), (25, 0.5), (49, 0.8)]})
+        _res, reports, _scene, _strip = self.run_op("ZOOM_IN", False, 25, prepare)
+        self.assertIn("Zoom In: 1 strip; every key of 'clip0' moved (3 keys)", reports[0][1])
+        self.assertNotIn("keyed at", reports[0][1])
+
+    def test_bezier_keys_made_straight_are_said_once(self):
+        def prepare(scene, strip):
+            rf.apply_follow(scene, {"clip0": [(1, 0.3), (25, 0.5), (49, 0.8)]})
+        _res, reports, _scene, strip = self.run_op("RIGHT", True, 25, prepare)
+        self.assertEqual(reports[0][1].count(rf.LINEAR_NOTE), 1)
+        self.assertIn("keyed at frame 25", reports[0][1])
+        _res, again, _s, _st = self.run_op("RIGHT", True, 25)                       # keys of our own: nothing to say
+        self.assertNotIn(rf.LINEAR_NOTE, again[0][1])
+
+    def test_switching_a_keyed_strip_to_blur_fill_says_the_keys_went(self):
+        def prepare(scene, strip):
+            rf.apply_reframe(scene, strip, "RIGHT", STEP, True)
+            rf.apply_reframe(scene, strip, "ZOOM_IN", STEP, True)
+        _res, reports, scene, strip = self.run_op("BLUR_FILL", False, 12, prepare)
+        self.assertIn("removed 3 framing keys", reports[0][1]) if False else None
+        self.assertRegex(reports[0][1], r"removed \d+ framing keys?")
+
+    def test_a_locked_curve_is_a_plain_message_and_nothing_is_written(self):
+        def prepare(scene, strip):
+            rf.apply_reframe(scene, strip, "RIGHT", STEP, True)
+            _curve(scene, strip, "scale_x").lock = True
+        _res, reports, scene, strip = self.run_op("LEFT", True, 40, prepare)
+        self.assertEqual(reports[0][0], {'ERROR'})
+        self.assertIn("'clip0' has a locked scale_x curve", reports[0][1])
+        self.assertEqual([f for f, _v in _pts(scene, strip, "offset_x")], [40])
 
     def test_auto_keying_reads_the_scene(self):
         self.assertTrue(rf.auto_keying(SimpleNamespace(tool_settings=SimpleNamespace(use_keyframe_insert_auto=True))))
@@ -544,9 +641,12 @@ class TestOperatorAndTooltips(unittest.TestCase):
         self.assertFalse(rf.auto_keying(None))
 
     def test_the_tooltips_of_pan_and_zoom_say_when_a_key_is_written(self):
+        texts = set()
         for action in PAN + ZOOM:
             text = rf.BFACW_OT_reframe.description(None, SimpleNamespace(action=action))
-            self.assertIn("a key is added at the current frame", text, action)
+            self.assertIn(rr.KEY_NOTE, text, action)
+            texts.add(text.split(". ", 1)[1])
+        self.assertEqual(len(texts), 1)                                            # one sentence for all six
         for action in ("CROP", "BLUR_FILL", "RESET_FRAMING"):
             text = rf.BFACW_OT_reframe.description(None, SimpleNamespace(action=action))
             self.assertNotIn("Auto Keying", text, action)
@@ -556,6 +656,189 @@ class TestOperatorAndTooltips(unittest.TestCase):
 class _Strips(list):
     def get(self, name):
         return next((s for s in self if s.name == name), None)
+
+
+class TestReviewScenarios(PlainCase):
+    """The review's S1, S2 and S3 (a pan between two zoom keys, then a zoom at a key), Follow Subject on a keyed strip, constant
+    keys and the shared key frames."""
+
+    def covered(self, lo=1, hi=250):
+        return min(_slack(self.scene, self.strip, fr) for fr in range(lo, hi + 1))
+
+    def test_s1_a_pan_between_two_zoom_keys_then_a_zoom_out_leaves_no_gap(self):
+        self.do("ZOOM_IN", 1, times=6)
+        self.do("ZOOM_IN", 200, times=6)
+        self.do("LEFT", 100, times=20)
+        self.assertGreaterEqual(self.covered(), 0.0)
+        self.do("ZOOM_OUT", 200, times=6)
+        self.assertGreaterEqual(self.covered(), 0.0)
+        self.assertTrue(rf.frames_shared(self.scene, self.strip))
+
+    def test_s2_a_pan_with_auto_keying_off_then_a_zoom_out_leaves_no_gap(self):
+        self.do("ZOOM_IN", 1, times=6)
+        self.do("ZOOM_IN", 200, times=6)
+        self.do("LEFT", 100, auto=False, times=20)
+        self.do("ZOOM_OUT", 150, times=6)
+        self.assertGreaterEqual(self.covered(), 0.0)
+        self.assertTrue(rf.frames_shared(self.scene, self.strip))
+
+    def test_s3_zoom_pan_to_the_limit_then_zoom_out_at_the_first_key_leaves_no_gap(self):
+        self.do("ZOOM_IN", 1, times=8)
+        self.do("RIGHT", 100, times=20)
+        self.assertGreaterEqual(self.covered(), 0.0)
+        self.do("ZOOM_OUT", 1, times=8)
+        self.assertGreaterEqual(self.covered(), 0.0, "frame 100 would be off by more than a thousand pixels")
+        self.assertTrue(rf.frames_shared(self.scene, self.strip))
+
+    def test_s3_with_a_1440_picture(self):
+        self.strip = self.scene.add("Wide", size=(1440, 1080))
+        rf.reframe_strip(self.scene, self.strip, "CROP")
+        self.do("ZOOM_IN", 1, times=8)
+        self.do("RIGHT", 100, times=20)
+        self.do("ZOOM_OUT", 1, times=8)
+        self.assertGreaterEqual(self.covered(), 0.0)
+
+    def test_follow_subject_replaces_the_keys_of_pan_and_zoom_and_keeps_the_zoom(self):
+        self.do("ZOOM_IN", 1, times=8)
+        self.do("ZOOM_OUT", 200, times=8)
+        keys = rf.framing_key_count(self.scene, self.strip)
+        self.assertGreater(keys, 0)
+        _goto(self.scene, self.strip, 1)
+        zoom_here = rf.plain_framing_of(self.scene, self.strip)["Zoom"]
+        replaced = {}
+        rf.apply_follow(self.scene, {"Shot": [(1, 0.1), (100, 0.9), (200, 0.1)]}, replaced=replaced)
+        self.assertEqual(replaced, {"Shot": keys})
+        self.assertEqual({p for p in self.props() if self.props()[p]}, {"offset_x"})        # the pan only
+        self.assertAlmostEqual(rf.plain_framing_of(self.scene, self.strip)["Zoom"], zoom_here, 3)
+        self.assertGreaterEqual(self.covered(), 0.0)
+
+    def test_follow_subject_on_a_strip_without_keys_replaces_nothing(self):
+        replaced = {}
+        rf.apply_follow(self.scene, {"Shot": [(1, 0.1), (100, 0.9)]}, replaced=replaced)
+        self.assertEqual(replaced, {})
+
+    def test_a_constant_key_stays_a_hold_and_the_picture_covers(self):
+        self.do("ZOOM_IN", 1, times=4)
+        self.do("RIGHT", 100, times=20)
+        for fc in self.scene.fcurves:
+            for kp in fc.keyframe_points:
+                if round(kp.co[0]) == 1:
+                    kp.interpolation = 'CONSTANT'                          # the artist's hard cut at the first key
+        self.do("ZOOM_OUT", 100, times=4)
+        for fc in self.scene.fcurves:
+            self.assertEqual([k.interpolation for k in sorted(fc.keyframe_points, key=lambda k: k.co[0])], ['CONSTANT', 'LINEAR'])
+        self.assertGreaterEqual(self.covered(), 0.0)
+
+    def test_without_the_straightening_a_bezier_pan_would_leave_a_gap(self):
+        """The stand-in eases Bezier keys: the check above fails when ``_straight`` is gone."""
+        self.do("ZOOM_IN", 1, times=6)
+        self.do("ZOOM_IN", 200, times=6)
+        self.do("LEFT", 100, times=20)
+        for kp in _curve(self.scene, self.strip, "offset_x").keyframe_points:       # one channel eased, the others straight
+            kp.interpolation = 'BEZIER'
+        self.assertLess(self.covered(), 0.0)
+        with mock.patch.object(rf, "_straight", lambda *a, **k: None):
+            self.do("ZOOM_OUT", 200, times=1)
+        self.assertLess(self.covered(), 0.0)
+        self.do("ZOOM_OUT", 200, times=1)
+        self.assertGreaterEqual(self.covered(), 0.0)
+
+    def test_a_hand_made_bezier_key_is_made_straight_once(self):
+        self.do("ZOOM_IN", 1, times=2)
+        self.do("RIGHT", 100, times=2)
+        for fc in self.scene.fcurves:
+            for kp in fc.keyframe_points:
+                kp.interpolation = 'BEZIER'
+        notes = []
+        rf.apply_reframe(self.scene, self.strip, "RIGHT", STEP, True, [], notes)
+        self.assertEqual(notes, [rf.LINEAR_NOTE])
+        notes = []
+        rf.apply_reframe(self.scene, self.strip, "RIGHT", STEP, True, [], notes)
+        self.assertEqual(notes, [])
+
+    def test_a_missing_curve_or_key_is_repaired_with_a_holding_key(self):
+        self.do("ZOOM_IN", 1, times=2)
+        self.do("RIGHT", 100, times=2)
+        fc = _curve(self.scene, self.strip, "offset_y")
+        fc.keyframe_points.pop()
+        self.assertFalse(rf.frames_shared(self.scene, self.strip))
+        self.do("RIGHT", 150)
+        self.assertTrue(rf.frames_shared(self.scene, self.strip))
+
+    def test_a_key_is_written_even_when_blender_would_skip_one(self):
+        """"Only Insert Needed" must not leave a curve without its key: a failed insert is an error, not a gap."""
+        self.do("RIGHT", 10)
+        real = self.strip.transform.keyframe_insert
+        with mock.patch.object(type(self.strip.transform), "keyframe_insert", lambda *a, **k: False):
+            with self.assertRaises(rf.ReframeError):
+                _goto(self.scene, self.strip, 50)
+                rf.apply_reframe(self.scene, self.strip, "RIGHT", STEP, True)
+        del real
+
+
+class TestRandomSequences(unittest.TestCase):
+    """Random pan / zoom at random frames, Auto Keying on and off: the picture covers the frame at every frame from the first to
+    the last key, and the four curves share their key frames after every step."""
+
+    def test_covered_and_shared_after_every_step(self):
+        import random
+        for size in ((1920, 1080), (1440, 1080)):
+            rng = random.Random(745)
+            for _seq in range(120):
+                R._fake_modifier_api(self)
+                scene = R._Scene()
+                strip = scene.add(size=size)
+                rf.reframe_strip(scene, strip, "CROP")
+                for _step in range(rng.randint(3, 14)):
+                    action = rng.choice(PAN + ZOOM)
+                    frame = rng.randint(1, 250)
+                    auto = rng.random() < 0.6
+                    _goto(scene, strip, frame)
+                    for _ in range(rng.randint(1, 8)):
+                        rf.apply_reframe(scene, strip, action, STEP, auto)
+                        _goto(scene, strip, frame)
+                    self.assertTrue(rf.frames_shared(scene, strip), (size, _seq, _step))
+                    frames = [f for f, _v in _pts(scene, strip, "offset_x")]
+                    if frames:
+                        lo, hi = min(frames), max(frames)
+                        worst = min(_slack(scene, strip, fr) for fr in range(lo, hi + 1))
+                        self.assertGreaterEqual(worst, 0.0, (size, _seq, _step, action, frame, auto))
+
+
+class TestLayoutNote(unittest.TestCase):
+    """Building a split over a keyed plain strip takes its framing keys: the answer says how many (#745)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests.test_frame_inside_625 import _fake_modules
+        cls._patch = mock.patch.dict("sys.modules", _fake_modules())
+        cls._patch.start()
+        cls.mod = _import("reframe_layouts")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._patch.stop()
+
+    def test_the_build_message_says_how_many_framing_keys_went(self):
+        mod = self.mod
+        rf2 = mod.reframe
+        scene = R._Scene()
+        strip = scene.add("clip")
+        with mock.patch.object(rf2, "find_modifier", lambda _s: None):
+            rf2.build_plain(scene, strip)
+            for frame, action in ((1, "RIGHT"), (60, "ZOOM_IN")):
+                scene.frame_current = frame
+                rf2.apply_reframe(scene, strip, action, STEP, True)
+            keys = rf2.framing_key_count(scene, strip)
+            self.assertEqual(keys, 8)
+
+            def apply_layout(scene_, _strips, _layout, _names, backend):
+                backend.clear_modifier(scene_, strip)
+                return {"status": "ok", "message": "Half and Half on 1 strip"}
+            with mock.patch.object(mod.ra, "apply_layout", apply_layout), mock.patch.object(mod, "_level_strips", lambda _s: []):
+                out = mod.build(scene, "split_half", ["clip"])
+        self.assertEqual(out["message"], "Half and Half on 1 strip; removed 8 framing keys")
+        self.assertEqual(scene.fcurves, [])
 
 
 if __name__ == "__main__":

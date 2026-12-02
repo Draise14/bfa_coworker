@@ -476,9 +476,10 @@ def ease_framing_keys(scene: Any, strip: Any) -> None:
                 fc.update()
 
 
-def clear_plain(scene: Any, strip: Any) -> None:
+def clear_plain(scene: Any, strip: Any) -> int:
     """Take the plain crop off *strip*: keys (every framing key: the pan, and the vertical offset and scale that Pan and Zoom
-    keyed with Auto Keying, #745), marker, crop and transform back to neutral."""
+    keyed with Auto Keying, #745), marker, crop and transform back to neutral.  How many keys went."""
+    gone = framing_key_count(scene, strip)
     clear_framing_keys(scene, strip, all_keys=True)
     try:
         del strip[rp.MARKER]
@@ -487,6 +488,7 @@ def clear_plain(scene: Any, strip: Any) -> None:
     _reset_transform(strip)
     c = strip.crop
     c.min_x = c.max_x = c.min_y = c.max_y = 0
+    return gone
 
 
 def plain_framing_of(scene: Any, strip: Any) -> dict[str, float]:
@@ -580,7 +582,7 @@ def to_plain(scene: Any, strip: Any, from_blur: bool = False) -> bool:
     return True
 
 
-def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False) -> str:
+def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False, notes: list[str] | None = None) -> str:
     """Frame *strip* in *mode*; returns added / kept / reset / converted.
 
     ``CROP`` is the strip's own crop and transform (no modifier, #632); ``BLUR_FILL`` is the Reframe
@@ -629,7 +631,9 @@ def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False) -> str
     w, h = canvas_size(scene)
     sw, sh = source_size(strip)
     if mod is None and plain:
-        clear_plain(scene, strip)
+        gone = clear_plain(scene, strip)                    # the plain crop goes: so do its keys, and the report says so (#745)
+        if gone and notes is not None:
+            notes.append("removed {:d} framing key{:s}".format(gone, "" if gone == 1 else "s"))
     action, values = rm.plan_modifier(get_inputs(mod) if mod else None, mode, sw, sh, w, h, reset)
     if mod is None:
         mod = strip.modifiers.new(MOD_NAME, type='COMPOSITOR')
@@ -748,8 +752,8 @@ def make_vertical(scene: Any, mode: str = "CROP", in_copy: bool = True, resoluti
 # -- Nudge / mode / reset ------------------------------------------------------------------
 
 def auto_keying(context_or_scene: Any) -> bool:
-    """Whether Auto Keying is on (the timeline header's record button, ``tool_settings.use_keyframe_insert_auto``): of the
-    window's scene, where the artist sees the button."""
+    """Whether Auto Keying is on in *context_or_scene* (``tool_settings.use_keyframe_insert_auto``).  Pass the scene the Sequencer
+    shows: the Auto Keying button of its timeline toggles that scene's flag, not the window scene's (tried in Bforartists 5.2.3)."""
     try:
         return bool(context_or_scene.tool_settings.use_keyframe_insert_auto)
     except AttributeError:
@@ -759,6 +763,25 @@ def auto_keying(context_or_scene: Any) -> bool:
 def _keyed(keyed_at: list[int] | None, scene: Any, keyed: bool) -> None:
     if keyed and keyed_at is not None:
         keyed_at.append(int(scene.frame_current))
+
+
+def _nudge_input(scene: Any, mod: Any, name: str, change: Any, auto_key: bool, keyed_at: list[int] | None,
+                 notes: list[str] | None, strip: Any) -> None:
+    """One pan or zoom step of a Blur Fill / modifier input, by :func:`reframe_rule`'s rule per input: Auto Keying on keys the
+    current frame; off, an input with a curve moves every key of it by the step (no key is added), one without changes its value."""
+    now = float(get_inputs(mod)[name])
+    fc = fcurve_for(scene, mod, name)
+    if auto_key:
+        _keyed(keyed_at, scene, _set_animated(scene, mod, name, change(now), True))
+    elif fc is None:
+        set_inputs(mod, {name: change(now)})
+    else:
+        for kp in fc.keyframe_points:
+            _move_key(kp, change(float(kp.co[1])))
+        fc.update()
+        set_inputs(mod, {name: change(now)})
+        if notes is not None:
+            notes.append("every key of '{:s}' moved ({:d} keys)".format(strip.name, len(fc.keyframe_points)))
 
 
 def _set_animated(scene: Any, mod: Any, name: str, value: Any, auto_key: bool = False) -> bool:
@@ -775,7 +798,8 @@ def _set_animated(scene: Any, mod: Any, name: str, value: Any, auto_key: bool = 
 # -- Pan and zoom of a plain strip: keyed (#745) -------------------------------------------
 
 _FRAME_PROPS = ("offset_x", "offset_y", "scale_x", "scale_y")
-_KEY_PROPS = ("offset_x", "offset_y", "scale_x")        # scale_y goes with scale_x
+_PAN_STEPS = {"LEFT": ("Offset X", -1.0), "RIGHT": ("Offset X", 1.0), "UP": ("Offset Y", 1.0), "DOWN": ("Offset Y", -1.0)}
+LINEAR_NOTE = "framing keys made linear so the picture covers the frame between keys"
 
 
 def _framing_curves(scene: Any, strip: Any) -> dict[str, Any]:
@@ -787,6 +811,23 @@ def _framing_curves(scene: Any, strip: Any) -> dict[str, Any]:
 def framing_keyed(scene: Any, strip: Any) -> bool:
     """True when the plain strip's offsets or scale carry keys (Follow Subject's, Zoom To's, or this module's)."""
     return bool(_framing_curves(scene, strip))
+
+
+def framing_key_count(scene: Any, strip: Any) -> int:
+    """How many framing keys (points on the offset and scale curves) the plain strip has."""
+    return sum(len(fc.keyframe_points) for fc in _framing_curves(scene, strip).values())
+
+
+def frames_shared(scene: Any, strip: Any) -> bool:
+    """A framing key always carries all four channels (#745): the four curves are there and have keys on the same frames
+    (True for a strip without framing keys)."""
+    curves = _framing_curves(scene, strip)
+    if not curves:
+        return True
+    if set(curves) != set(_FRAME_PROPS):
+        return False
+    sets = [{int(round(kp.co[0])) for kp in fc.keyframe_points} for fc in curves.values()]
+    return all(s == sets[0] for s in sets)
 
 
 def _hand_keyed(scene: Any, strip: Any) -> bool:
@@ -807,18 +848,19 @@ def _key_frames(curves: dict[str, Any]) -> list[int]:
     return sorted({int(round(kp.co[0])) for fc in curves.values() for kp in fc.keyframe_points})
 
 
-def _set_value(strip: Any, prop: str, value: float) -> None:
-    setattr(strip.transform, prop, float(value))
-    if prop == "scale_x":
-        strip.transform.scale_y = float(value)
-
-
 def _key_value(strip: Any, prop: str, value: float, frame: int) -> None:
-    """Key *prop* at *frame* with *value* (scale_x and scale_y go together)."""
-    _set_value(strip, prop, value)
-    strip.transform.keyframe_insert(prop, frame=frame)
-    if prop == "scale_x":
-        strip.transform.keyframe_insert("scale_y", frame=frame)
+    """Key *prop* at *frame* with *value* (a key is always written, whatever the preference "Only Insert Needed" says: the four
+    curves must share their frames)."""
+    setattr(strip.transform, prop, float(value))
+    if strip.transform.keyframe_insert(prop, frame=frame) is False:
+        raise ReframeError("'{:s}': Blender did not write the {:s} key at frame {:d}.".format(strip.name, prop, frame))
+
+
+def _check_unlocked(scene: Any, strip: Any) -> None:
+    """Nothing is written to a strip whose framing curve is locked (a half-written key set would be worse than none)."""
+    for prop, fc in _framing_curves(scene, strip).items():
+        if getattr(fc, "lock", False):
+            raise ReframeError("'{:s}' has a locked {:s} curve: unlock it (Graph Editor), or Reset Framing.".format(strip.name, prop))
 
 
 def _move_key(kp: Any, value: float) -> None:
@@ -828,41 +870,97 @@ def _move_key(kp: Any, value: float) -> None:
     kp.handle_right[1] += delta
 
 
-def _write_keys(scene: Any, strip: Any, parts: dict[int, Any], props: Iterable[str]) -> None:
-    """Write the strip numbers of each ``frame -> Part`` of *parts* onto the keys of *props*: a key that is there moves in place
-    (its handles with it; ``scale_y`` follows ``scale_x``), a frame without one gets a key; a property without a curve keeps
-    its static value when every frame agrees and is keyed at each frame when they differ."""
+def _write_keys(scene: Any, strip: Any, parts: dict[int, Any]) -> None:
+    """Write the strip numbers of each ``frame -> Part`` of *parts* on all four curves: a key that is there moves in place (its
+    handles with it), a frame without one gets a key."""
     curves = _framing_curves(scene, strip)
-    for prop in props:
-        twins = [curves[p] for p in ((prop, "scale_y") if prop == "scale_x" else (prop,)) if p in curves]
-        values = {fr: _part_value(part, prop) for fr, part in parts.items()}
-        if not twins and values and max(values.values()) - min(values.values()) <= 1e-6 * max(1.0, abs(max(values.values()))):
-            continue                                            # the same everywhere: the static value (set by the caller)
-        for fr, value in sorted(values.items()):
-            moved = False
-            for fc in twins:
-                for kp in fc.keyframe_points:
-                    if round(kp.co[0]) == fr:
-                        _move_key(kp, value)
-                        moved = True
-            if not moved:
+    for prop in _FRAME_PROPS:
+        fc = curves.get(prop)
+        for fr, part in sorted(parts.items()):
+            value = _part_value(part, prop)
+            kp = next((k for k in (fc.keyframe_points if fc is not None else ()) if round(k.co[0]) == fr), None)
+            if kp is not None:
+                _move_key(kp, value)
+            else:
                 _key_value(strip, prop, value, fr)
-        for fc in twins:
+                fc = _framing_curves(scene, strip).get(prop)
+        if fc is not None:
             fc.update()
 
 
-def _make_linear(scene: Any, strip: Any) -> None:
-    """Once the scale is keyed, every framing key is a straight line to the next.  The picture covers the frame when its offsets
-    and scale each stay inside a limit that is itself a straight line of the scale; Bezier curves bend each channel its own way
-    and the picture can leave the frame between two keys (measured in Blender 5.2.4: 78 pixels of black after four keys), so
-    the segments are made one shape.  (Offsets with a fixed scale have fixed limits: those keys keep their curves.)"""
-    curves = _framing_curves(scene, strip)
-    if "scale_x" not in curves and "scale_y" not in curves:
-        return
-    for fc in curves.values():
+def _shift_in_place(curves: dict[str, Any], parts: dict[int, Any], props: Iterable[str]) -> bool:
+    """Move the values of the keys that are there (*parts*: ``frame -> Part``) on the curves of *props*, adding no key and leaving
+    every interpolation as it is: what Auto Keying off does to a keyed framing (#745).  False, and nothing moved, when a property
+    that has no curve would need a different value at different frames (then the caller keys it)."""
+    props = tuple(props)
+    for prop in props:
+        if prop not in curves:
+            values = [_part_value(part, prop) for part in parts.values()]
+            if values and max(values) - min(values) > 1e-6 * max(1.0, abs(max(values))):
+                return False
+    for prop in props:
+        fc = curves.get(prop)
+        if fc is None:
+            continue
         for kp in fc.keyframe_points:
-            kp.interpolation = 'LINEAR'
+            part = parts.get(int(round(kp.co[0])))
+            if part is not None:
+                _move_key(kp, _part_value(part, prop))
         fc.update()
+    return True
+
+
+def _share_frames(scene: Any, strip: Any, old: dict[int, dict[str, float]] | None = None) -> None:
+    """Give every framing curve a key on every frame any of them has one (a holding key with the value the strip has there:
+    *old* by frame, else the curve, else the static value), so the picture covers the frame between keys (#745)."""
+    curves = _framing_curves(scene, strip)
+    if not curves:
+        return
+    frames = _key_frames(curves)
+    for prop in _FRAME_PROPS:
+        fc = curves.get(prop)
+        have = {int(round(kp.co[0])) for kp in fc.keyframe_points} if fc is not None else set()
+        for fr in frames:
+            if fr in have:
+                continue
+            if old is not None and fr in old:
+                value = old[fr][prop]
+            elif fc is not None:
+                value = _evaluate(fc, fr)
+            else:
+                value = float(getattr(strip.transform, prop))
+            _key_value(strip, prop, value, fr)
+        fc = _framing_curves(scene, strip).get(prop)
+        if fc is not None:
+            fc.update()
+
+
+def _interpolations(scene: Any, strip: Any) -> dict[tuple[str, int], str]:
+    return {(p, int(round(kp.co[0]))): kp.interpolation for p, fc in _framing_curves(scene, strip).items()
+            for kp in fc.keyframe_points}
+
+
+def _straight(scene: Any, strip: Any, before: dict[tuple[str, int], str], notes: list[str] | None) -> None:
+    """The four keys of one frame share an interpolation, and it is a straight line or a hold: the picture covers the frame
+    when its offsets and scale each stay inside a limit that is itself a straight line of the scale, and a hold keeps the key's
+    own values, which cover.  Bezier curves bend each channel its own way and the picture can leave the frame between two keys
+    (measured in Blender 5.2.4: 78 pixels of black after four keys).  A hold (CONSTANT) stays a hold; every other key becomes
+    LINEAR, and *notes* says so once when a key that was there before the call changed."""
+    curves = _framing_curves(scene, strip)
+    changed = False
+    for fr in _key_frames(curves):
+        kps = {p: kp for p, fc in curves.items() for kp in fc.keyframe_points if int(round(kp.co[0])) == fr}
+        hold = any(kp.interpolation == 'CONSTANT' for kp in kps.values())
+        want = 'CONSTANT' if hold else 'LINEAR'
+        for prop, kp in kps.items():
+            if kp.interpolation != want:
+                if before.get((prop, fr), want) != want:
+                    changed = True
+                kp.interpolation = want
+    for fc in curves.values():
+        fc.update()
+    if changed and notes is not None and LINEAR_NOTE not in notes:
+        notes.append(LINEAR_NOTE)
 
 
 def _show_part(scene: Any, strip: Any, part: Any) -> None:
@@ -892,7 +990,7 @@ class _Reader:
         return _rl.framing_of((0, 0, w, h), v["scale_x"], (v["offset_x"], v["offset_y"]), sw, sh, w, h)
 
 
-def _rekey_for_frame(scene: Any, strip: Any) -> None:
+def _rekey_for_frame(scene: Any, strip: Any, notes: list[str] | None = None) -> None:
     """A keyed plain strip made for another frame size: every key is made again for this one (each keeps what it looks at)."""
     sw, sh = source_size(strip)
     fw, fh = frame_size(scene)
@@ -900,76 +998,93 @@ def _rekey_for_frame(scene: Any, strip: Any) -> None:
     curves = _framing_curves(scene, strip)
     if marker == (fw, fh) or not curves:
         return
+    _check_unlocked(scene, strip)
     read = _Reader(scene, strip, curves, marker)
-    again = {fr: rp.free_framing_part(sw, sh, fw, fh, read.framing(fr)) for fr in _key_frames(curves)}
+    frames = _key_frames(curves)
+    old = {fr: read.values(fr) for fr in frames}
+    before = _interpolations(scene, strip)
+    again = {fr: rp.free_framing_part(sw, sh, fw, fh, read.framing(fr)) for fr in frames}
     shown = rp.free_framing_part(sw, sh, fw, fh, read.framing(int(scene.frame_current)))
-    _write_keys(scene, strip, again, _KEY_PROPS)
+    _write_keys(scene, strip, again)
+    _share_frames(scene, strip, old)
     _show_part(scene, strip, shown)
-    _make_linear(scene, strip)
+    _straight(scene, strip, before, notes)
 
 
-def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any) -> None:
-    """Pan or zoom a plain strip with keys (#745).  ``how.scope`` ``FRAME``: the change is keyed on the current frame as one
-    framing key (a pan: both offsets; a zoom: scale and offsets), every other key stays as it is; ``ALL`` (a zoom with Auto
-    Keying off on a keyed strip): every key zooms and keeps its own subject, none is added.  The strip has no crop while it is
+def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes: list[str] | None = None) -> None:
+    """Pan or zoom a plain strip with keys (#745).  A framing key always carries all four channels.  ``how.scope`` ``FRAME``: the
+    change is keyed on the current frame (the four values there), every other key stays as it is; ``ALL`` (a zoom with Auto
+    Keying off on a keyed strip): every key pans by the step (each clamped to its own limit) or zooms and keeps its own subject,
+    none is added.  The strip has no crop while it is
     keyed: crop is a whole number, so a crop and a keyed offset would not meet between two keys."""
     sw, sh = source_size(strip)
     fw, fh = frame_size(scene)
     frame = int(scene.frame_current)
-    _rekey_for_frame(scene, strip)                         # (a no-op unless keyed and the frame size changed)
+    _check_unlocked(scene, strip)
+    _rekey_for_frame(scene, strip, notes)                  # (a no-op unless keyed and the frame size changed)
     mw, mh = rp.marker_canvas(plain_marker(strip), (fw, fh))        # an unkeyed strip is read in the frame it was made for
     curves = _framing_curves(scene, strip)
     frames = _key_frames(curves)
     read = _Reader(scene, strip, curves, (mw, mh))
-    if how.scope == rr.ALL:                                # a zoom: every key, each keeping what it looks at
+    old = {fr: read.values(fr) for fr in sorted(set(frames) | {frame})}      # read before anything is written
+    before = _interpolations(scene, strip)
+    if how.scope == rr.ALL:                                # Auto Keying off: every key moves by the step, none is added
         factor = (1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step)
         parts = {}
         for fr in sorted(set(frames) | {frame}):
-            fm = read.framing(fr)
-            zoom = min(10.0, max(1.0, fm.zoom / rm.BLEED * factor)) * rm.BLEED
-            parts[fr] = rp.free_framing_part(sw, sh, fw, fh, _rl.Framing(fm.u, fm.v, zoom))
+            if action in rr.ZOOM_ACTIONS:                  # every key zooms and keeps what it looks at
+                fm = read.framing(fr)
+                zoom = min(10.0, max(1.0, fm.zoom / rm.BLEED * factor)) * rm.BLEED
+                parts[fr] = rp.free_framing_part(sw, sh, fw, fh, _rl.Framing(fm.u, fm.v, zoom))
+            else:                                          # every key pans by the step, clamped to its own limit
+                v = old[fr]
+                at = rp.plain_framing(sw, sh, mw, mh, v["scale_x"], (v["offset_x"], v["offset_y"]))
+                name, d = _PAN_STEPS[action]
+                at[name] = rm.clamp(at[name] + d * step)
+                part = rp.plain_part(sw, sh, fw, fh, at["Offset X"], at["Offset Y"], at["Zoom"], free=True)
+                parts[fr] = part._replace(scale=v["scale_x"]) if (mw, mh) == (fw, fh) else part
         shown = parts[frame]
         if frame not in frames:
             del parts[frame]
-        _write_keys(scene, strip, parts, _KEY_PROPS)
+        if notes is not None:
+            notes.append("every key of '{:s}' moved ({:d} keys)".format(strip.name, len(frames)))
+        props = _FRAME_PROPS if action in rr.ZOOM_ACTIONS else ("offset_x" if action in ("LEFT", "RIGHT") else "offset_y",)
+        if _shift_in_place(curves, parts, props):
+            _show_part(scene, strip, shown)                # the keys are where they were, only their values moved
+            return
+        _write_keys(scene, strip, parts)
     else:
-        here = read.values(frame)
+        here = old[frame]
         now = rp.plain_framing(sw, sh, mw, mh, here["scale_x"], (here["offset_x"], here["offset_y"]))
         if action in rr.PAN_ACTIONS:
-            name, d = {"LEFT": ("Offset X", -step), "RIGHT": ("Offset X", step), "UP": ("Offset Y", step),
-                       "DOWN": ("Offset Y", -step)}[action]
-            now[name] = rm.clamp(now[name] + d)
-            props = ("offset_x", "offset_y")
+            name, d = _PAN_STEPS[action]
+            now[name] = rm.clamp(now[name] + d * step)
         else:
             z = now["Zoom"] * ((1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step))
             now["Zoom"] = min(10.0, max(1.0, z))
-            props = ("offset_x", "offset_y", "scale_x")
         shown = rp.plain_part(sw, sh, fw, fh, now["Offset X"], now["Offset Y"], now["Zoom"], free=True)
-        old = {fr: read.values(fr) for fr in frames}        # read before anything is written
-        for prop in props:                                 # a property with no key yet holds its value at the other keys
-            if prop not in curves:
-                for fr in frames:
-                    _key_value(strip, prop, old[fr][prop], fr)
-        for prop in props:
-            _key_value(strip, prop, _part_value(shown, prop), frame)
+        if action in rr.PAN_ACTIONS and (mw, mh) == (fw, fh):      # a pan keeps the zoom the strip has: its scale as it is
+            shown = shown._replace(scale=here["scale_x"])
+        _write_keys(scene, strip, {frame: shown})
+    _share_frames(scene, strip, old)
     _show_part(scene, strip, shown)
-    _make_linear(scene, strip)
+    _straight(scene, strip, before, notes)
 
 
 def _nudge_plain(scene: Any, strip: Any, action: str, step: float, auto_key: bool = False,
-                 keyed_at: list[int] | None = None) -> str:
+                 keyed_at: list[int] | None = None, notes: list[str] | None = None) -> str:
     """Pan / zoom a plain-crop strip: the same steps as the modifier's inputs.  Keys follow :func:`reframe_rule.rule` (#745):
-    with Auto Keying on (*auto_key*) a pan or zoom keys what it changed on the current frame; a strip that has no keys and Auto
-    Keying off stays unkeyed; a keyed strip gets a key for a pan, and every key zooms for a zoom.  *keyed_at* gets the frame when
-    a key was written."""
+    with Auto Keying on (*auto_key*) a pan or zoom keys what it changed on the current frame; with it off a strip that has no
+    keys stays unkeyed and a keyed one moves as a whole (every key pans by the step, or zooms), no key is added.  *keyed_at*
+    gets the frame when a key was written, *notes* the sentences the report line adds."""
     if strip.get(rp.PUNCH) is not None:             # Zoom To keyed it (#542): its keys would override a nudge
         raise ReframeError("'{:s}' has a Zoom To punch-in keyed: use Reset Framing, or Zoom To again (then Pan and Zoom key "
                            "as usual).".format(strip.name))
     how = rr.rule(action, auto_key, framing_keyed(scene, strip))
     result = "zoomed" if action in rr.ZOOM_ACTIONS else "nudged"
     if how.key:
-        _key_plain(scene, strip, action, step, how)
-        if keyed_at is not None and how.scope == rr.FRAME:
+        _key_plain(scene, strip, action, step, how, notes)
+        if keyed_at is not None and how.scope == rr.FRAME:         # (Auto Keying off adds no key: "every key moved")
             keyed_at.append(int(scene.frame_current))
         return result
     f = plain_framing_of(scene, strip)
@@ -988,7 +1103,7 @@ _PART_ACTIONS = {"LEFT", "RIGHT", "UP", "DOWN", "ZOOM_IN", "ZOOM_OUT"}
 
 
 def _reframe_part(scene: Any, strip: Any, action: str, step: float, auto_key: bool = False,
-                  keyed_at: list[int] | None = None) -> str:
+                  keyed_at: list[int] | None = None, notes: list[str] | None = None) -> str:
     """Pan, zoom or reset the picture inside *strip*, a part of a split (#741): its Frame Inside values, the other part
     untouched.  Centre Crop and Blur Fill make the strip one picture again, as the layout buttons do (``single``)."""
     if action in {"CROP", "BLUR_FILL"}:
@@ -1013,15 +1128,18 @@ def _reframe_part(scene: Any, strip: Any, action: str, step: float, auto_key: bo
         raise ReframeError("'{:s}' {:s}".format(strip.name, reason))
     if keyed_at is not None and out.get("keyed"):
         keyed_at.append(int(scene.frame_current))
+    if notes is not None:
+        for name, count in (out.get("every") or {}).items():
+            notes.append("every key of '{:s}' moved ({:d} keys)".format(name, count))
     return "reset" if action == "RESET_FRAMING" else "nudged" if action in {"LEFT", "RIGHT", "UP", "DOWN"} else "zoomed"
 
 
 def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1, auto_key: bool = False,
-                  keyed_at: list[int] | None = None) -> str:
+                  keyed_at: list[int] | None = None, notes: list[str] | None = None) -> str:
     """Do one Reframe *action* on *strip*; returns what happened (``nudged``, ``zoomed``, ``reset``...).  *auto_key*: Auto Keying is
-    on (a pan or zoom keys what it changed, :mod:`wand.reframe_rule`); *keyed_at* gets the frame of every key the call wrote."""
+    on (a pan or zoom keys what it changed, :mod:`wand.reframe_rule`); *keyed_at* gets the frame of every key the call wrote, *notes* the sentences for the report line."""
     if _layouts.is_split_part(strip):          # a split's parts have crop and transform, not the modifier (#606, #741)
-        return _reframe_part(scene, strip, action, step, auto_key, keyed_at)
+        return _reframe_part(scene, strip, action, step, auto_key, keyed_at, notes)
     mod = find_modifier(strip)
     if mod is None and plain_marker(strip) is None and action == "RESET_FRAMING":
         return "none"                           # never framed: nothing to reset (#742)
@@ -1037,10 +1155,10 @@ def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1, auto_k
         if action == "CROP":
             return "mode"
         if action == "BLUR_FILL":
-            reframe_strip(scene, strip, "BLUR_FILL")
+            reframe_strip(scene, strip, "BLUR_FILL", notes=notes)
             return "mode"
         if action in {"LEFT", "RIGHT", "UP", "DOWN", "ZOOM_IN", "ZOOM_OUT"}:
-            return _nudge_plain(scene, strip, action, step, auto_key, keyed_at)
+            return _nudge_plain(scene, strip, action, step, auto_key, keyed_at, notes)
         raise ReframeError("Unknown Reframe action {!r}.".format(action))
     vals = get_inputs(mod)
     if action == "RESET_FRAMING":
@@ -1053,15 +1171,13 @@ def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1, auto_k
     if action == "BLUR_FILL":
         _set_animated(scene, mod, "Blur Fill", True)
         return "mode"
-    deltas = {"LEFT": ("Offset X", -step), "RIGHT": ("Offset X", step), "UP": ("Offset Y", step),
-              "DOWN": ("Offset Y", -step)}
-    if action in deltas:
-        name, d = deltas[action]
-        _keyed(keyed_at, scene, _set_animated(scene, mod, name, rm.clamp(float(vals[name]) + d), auto_key))
+    if action in _PAN_STEPS:
+        name, d = _PAN_STEPS[action]
+        _nudge_input(scene, mod, name, lambda v: rm.clamp(v + d * step), auto_key, keyed_at, notes, strip)
         return "nudged"
     if action in {"ZOOM_IN", "ZOOM_OUT"}:
-        z = float(vals["Zoom"]) * ((1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step))
-        _keyed(keyed_at, scene, _set_animated(scene, mod, "Zoom", min(10.0, max(0.1, z)), auto_key))
+        factor = (1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step)
+        _nudge_input(scene, mod, "Zoom", lambda v: min(10.0, max(0.1, v * factor)), auto_key, keyed_at, notes, strip)
         return "zoomed"
     raise ReframeError("Unknown Reframe action {!r}.".format(action))
 
@@ -1170,15 +1286,22 @@ def start_follow(scene: Any, strips: Iterable[Any], follow: str = "auto", layout
     return reframe_subjects.start(scene, strips, follow, layout, on_done)
 
 
-def _follow_plain(scene: Any, strip: Any, samples: list[tuple[int, Any]], fps: float, smooth: bool = True) -> int:
-    """Key the pan of a plain-crop strip (``transform.offset_x``) from the subject positions."""
+def _follow_plain(scene: Any, strip: Any, samples: list[tuple[int, Any]], fps: float, smooth: bool = True,
+                  replaced: dict[str, int] | None = None) -> int:
+    """Key the pan of a plain-crop strip (``transform.offset_x``) from the subject positions.  Follow Subject replaces the
+    framing animation (#745): on a strip with framing keys (Follow Subject's own, Pan and Zoom with Auto Keying, a zoom keyed by
+    hand) every one of them goes first, the strip keeps the framing it shows on the current frame as a static one, and
+    *replaced* says how many keys went."""
     sw, sh = source_size(strip)
     fw, fh = frame_size(scene)
     f = plain_framing_of(scene, strip)
     keys = rm.smooth_track(samples, fps) if smooth else [(int(fr), float(x)) for fr, x in samples if x is not None]
     if not keys:
         return 0
-    _clear_plain_keys(scene, strip)
+    gone = framing_key_count(scene, strip)
+    _clear_plain_keys(scene, strip, all_keys=True)
+    if gone and replaced is not None:
+        replaced[strip.name] = gone
     for frame, x in keys:
         part = rp.subject_part(sw, sh, fw, fh, x, f["Offset Y"], f["Zoom"])
         _apply_part(strip, part)
@@ -1187,7 +1310,8 @@ def _follow_plain(scene: Any, strip: Any, samples: list[tuple[int, Any]], fps: f
     return len(keys)
 
 
-def apply_follow(scene: Any, results: dict[str, list[tuple[int, Any]]], smooth: bool = True) -> dict[str, int]:
+def apply_follow(scene: Any, results: dict[str, list[tuple[int, Any]]], smooth: bool = True,
+                 replaced: dict[str, int] | None = None) -> dict[str, int]:
     """Key Offset X from sampled subject positions; returns keys per strip.  *smooth* False: the positions
     are already keys (smoothed per shot by ``subject_find``, which never smooths across a cut)."""
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
@@ -1200,7 +1324,7 @@ def apply_follow(scene: Any, results: dict[str, list[tuple[int, Any]]], smooth: 
         mod = find_modifier(strip)
         if mod is None:
             if plain_marker(strip) is not None and strip.get(rp.PUNCH) is None:     # a punch-in keeps its own keys (#542)
-                keyed[name] = _follow_plain(scene, strip, samples, fps, smooth)
+                keyed[name] = _follow_plain(scene, strip, samples, fps, smooth, replaced)
             continue
         sw, sh = source_size(strip)
         zoom = float(get_inputs(mod).get("Zoom", 1.0))
@@ -1401,8 +1525,9 @@ class BFACW_OT_reframe(Operator):
         refused: list[str] = []
         nothing: list[str] = []                          # Reset Framing on a strip that was never framed (#742)
         gone: set[str] = set()
-        auto_key = auto_keying(getattr(context, "scene", None) or scene)      # the record button of the timeline (#745)
+        auto_key = auto_keying(scene)             # the record button of the Sequencer's own timeline: its scene's flag (#745)
         keyed: list[int] = []
+        notes: list[str] = []
         for name in names:
             s = ed.strips_all.get(name)
             if s is None or name in gone:                  # made one picture with its partner a moment ago
@@ -1414,7 +1539,7 @@ class BFACW_OT_reframe(Operator):
                 partner = _layouts.find_partner(ed.strips_all, s)
                 gone.update([partner.name] if partner is not None else [])
             try:
-                result = apply_reframe(scene, s, self.action, self.step, auto_key, keyed)
+                result = apply_reframe(scene, s, self.action, self.step, auto_key, keyed, notes)
             except ReframeError as ex:                  # each strip by its own rule; the others go on
                 refused.append(str(ex))
                 continue
@@ -1443,6 +1568,8 @@ class BFACW_OT_reframe(Operator):
         line = "; ".join(pieces)
         if keyed:
             line += ", keyed at frame {:d}".format(keyed[-1]) if len(set(keyed)) == 1 else ", keyed"
+        for note in dict.fromkeys(notes):
+            line += "; " + note
         if refused:
             line += ". Not changed: " + refused[0] + (" (and {:d} more)".format(len(refused) - 1) if len(refused) > 1 else "")
         self.report({'WARNING'} if refused else {'INFO'}, line)

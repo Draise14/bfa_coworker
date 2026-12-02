@@ -7,7 +7,7 @@
 Edit by Transcript in Blender (Tier 4, Video 7, #498): the transcript of a clip as text in the
 Text Editor; editing the text edits the video.
 
-* **Edit Transcript** (Sequencer: the Coworker Video panel and the Strip menu): the active sound
+* **Edit by Transcript** (Sequencer: the Coworker Video panel and the Strip menu): the active sound
   or movie strip's transcript (``transcripts.py``) becomes a text data-block, one line per
   sentence with a time mark, shown in a Text Editor (the Sequencer's area is split when the
   screen has none).  The text carries :data:`transcript_edit.PROP` (the media file, its
@@ -51,7 +51,7 @@ from typing import Any
 
 import bpy  # pylint: disable=import-error
 from bpy.props import BoolProperty, IntProperty, StringProperty  # pylint: disable=import-error
-from bpy.types import Operator, Panel  # pylint: disable=import-error
+from bpy.types import Menu, Operator, Panel  # pylint: disable=import-error
 
 from . import transcript_edit as te
 from .shared import icon as safe_icon
@@ -67,7 +67,7 @@ HOLD_RETRY_S = 0.5          # a held back Live edit looks again this often
 CHECK_PAUSE_S = 0.4         # the panel's preview of the edit, this long after the last key
 _TICK_S = 0.25
 NOT_TRANSCRIBED = ("“{:s}” hasn't been transcribed yet: run Auto Captions on it (it transcribes first) or ask "
-                   "Coworker to transcribe it, then Edit Transcript again")
+                   "Coworker to transcribe it, then Edit by Transcript again")
 
 # Per text (by name): what the timer last saw and the preview of the pending edit.
 _SEEN: dict[str, dict[str, Any]] = {}
@@ -610,6 +610,10 @@ def apply_text(text: Any, body: str | None = None, keep_text: bool = False, dry_
     the caller's undo step (the operator's, the tool's) takes it all back with one Ctrl+Z; before
     any change it leaves the timeline as it was."""
     progress = {"changed": False}
+    state = state_of(text)
+    if state and state.get("mode") == "captions":           # Edit Captions (#766): its own diff and strips
+        from . import caption_edit_ops
+        return caption_edit_ops.apply(text, keep_text=keep_text, dry_run=dry_run)
     try:
         return _apply_text(text, body, keep_text, dry_run, padding, confirm, progress)
     except Exception as ex:  # pylint: disable=broad-exception-caught
@@ -799,6 +803,9 @@ def refresh_text(text: Any) -> dict[str, Any]:
     state = state_of(text)
     if state is None:
         return {"status": "error", "message": "Not a transcript text"}
+    if state.get("mode") == "captions":
+        from . import caption_edit_ops
+        return caption_edit_ops.refresh(text)
     try:
         got = view_now(state)
     except _Problem as ex:
@@ -836,6 +843,15 @@ def line_frames(text: Any, state: dict | None = None) -> dict[int, int]:
     if seen.get("lines_for") == key:
         return seen["line_frames"]
     body = text.as_string()
+    if state.get("mode") == "captions":
+        from . import caption_edit_ops
+        frames = caption_edit_ops.line_frames(text, state)
+        seen["lines_for"] = key
+        seen["line_frames"] = frames
+        seen["sorted"] = sorted((f, n) for n, f in frames.items())
+        seen["sorted_frames"] = [f for f, _n in seen["sorted"]]
+        seen["last_frame"] = caption_edit_ops.last_frame(text, state)
+        return frames
     if key[0] == state.get("applied"):
         frames = {int(a): int(b) for a, b in _j(state, "lines", [])}
     else:
@@ -922,7 +938,7 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
     """Edit the video by its words: the transcript of the active sound or movie strip opens as text in the Text Editor"""
 
     bl_idname = "bfacw.open_transcript"
-    bl_label = "Edit Transcript"
+    bl_label = "Edit by Transcript"
     bl_description = agent_line(__doc__)
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -967,7 +983,7 @@ class _TextOp:
     @classmethod
     def poll(cls, context):
         if _context_text(context) is None:
-            cls.poll_message_set("Show a transcript text (Sequencer > Strip > Edit Transcript)")
+            cls.poll_message_set("Show a transcript text (Sequencer > Strip > Edit by Transcript)")
             return False
         return True
 
@@ -1216,14 +1232,45 @@ def _pending_edit(text: Any, state: dict) -> dict | None:
     if seen.get("edit_for") == (h, state.get("applied")):
         return seen.get("edit")
     try:
-        plan = _plan(dict(state), body)
-        edit, preview = plan["edit"], plan["summary"]
+        if state.get("mode") == "captions":
+            from . import caption_edit_ops
+            plan = caption_edit_ops.plan(dict(state), body)
+            edit, preview = plan["edit"], plan["summary"]
+        else:
+            plan = _plan(dict(state), body)
+            edit, preview = plan["edit"], plan["summary"]
+            edit["cut_lines"] = _cut_lines(state, body, plan["cut"])
     except (OSError, ValueError, _Problem):
         edit, preview = None, None
     seen["edit_for"] = (h, state.get("applied"))
     seen["edit"] = edit
     seen["preview"] = preview
     return edit
+
+
+def _cut_lines(state: dict, body: str, cut: list) -> list[int]:
+    """The lines of *body* that lost words which the edit cuts (a badge on each; a line deleted whole has none left)."""
+    if not cut:
+        return []
+    tokens = _j(state, "tokens", [])
+    rows = _j(state, "base_lines", [])
+    gone = set(int(w) for w in cut)
+    try:
+        now = te.line_words(tokens, body, rows)
+    except (TypeError, ValueError, KeyError, IndexError):
+        return []
+    out = []
+    for line, ws in now.items():
+        if not ws:
+            continue
+        have = {int(w) for w in ws}
+        for _mark, first, count in rows:
+            row = {int(w) for w, _t in tokens[first:first + count]}
+            if have & row:
+                if have < row and row & gone:
+                    out.append(int(line))
+                break
+    return sorted(out)
 
 
 def _cached_edit(text: Any, state: dict) -> tuple[dict | None, dict | None]:
@@ -1265,9 +1312,37 @@ class BFACW_OT_transcript_remove_fillers(_TextOp, Operator):  # type: ignore[mis
 
     PENDING = "Apply or undo your text edits first: the filler words are listed from the timeline, and this would apply them too"
 
-    def invoke(self, context, _event):
+    @classmethod
+    def poll(cls, context):
+        """In the Text Editor on a transcript text, or in the Sequencer on the selected clip (#766: its transcript is read
+        without showing the Text Editor)."""
+        text = _context_text(context)
+        if text is not None and not _is_captions(state_of(text)):
+            return True
+        if _seq_scene.poll(cls, context) and _source_strip(context) is not None:
+            return True
+        cls.poll_message_set("Select a sound or movie strip that has been transcribed, or show a transcript text")
+        return False
+
+    def _resolve(self, context) -> Any:
+        """The transcript text to read: the open one, else the selected clip's (made, or brought up to date, without
+        showing it).  Raises :class:`_Problem`."""
         text = self.text(context)
-        if text is None:
+        if text is not None and not _is_captions(state_of(text)):
+            return text
+        scene = _seq_scene.sequencer_scene(context) or context.scene
+        strip = _source_strip(context)
+        if strip is None:
+            raise _Problem("Select a sound or movie strip that has been transcribed")
+        text, _note = open_transcript(scene, strip)
+        self.text_name = text.name
+        return text
+
+    def invoke(self, context, _event):
+        try:
+            text = self._resolve(context)
+        except _Problem as ex:
+            self.report({'WARNING'}, str(ex))
             return {'CANCELLED'}
         if pending(text):
             self.report({'ERROR'}, self.PENDING)
@@ -1302,8 +1377,10 @@ class BFACW_OT_transcript_remove_fillers(_TextOp, Operator):  # type: ignore[mis
             col.label(text="... and {:d} more".format(len(found) - 12))
 
     def execute(self, context):
-        text = self.text(context)
-        if text is None:
+        try:
+            text = self._resolve(context)
+        except _Problem as ex:
+            self.report({'WARNING'}, str(ex))
             return {'CANCELLED'}
         if pending(text):
             self.report({'ERROR'}, self.PENDING)
@@ -1423,32 +1500,34 @@ class BFACW_OT_transcript_make_captions(_TextOp, Operator):  # type: ignore[misc
 
 # -- the Text Editor: panel, header, overlay ---------------------------------------------------------
 
-def _draw_flags(layout: Any, text: Any, flags: list) -> None:
+def _is_captions(state: dict | None) -> bool:
+    return bool(state) and state.get("mode") == "captions"
+
+
+MODE_NAME = {False: "Edit by Transcript", True: "Edit Captions"}
+
+
+def _draw_flags(layout: Any, flags: list) -> None:
+    """The flagged lines as plain labels (no buttons in the sidebar: click the line in the text)."""
     box = layout.box()
     col = box.column(align=True)
-    col.label(text="{:s} flagged: nothing cut there".format(_plural(len(flags), "line")), icon=safe_icon('ERROR'))
+    col.label(text="{:s} flagged: nothing applied there".format(_plural(len(flags), "line")), icon=safe_icon('ERROR'))
     for f in flags[:8]:
-        row = col.row(align=True)
-        op = row.operator(BFACW_OT_transcript_seek.bl_idname, text="Line {:d}".format(f["line"] + 1),
-                          icon=safe_icon('TRIA_RIGHT'), emboss=False)
-        op.line = f["line"]
-        op.play = False                     # a flagged line: the playhead goes there, nothing plays
-        op.text_name = text.name
-        row.label(text="“{:s}”".format(f["text"][:28] + ("..." if len(f["text"]) > 28 else "")))
-    if flags:
-        col.label(text={"no_audio": "No audio behind it",
-                        "ambiguous": "The same words more than once: which one?"}.get(
-                            flags[0]["reason"], "It no longer matches what is said"))
+        shown = f.get("text") or ""
+        col.label(text="Line {:d}: {:s}".format(f["line"] + 1, f.get("message") or {
+            "no_audio": "no audio behind it", "ambiguous": "the same words more than once: which one?"}.get(
+                f["reason"], "it no longer matches what is said")) if not shown else
+                  "Line {:d}: “{:s}”".format(f["line"] + 1, shown[:28] + ("..." if len(shown) > 28 else "")))
 
 
 class BFACW_PT_transcript(Panel):  # type: ignore[misc]
-    """Edit by Transcript in the Text Editor's sidebar (only for transcript texts)"""
+    """The open document's state and modes in the Text Editor's sidebar (Edit by Transcript and Edit Captions); its operations are in the header"""
 
-    bl_label = WHAT
+    bl_label = "Edit by Transcript / Edit Captions"
     bl_idname = "BFACW_PT_transcript"
     bl_space_type = 'TEXT_EDITOR'
     bl_region_type = 'UI'
-    bl_category = CATEGORY
+    bl_category = CATEGORY          # no Text Editor tab fits better: the sidebar's own tabs are Text and Tools
 
     @classmethod
     def poll(cls, context):
@@ -1458,16 +1537,24 @@ class BFACW_PT_transcript(Panel):  # type: ignore[misc]
         layout = self.layout
         text = _context_text(context)
         state = state_of(text)
+        captions = _is_captions(state)
         col = layout.column(align=True)
-        col.label(text=os.path.basename(state.get("path", "")), icon=safe_icon('FILE_MOVIE'))
+        col.label(text="Mode: " + MODE_NAME[captions], icon=safe_icon('FONT_DATA' if captions else 'TEXT'))
+        if not captions:
+            col.label(text=os.path.basename(state.get("path", "")), icon=safe_icon('FILE_MOVIE'))
         col.label(text="Scene: {:s}".format(state.get("scene", "")), icon=safe_icon('SEQUENCE'))
         is_pending = _is_pending(text, state)
         edit, preview = _cached_edit(text, state) if is_pending else (None, None)       # cached: no work per redraw
         box = layout.box()
         if not is_pending:
-            box.label(text="The text matches the timeline", icon=safe_icon('CHECKMARK'))
+            box.label(text="The text matches the captions" if captions else "The text matches the timeline",
+                      icon=safe_icon('CHECKMARK'))
         elif edit is None or preview is None:
             box.label(text="Checking your edit...", icon=safe_icon('TIME'))
+        elif captions:
+            from . import caption_edit_ops
+            what = caption_edit_ops.summary_text(preview.get("counts", {}))
+            box.label(text=("To apply: " + what) if what else "Nothing to apply", icon=safe_icon('MODIFIER' if what else 'INFO'))
         elif edit["changed"]:
             bits = []
             if preview["cut_words"]:
@@ -1485,52 +1572,15 @@ class BFACW_PT_transcript(Panel):  # type: ignore[misc]
         if note:
             box.label(text=note, icon=safe_icon('TIME'))
         row = layout.row(align=True)
-        row.scale_y = 1.4
-        row.operator(BFACW_OT_transcript_apply.bl_idname, icon=safe_icon('CHECKMARK'))
-        row = layout.row(align=True)
         row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live", icon=safe_icon('REC'),
                      depress=bool(state.get("live"))).option = "live"
         row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Follow", icon=safe_icon('LINKED'),
                      depress=bool(state.get("follow", True))).option = "follow"
-        col = layout.column(align=True)
-        col.operator(BFACW_OT_transcript_jump_to_playhead.bl_idname, icon=safe_icon('PLAY'))
-        col.operator(BFACW_OT_transcript_seek.bl_idname, icon=safe_icon('TIME'))
-        col.operator(BFACW_OT_transcript_refresh.bl_idname, icon=safe_icon('FILE_REFRESH'))
         flags = edit.get("flags") if edit is not None else ([] if is_pending else [
             dict(f, line=f["line"] - 1) for f in _j(state, "flags", [])])
         if flags:
-            _draw_flags(layout, text, flags)
-        layout.separator()
-        _wands_header(layout)
-        col = layout.column(align=True)
-        # what makes something first, what cuts words or sound away last (wand rules, #610)
-        _wand(col, BFACW_OT_transcript_make_captions.bl_idname, "Make Captions...", "captions", "FONT_DATA")
-        _wand(col, "bfacw.make_chapters", "Make Chapters...", "chapters", "MARKER_HLT")
-        _wand(col, BFACW_OT_transcript_remove_silences.bl_idname, "Remove Silences", "remove_silences", "SPEAKER")
-        _wand(col, BFACW_OT_transcript_remove_fillers.bl_idname, "Remove Filler Words...", "remove_silences",
-              "X")
-
-
-def _wands_header(layout: Any) -> None:
-    """The section header of the wands: the wand icon, else a Blender one (a header has an icon, #610)."""
-    value = 0
-    try:
-        from .wand import icons
-        value = icons.icon_id("wand")
-    except Exception:  # pylint: disable=broad-exception-caught
-        pass
-    if value:
-        layout.label(text="Wands", icon_value=value)
-    else:
-        layout.label(text="Wands", icon=safe_icon('SHADERFX'))
-
-
-def _wand(layout: Any, idname: str, text: str, icon: str, fallback: str) -> None:
-    try:
-        from .wand import icons
-        icons.operator(layout, idname, name=icon, fallback=fallback, text=text)
-    except Exception:  # pylint: disable=broad-exception-caught
-        layout.operator(idname, text=text, icon=safe_icon(fallback))
+            _draw_flags(layout, flags)
+        layout.label(text="Apply, Play and the rest: the Text Editor's header", icon=safe_icon('INFO'))
 
 
 def _header_menus() -> Any:
@@ -1539,11 +1589,74 @@ def _header_menus() -> Any:
     return getattr(bpy.types, "TEXT_MT_editor_menus", None) or getattr(bpy.types, "TEXT_HT_header", None)
 
 
+def _wide(context: Any) -> int:
+    """How much of the header's row there is room for: 2 labels on the mode buttons, 1 the icon row, 0 only Apply and
+    the menu.  The widths are in pixels at UI scale 1 (the Text Editor's own menus take about 420 of them)."""
+    region = getattr(context, "region", None)
+    width = float(getattr(region, "width", 0) or 0)
+    if width <= 0:
+        return 1
+    scale = float(getattr(getattr(context.preferences, "system", None), "ui_scale", 1.0) or 1.0)
+    return 2 if width >= 1500 * scale else 1 if width >= 960 * scale else 0
+
+
+def _mode_button(row: Any, mode: str, active: bool, labels: bool) -> None:
+    name, wand, fallback = (("Edit by Transcript", "transcribe", 'TEXT') if mode == "TRANSCRIPT" else
+                            ("Edit Captions", "captions", 'FONT_DATA'))
+    value = 0
+    try:
+        from .wand import icons
+        value = icons.icon_id(wand)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+    kwargs: dict[str, Any] = {"text": name if labels else "", "depress": active}
+    if value:
+        kwargs["icon_value"] = value
+    else:
+        kwargs["icon"] = safe_icon(fallback)
+    row.operator("bfacw.text_mode", **kwargs).mode = mode
+
+
+class BFACW_MT_text_document(Menu):  # type: ignore[misc]
+    """Every operation of the open document, by name (the header's buttons and what has no button)"""
+
+    bl_label = "Document"
+    bl_idname = "BFACW_MT_text_document"
+
+    def draw(self, context):
+        layout = self.layout
+        text = _context_text(context)
+        state = state_of(text) if text is not None else None
+        captions = _is_captions(state)
+        layout.operator(BFACW_OT_transcript_apply.bl_idname, text="Apply", icon=safe_icon('CHECKMARK'))
+        layout.operator(BFACW_OT_transcript_refresh.bl_idname, icon=safe_icon('FILE_REFRESH'))
+        layout.separator()
+        layout.operator(BFACW_OT_transcript_seek.bl_idname, icon=safe_icon('PLAY'))
+        layout.operator(BFACW_OT_transcript_jump_to_playhead.bl_idname, icon=safe_icon('CURSOR'))
+        layout.separator()
+        live = bool(state.get("live")) if state else False
+        follow = bool(state.get("follow", True)) if state else True
+        layout.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live: " + ("on" if live else "off"),
+                        icon=safe_icon('REC')).option = "live"
+        layout.operator(BFACW_OT_transcript_toggle.bl_idname, text="Follow: " + ("on" if follow else "off"),
+                        icon=safe_icon('LINKED')).option = "follow"
+        layout.separator()
+        if captions:
+            layout.operator("bfacw.captions_insert_at_playhead", icon=safe_icon('ADD'))
+        else:
+            layout.operator(BFACW_OT_transcript_make_captions.bl_idname, text="Make Captions...", icon=safe_icon('FONT_DATA'))
+            layout.operator(BFACW_OT_transcript_remove_silences.bl_idname, icon=safe_icon('SPEAKER'))
+            layout.operator(BFACW_OT_transcript_remove_fillers.bl_idname, text="Remove Filler Words...", icon=safe_icon('X'))
+            layout.operator("bfacw.transcript_add_as_caption", icon=safe_icon('FONT_DATA'))
+
+
 def _draw_header(self: Any, context: Any) -> None:
     text = _context_text(context)
     if text is None:
         return
     state = state_of(text)
+    captions = _is_captions(state)
+    room = _wide(context)
     layout = self.layout
     layout.separator()
     row = layout.row(align=True)
@@ -1551,11 +1664,38 @@ def _draw_header(self: Any, context: Any) -> None:
         row.emboss = 'NORMAL'               # buttons, not menu titles, among the header's menus
     except (AttributeError, TypeError):
         pass
+    if room:
+        _mode_button(row, "TRANSCRIPT", not captions, room > 1)
+        _mode_button(row, "CAPTIONS", captions, room > 1)
+        layout.separator()
+        row = layout.row(align=True)
+        try:
+            row.emboss = 'NORMAL'
+        except (AttributeError, TypeError):
+            pass
     row.operator(BFACW_OT_transcript_apply.bl_idname, text="Apply", icon=safe_icon('CHECKMARK'))
-    row.operator(BFACW_OT_transcript_make_captions.bl_idname, text="", icon=safe_icon('FONT_DATA'))   # #595
-    row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live", icon=safe_icon('REC'),
-                 depress=bool(state.get("live"))).option = "live"
-    _draw_play(row, bool(getattr(getattr(context, "screen", None), "is_animation_playing", False)))
+    if room:
+        row.operator(BFACW_OT_transcript_refresh.bl_idname, text="", icon=safe_icon('FILE_REFRESH'))
+        layout.separator()
+        row = layout.row(align=True)
+        try:
+            row.emboss = 'NORMAL'
+        except (AttributeError, TypeError):
+            pass
+        _draw_play(row, bool(getattr(getattr(context, "screen", None), "is_animation_playing", False)))
+        layout.separator()
+        row = layout.row(align=True)
+        try:
+            row.emboss = 'NORMAL'
+        except (AttributeError, TypeError):
+            pass
+        row.operator(BFACW_OT_transcript_toggle.bl_idname, text="", icon=safe_icon('REC'),
+                     depress=bool(state.get("live"))).option = "live"
+        if captions:
+            row.operator("bfacw.captions_insert_at_playhead", text="", icon=safe_icon('ADD'))
+        layout.separator()
+        row = layout.row(align=True)
+    row.menu(BFACW_MT_text_document.bl_idname, text="Captions" if captions else "Transcript", icon=safe_icon("COLLAPSEMENU"))
 
 
 def _draw_play(row: Any, playing: bool) -> None:
@@ -1569,10 +1709,31 @@ def _draw_play(row: Any, playing: bool) -> None:
 
 _FLAG_RGBA = (0.95, 0.35, 0.25, 0.85)
 _PLAY_RGBA = (0.35, 0.6, 1.0, 0.18)
+_BADGES: dict[str, Any] = {"hash": None, "lines": {}}
+
+
+def _badge_kinds(text: Any, state: dict) -> dict[int, list[str]]:
+    """``{0-based line: [badge kinds]}`` for the text as it is now (from what the timer last worked out)."""
+    kinds: dict[int, list[str]] = {}
+    if _is_pending(text, state):
+        edit = (_SEEN.get(text.name) or {}).get("edit") or {}
+        if _is_captions(state):
+            for line, ks in (edit.get("badges") or {}).items():
+                kinds[int(line)] = list(ks)
+            return kinds
+        for line in edit.get("cut_lines") or ():
+            kinds.setdefault(int(line), []).append("cut")
+        for f in edit.get("flags") or ():
+            kinds.setdefault(f["line"], []).append(f["reason"] if f["reason"] in ("no_audio", "ambiguous") else "no_match")
+        return kinds
+    if not _is_captions(state):
+        for f in _j(state, "flags", []):
+            kinds.setdefault(int(f["line"]) - 1, []).append(f["reason"] if f["reason"] in ("no_audio", "ambiguous") else "no_match")
+    return kinds
 
 
 def _draw_overlay() -> None:
-    """The line playing (a band) and the flagged lines (a red mark at the left and a note)."""
+    """The line playing (a band) and the flagged lines (a mark at the left edge and rounded tags at the right)."""
     try:
         context = bpy.context
         space = context.space_data
@@ -1581,22 +1742,17 @@ def _draw_overlay() -> None:
         if not state:
             return
         region = context.region
-        flagged: dict[int, str] = {}
-        if _is_pending(text, state):
-            edit = _SEEN.get(text.name, {}).get("edit")
-            for f in (edit or {}).get("flags") or ():
-                flagged.setdefault(f["line"], f["reason"])
-        else:
-            for f in _j(state, "flags", []):
-                flagged.setdefault(int(f["line"]) - 1, f["reason"])
+        kinds = _badge_kinds(text, state)
         playing = playing_line(text, state)
-        if playing is None and not flagged:
+        if playing is None and not kinds:
             return
         import gpu  # pylint: disable=import-error
         from gpu_extras.batch import batch_for_shader  # pylint: disable=import-error
+        from . import text_badges
         shader = gpu.shader.from_builtin('UNIFORM_COLOR')
         gpu.state.blend_set('ALPHA')
         height = _line_height(space)
+        scale = context.preferences.system.ui_scale
 
         def band(line: int, x0: float, x1: float, rgba: tuple) -> float | None:
             x, y = space.region_location_from_cursor(line, 0)
@@ -1612,18 +1768,25 @@ def _draw_overlay() -> None:
 
         if playing is not None:
             band(playing, 0, region.width, _PLAY_RGBA)
-        if flagged:
+        if kinds:
             import blf  # pylint: disable=import-error
-            for line, reason in flagged.items():
-                bottom = band(line, 0, 4 * context.preferences.system.ui_scale, _FLAG_RGBA)
+            blf.size(0, 11 * scale)
+            for line, ks in kinds.items():
+                bottom = band(line, 0, 4 * scale, text_badges.EDGE)
                 if bottom is None:
                     continue
-                note = {"no_audio": "no audio", "ambiguous": "which one?"}.get(reason, "doesn't match")
-                blf.size(0, 11 * context.preferences.system.ui_scale)
-                w, _h = blf.dimensions(0, note)
-                blf.color(0, *_FLAG_RGBA)
-                blf.position(0, region.width - w - 24, bottom + height * 0.25, 0)
-                blf.draw(0, note)
+                tags = text_badges.layout(ks, region.width - 12 * scale, height, scale, lambda s: blf.dimensions(0, s)[0])
+                for tag in tags:
+                    y0, y1 = bottom + height * 0.1, bottom + height * 0.1 + tag["height"]
+                    pts = text_badges.rounded_rect(tag["x0"], y0, tag["x1"], y1, tag["radius"])
+                    mid = ((tag["x0"] + tag["x1"]) / 2.0, (y0 + y1) / 2.0)
+                    fan = [mid] + pts + [pts[0]]
+                    batch = batch_for_shader(shader, 'TRI_FAN', {"pos": fan})
+                    shader.uniform_float("color", tag["fill"])
+                    batch.draw(shader)
+                    blf.color(0, *tag["text"])
+                    blf.position(0, tag["text_x"], y0 + (tag["height"] - blf.dimensions(0, "Ag")[1]) / 2.0, 0)
+                    blf.draw(0, tag["label"])
         gpu.state.blend_set('NONE')
     except Exception:  # pylint: disable=broad-exception-caught
         pass                                # never break the editor's drawing
@@ -1801,7 +1964,11 @@ def _tick_inner() -> float:
             seen["sig_checked"] = now
             scene = bpy.data.scenes.get(state.get("scene", ""))
             if scene is not None and scene.sequence_editor is not None:
-                sig = _signature([_piece(s) for s in source_strips(scene, state["source"])])
+                if state.get("mode") == "captions":
+                    from . import caption_edit_ops
+                    sig = caption_edit_ops.timeline_signature(state)
+                else:
+                    sig = _signature([_piece(s) for s in source_strips(scene, state["source"])])
                 if sig != state.get("sig"):
                     out = refresh_text(text)
                     if out["status"] == "ok":
@@ -2063,7 +2230,7 @@ def _undo_open(scene: Any, strip: Any, target: Any, snapshot: tuple | None) -> N
 _CLASSES = (BFACW_OT_open_transcript, BFACW_OT_transcript_apply, BFACW_OT_transcript_refresh,
             BFACW_OT_transcript_jump_to_playhead, BFACW_OT_transcript_seek, BFACW_OT_transcript_toggle,
             BFACW_OT_transcript_remove_fillers, BFACW_OT_transcript_remove_silences,
-            BFACW_OT_transcript_make_captions, BFACW_PT_transcript)
+            BFACW_OT_transcript_make_captions, BFACW_MT_text_document, BFACW_PT_transcript)
 _REGISTERED: list[type] = []
 
 

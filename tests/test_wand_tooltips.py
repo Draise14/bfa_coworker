@@ -34,7 +34,7 @@ _HELPERS = ("agent_line", "needs_agent_line", "model_line")
 # right-click menu of captions are drawn: (file, classes and functions whose body draws them).
 _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
              ("reframe.py", ("BFACW_MT_reframe",)),
-             ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header")),
+             ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header", "_mode_button", "BFACW_MT_text_document")),
              # the Reframe sidebar box, the toolshelf box and the Strip menu entries draw through these
              # (``layout.operator("bfacw.reframe_layout", icon_value=...)``: icon_value, not a wand-icon helper)
              ("reframe_layouts.py", ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf",

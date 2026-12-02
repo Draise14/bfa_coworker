@@ -331,7 +331,7 @@ def _fake_bpy(toolshelf_tabs: bool):
     registered = []
     space = type("SpaceSequenceEditor", (), {"bl_rna": types.SimpleNamespace(
         properties=_Props(["view_type"] + (["show_toolshelf_tabs"] if toolshelf_tabs else [])))})
-    bpy.types = types.SimpleNamespace(Operator=type("Operator", (), {}), Panel=type("Panel", (), {}),
+    bpy.types = types.SimpleNamespace(Operator=type("Operator", (), {}), Panel=type("Panel", (), {}), Menu=type("Menu", (), {}),
                                       SEQUENCER_MT_strip=_Menu(), SpaceSequenceEditor=space)
     bpy.props = types.SimpleNamespace(FloatProperty=lambda **kw: ("float", kw), BoolProperty=lambda **kw: ("bool", kw),
                                       EnumProperty=lambda **kw: ("enum", kw))
@@ -432,11 +432,12 @@ class TestPlacement(unittest.TestCase):
         for name in ("BFACW_OT_auto_captions", "BFACW_OT_make_vertical", "BFACW_MT_captions", "BFACW_MT_reframe"):
             setattr(bpy.types, name, type(name, (), {}))
         entries = seq._entries()
-        self.assertEqual([e.operator for e in entries],
+        real = [e for e in entries if e is not seq.SEPARATOR]
+        self.assertEqual([e.operator for e in real],
                          [seq.SPEC.bl_idname, "bfacw.auto_captions", "bfacw.make_vertical"])
-        self.assertEqual([e.icon for e in entries], ["remove_silences", "captions", "vertical"])
+        self.assertEqual([e.icon for e in real], ["remove_silences", "captions", "vertical"])
         icon_names = _import("wand.icons").ICON_NAMES
-        self.assertTrue(all(e.icon in icon_names for e in entries), "wand icons")
+        self.assertTrue(all(e.icon in icon_names for e in real), "wand icons")
         calls = []
 
         class _Layout:
@@ -453,8 +454,8 @@ class TestPlacement(unittest.TestCase):
         menu = types.SimpleNamespace(layout=_Layout())
         context = types.SimpleNamespace(space_data=types.SimpleNamespace(view_type="SEQUENCER"))
         seq._draw_strip_menu(menu, context)
-        self.assertEqual(calls, [("separator",), ("operator", seq.SPEC.bl_idname),
-                                 ("operator", "bfacw.auto_captions"), ("operator", "bfacw.make_vertical"),
+        self.assertEqual(calls, [("separator",), ("operator", seq.SPEC.bl_idname), ("separator",),
+                                 ("operator", "bfacw.auto_captions"), ("separator",), ("operator", "bfacw.make_vertical"),
                                  ("menu", "BFACW_MT_captions"), ("menu", "BFACW_MT_reframe")])
 
     def test_captions_and_reframe_hook_no_strip_or_view_menu_of_their_own(self):

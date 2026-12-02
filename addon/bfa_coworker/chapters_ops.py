@@ -235,7 +235,7 @@ def start(scene: Any, count: int, min_seconds: float, asker: Any = None) -> str:
     except Exception as ex:  # pylint: disable=broad-exception-caught
         return "Couldn't read the edit: {!s}".format(ex)
     if not got["sentences"]:
-        return ("No speech to make chapters from. Make a transcript first (Edit Transcript or Auto Captions). "
+        return ("No speech to make chapters from. Make a transcript first (Edit by Transcript or Auto Captions). "
                 + " ".join(got["report"]["messages"])).strip()
     from . import ask_json
     if asker is None:

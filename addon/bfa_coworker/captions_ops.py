@@ -2566,22 +2566,26 @@ def translate_request(scene: Any, strips: list) -> tuple[str, str, str]:
     return path, cap.batch_text([s.text for s in strips]), what
 
 
-def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[str]] | None = None) -> bool:
+def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[str]] | None = None,
+                     keep_times: bool = False, breaks: bool = False) -> bool:
     """*text* into a caption strip, laid out for its style (and the letter case it was made in, #594);
-    its word strips follow.  *names*: :func:`word_map`, when many captions are set in a row.  #717: the strip's font
+    its word strips follow (#766: with *keep_times* each word keeps the time in the line's tag instead of being spread
+    evenly; with *breaks* the line breaks of *text* stay as typed).  *names*: :func:`word_map`, when many captions are set in a row.  #717: the strip's font
     follows its new text (:func:`refresh_font`); True when the caption now has no font because the style's lacks its
     characters."""
     tag = tag_of(strip) or {}
     key = tag.get("style") or ""
     style = cap.STYLES.get(key, cap.STYLES["CLEAN"])
-    if style["highlight"]:      # one line: the word strips are placed along it
+    if breaks and "\n" in text and not style["highlight"]:
+        new = "\n".join(" ".join(p.split()) for p in text.split("\n") if p.strip())
+    elif style["highlight"]:      # one line: the word strips are placed along it
         new = "\n".join(cap.srt_lines(" ".join(text.split()), int(tag.get("chars") or 36)))      # a long unspaced line is broken between characters (#717)
     else:
         new = "\n".join(cap.layout_lines(text.split(), int(tag.get("chars") or 36), int(tag.get("lines") or 2),
                                          force=True) or [text])
     strip.text = cap.apply_case(new, cap.effective_case(key, (tag.get("choices") or {}).get("case")))
     fallback = refresh_font(strip)          # before the word strips are made: they take the line's font
-    text_changed(strip, scene, names)
+    text_changed(strip, scene, names, even=not keep_times)
     return fallback
 
 
@@ -2591,7 +2595,7 @@ def word_map(scene: Any) -> dict[str, list[str]]:
     return _word_names(scene.sequence_editor)
 
 
-def text_changed(strip: Any, scene: Any = None, names: dict[str, list[str]] | None = None) -> None:
+def text_changed(strip: Any, scene: Any = None, names: dict[str, list[str]] | None = None, even: bool = True) -> None:
     """A Word-by-word caption's text changed (Translate): its word strips are made again,
     the words spread over the line's time."""
     tag = tag_of(strip) or {}
@@ -2601,7 +2605,7 @@ def text_changed(strip: Any, scene: Any = None, names: dict[str, list[str]] | No
     if cap.tag_words(tag)[0] == "none":
         return
     scene = scene or strip.id_data
-    _rebuild_words(scene, strip.name, even=True, names=names)
+    _rebuild_words(scene, strip.name, even=even, names=names)
 
 
 def apply_translation(path: str, reply: str) -> tuple[int, int]:

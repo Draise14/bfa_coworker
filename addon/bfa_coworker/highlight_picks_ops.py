@@ -327,7 +327,7 @@ def start_search(scene: Any, seconds: Any, kind: str, count: int, source: str = 
     except Exception as ex:  # pylint: disable=broad-exception-caught
         raise SearchError("Couldn't read the edit: {!s}".format(ex)) from ex
     if not got["sentences"]:
-        raise SearchError("No speech to pick from. Make a transcript first (Edit Transcript or Auto "
+        raise SearchError("No speech to pick from. Make a transcript first (Edit by Transcript or Auto "
                           "Captions). " + " ".join(got["report"]["messages"]))
     from . import ask_json
     try:

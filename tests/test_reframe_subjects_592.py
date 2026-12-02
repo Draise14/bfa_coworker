@@ -49,6 +49,7 @@ def _load():
 rs, _REFRAME, _FOLLOW = _load()
 sf = rs.sf
 ra = rs.ra
+fmo = rs.fmo
 
 
 class Strip:
@@ -169,10 +170,10 @@ class TestRouting(unittest.TestCase):
         scene = SimpleNamespace(render=SimpleNamespace(fps=25, fps_base=1.0))
         seen = []
 
-        def framing(tracks, rw, rh, sw, sh, fps):
+        def framing(tracks, rw, rh, sw, sh, fps, motion):
             seen.append((rw, rh))
-            return [(1, 0.4, 0.5), (30, 0.6, 0.5)], 1.5
-        with mock.patch.object(rs.sf, "part_framing", framing):
+            return fmo.Motion("keys", (0.5, 0.5), ((1, (0.4, 0.5)), (30, (0.6, 0.5)))), 1.5
+        with mock.patch.object(rs.sf, "part_motion", framing):
             text = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis())
         self.assertEqual(seen, [(1080, 1280)])                              # the bottom third-biased part's own rectangle
         backend.key_part.assert_called_once()
@@ -180,8 +181,7 @@ class TestRouting(unittest.TestCase):
         self.assertEqual(anchors, {1: (0.4, 0.5, 1.5), 30: (0.6, 0.5, 1.5)})
         parts = backend.key_part.call_args[0][3]
         self.assertEqual(sorted(f for f, _p in parts), [1, 30])                   # the found keys only: one zoom, a margin at the seam
-        self.assertIn("this part follows the face", text)
-        self.assertIn("2 keys", text)
+        self.assertIn("this part: follows the face: 2 keys", text)
         self.assertIn("other part is untouched", text)
 
     def test_track_all_parts_are_keyed_with_the_margin(self):
@@ -193,15 +193,16 @@ class TestRouting(unittest.TestCase):
             return real(*args, **kw)
         _REFRAME._channelbags = lambda scene: []
         strip = mock.MagicMock()
-        with mock.patch.object(rs.rl, "part_for", spy), mock.patch.object(rs, "clear_strip_keys", lambda *a: 0),                 mock.patch.object(rs.sf, "part_framing", lambda *a: ([(1, 0.4, 0.5), (9, 0.6, 0.5)], 1.5)):
-            self.assertEqual(rs._key_part(None, strip, 0, [object()], 25.0, 1920, 1080, 1080, 1920), 2)
+        with mock.patch.object(rs.rl, "part_for", spy), mock.patch.object(rs, "clear_strip_keys", lambda *a: 0),                 mock.patch.object(
+                rs.sf, "part_motion", lambda *a: (fmo.Motion("keys", (0.5, 0.5), ((1, (0.4, 0.5)), (9, (0.6, 0.5)))), 1.5)):
+            self.assertEqual(rs._key_part(None, strip, 0, [object()], 25.0, 1920, 1080, 1080, 1920).key_count, 2)
         self.assertEqual(calls, [True, True])
 
     def test_follow_part_says_when_the_layout_choice_was_ignored(self):
         strip = Strip("A", "split_half", 0, "B")
         self._backend()
         scene = SimpleNamespace(render=SimpleNamespace(fps=25, fps_base=1.0))
-        with mock.patch.object(rs.sf, "part_framing", lambda *a: ([(1, 0.4, 0.5)], 1.5)):
+        with mock.patch.object(rs.sf, "part_motion", lambda *a: (fmo.Motion("keys", (0.4, 0.5), ((1, (0.4, 0.5)),)), 1.5)):
             same = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis(), "single")
             other = rs.follow_part(scene, strip, strip.get(ra.TAG), analysis(), "auto")
         self.assertNotIn("ignored", same)
@@ -318,8 +319,11 @@ class TestSlowPicture(TestRouting):
     def test_a_face_in_the_camera_and_no_screen_activity_says_so(self):
         cam = sf.Track("face", ((0, sf.Box(0.8, 0.05, 0.95, 0.3)),), 1.0)
         a = SimpleNamespace(primary=[cam], secondary=[None], layout="split", forced=True)
-        text = rs.split_status("A", a, [], 6, 0)
-        self.assertEqual(text, "A: top follows the face; no screen activity found, so the bottom keeps its centre crop")
+        top = fmo.Motion("keys", (0.5, 0.5), tuple((i, (0.5, 0.5)) for i in range(6)))
+        text = rs.split_status("A", a, [], top, fmo.Motion("none"))
+        self.assertEqual(text, "A: top: follows the face: 6 keys; no screen activity found, so the bottom keeps its centre crop")
+        still = rs.split_status("A", a, [], fmo.Motion("static", (0.5, 0.5)), fmo.Motion("none"))
+        self.assertEqual(still, "A: top: the face stays put: framed once, no keys; no screen activity found, so the bottom keeps its centre crop")
 
     def test_a_camera_seen_but_no_face_in_it_only_adds_a_hint(self):
         a = SimpleNamespace(primary=[], secondary=[], layout="centre", camera=sf.Box(0.8, 0.0, 1.0, 0.3), forced=False)
@@ -340,12 +344,16 @@ class TestSlowPicture(TestRouting):
         cam = sf.Track("face", ((0, sf.Box(0.8, 0.05, 0.95, 0.3)),), 1.0)
         screen = sf.Track("screen", ((0, sf.Box(0.1, 0.4, 0.5, 0.8)),), 1.0)
         a = SimpleNamespace(primary=[cam], secondary=[screen], layout="split")
-        self.assertEqual(rs.split_status("A", a, [screen], 4, 3), "A: top follows the face, bottom the screen (4 + 3 keys)")
+        keyed = lambda n: fmo.Motion("keys", (0.5, 0.5), tuple((i, (0.5, 0.5)) for i in range(n)))
+        self.assertEqual(rs.split_status("A", a, [screen], keyed(4), keyed(3)), "A: top: follows the face: 4 keys; bottom: follows the screen: 3 keys")
+        both = rs.split_status("A", a, [screen], fmo.Motion("static", (0.5, 0.5)), keyed(1))
+        self.assertEqual(both, "A: top: the face stays put: framed once, no keys; bottom: follows the screen: 1 key")
 
     def test_one_talker_in_a_track_all_keeps_the_old_wording(self):
         talker = sf.Track("face", ((0, sf.Box(0.4, 0.1, 0.6, 0.5)),), 1.0)
         a = SimpleNamespace(primary=[talker], secondary=[None], layout="single")
-        self.assertIn("one subject found; the top part follows it", rs.split_status("A", a, [], 4, 0))
+        self.assertIn("one subject found; top: follows the face: 2 keys; the bottom keeps its crop",
+                      rs.split_status("A", a, [], fmo.Motion("keys", (0.5, 0.5), ((0, (0.5, 0.5)), (9, (0.5, 0.6)))), fmo.Motion("none")))
 
 
 class TestPoll(unittest.TestCase):

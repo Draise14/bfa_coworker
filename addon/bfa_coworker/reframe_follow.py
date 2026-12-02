@@ -252,6 +252,40 @@ def resolve_box_asker() -> Callable[[str, str, int], tuple[list, list]]:
     return make_box_asker(target, transport)
 
 
+def frame_asker(follow: str) -> tuple[Callable[[str, str, int], tuple[list, list]] | None, str]:
+    """Whether Frame Subject (#758), a one-click button, may ask a model for faces, and what to say when it does not: ``(asker or
+    None, a few words for the report)``.  It asks only a model that is already running on this machine (the chat's Local server:
+    the pictures stay here) and never starts one; it never sends pictures to a Remote API from a button that has no dialog saying
+    so (Follow Subject has one).  Another helper model that is already running can be added here, and only here.  *follow*
+    ``screen`` never asks; ``face`` with nobody to ask raises :class:`Unavailable`."""
+    if follow == "screen":
+        return None, ""
+    if BOX_STUB is not None:
+        return BOX_STUB, ""
+    import bpy  # pylint: disable=import-error
+    from . import llm_manager
+    try:
+        mode = str(bpy.context.preferences.addons[__package__].preferences.operating_mode)
+    except (KeyError, AttributeError):
+        mode = ""
+    cfg = llm_manager.get_config()
+    kind = ask_json.engine_kind(mode, cfg)
+    if kind == "remote":
+        why = "Follow Subject can ask the Remote model for faces"
+    elif kind == "external":
+        why = "no face finding with an agent: looked at what moves"
+    elif not bool(llm_manager.get_state().is_running):
+        why = "no model running: looked at what moves"
+    else:
+        try:
+            return resolve_box_asker(), ""
+        except Unavailable as ex:
+            why = "{:s}: looked at what moves".format(str(ex).rstrip("."))
+    if follow == "face":
+        raise Unavailable("Frame Subject: {:s}.".format(why))
+    return None, why
+
+
 def engine_notice(operating_mode: str) -> str:
     """One line for the dialog: where the sampled frames go (they are small pictures of the shot)."""
     if operating_mode == "REMOTE_API":

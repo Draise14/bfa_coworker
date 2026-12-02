@@ -54,7 +54,7 @@ SEPARATOR = object()
 ZOOM_TO_MENU = "BFACW_MT_reframe_zoom_to"
 
 # The operators the entries run (a table the wand tests read: each must be a registered wand with a tooltip).
-OPERATORS = ("bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject", "bfacw.reframe_follow_stop",
+OPERATORS = ("bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject", "bfacw.reframe_frame_subject", "bfacw.reframe_follow_stop",
              "bfacw.reframe_swap", "bfacw.reframe_reset")
 
 
@@ -105,6 +105,7 @@ def _build() -> tuple[Entry, ...]:
         Entry("zoom_to", "Zoom To", "frame", icon="", fallback="ZOOM_IN", menu=ZOOM_TO_MENU, where=("reframe",)),
         Entry(tracked.id, tracked.short, "follow", "bfacw.reframe_follow_subject", (), tracked.icon, tracked.fallback,
               tracked.id),
+        Entry("frame_subject", "Frame Subject", "follow", "bfacw.reframe_frame_subject", (), "reframe_frame_subject", "VIEWZOOM"),
         Entry("follow_stop", "Stop Follow Subject", "follow", "bfacw.reframe_follow_stop", (), "", "CANCEL",
               running=True),
         *_layouts(),

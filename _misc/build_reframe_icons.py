@@ -13,7 +13,9 @@ larger part in strong blue, the smaller part orange, a thick dark seam between t
 * ``reframe_full_tracked``: the whole frame and a target, the subject being followed;
 * ``reframe_split_half`` / ``_top`` / ``_bottom``: two parts, 1/2 + 1/2, 2/3 + 1/3, 1/3 + 2/3, the larger
   one in strong blue;
-* ``reframe_track_all``: the half split with a target in each part.
+* ``reframe_track_all``: the half split with a target in each part;
+* ``reframe_frame_subject`` (#758): a pale frame with thick blue viewfinder corners and a big orange subject: the
+  framing is put on the subject once (the tracked icon is a full blue frame with a target).
 
 Made to read at 16 and 32 px: thick lines, two colours, no detail.
 
@@ -35,6 +37,7 @@ OUT_DIR = os.path.join(_REPO, "addon", "bfa_coworker", "icons", "wand")
 NAMES = ("reframe_full", "reframe_full_blur", "reframe_full_tracked", "reframe_split_half",
          "reframe_split_top", "reframe_split_bottom", "reframe_track_all")
 # Zoom To's regions (#742): a landscape shot, the part it zooms into in strong blue.
+ACTION_NAMES = ("reframe_frame_subject",)
 ZOOM_NAMES = ("reframe_zoom_top_left", "reframe_zoom_top_right", "reframe_zoom_center", "reframe_zoom_bottom_left",
               "reframe_zoom_bottom_right")
 SIZES = (32, 64)
@@ -222,9 +225,34 @@ def draw_zoom(name: str) -> Canvas:
     return c
 
 
+def draw_frame_subject() -> Canvas:
+    """The 9:16 frame in pale (no blue fill, so it does not read as Blur Fill or Follow Subject), four thick blue viewfinder
+    corners at the frame's own corners, and a big orange subject with a dark rim in the middle."""
+    c = Canvas(BASE)
+    x0, y0, x1, y1 = frame(c)
+    c.rect(x0, y0, x1, y1, PALE)
+    arm, t = 15.0, 5.0
+    for sx, sy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+        dx, dy = (1 if sx == x0 else -1), (1 if sy == y0 else -1)
+        for (ax, ay, bx, by) in ((sx, sy, sx + dx * arm, sy + dy * t), (sx, sy, sx + dx * t, sy + dy * arm)):
+            lo_x, hi_x = sorted((ax, bx))
+            lo_y, hi_y = sorted((ay, by))
+            c.rect(lo_x, lo_y, hi_x, hi_y, DARK)
+        for (ax, ay, bx, by) in ((sx, sy, sx + dx * (arm - 1.5), sy + dy * (t - 1.5)), (sx, sy, sx + dx * (t - 1.5), sy + dy * (arm - 1.5))):
+            lo_x, hi_x = sorted((ax, bx))
+            lo_y, hi_y = sorted((ay, by))
+            c.rect(lo_x, lo_y, hi_x, hi_y, BIG)
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    c.disc(mx, my, 13.0, DARK)
+    c.disc(mx, my, 10.5, SMALL)
+    return c
+
+
 def draw(name: str) -> Canvas:
     if name in ZOOM_NAMES:
         return draw_zoom(name)
+    if name in ACTION_NAMES:
+        return draw_frame_subject()
     c = Canvas(BASE)
     x0, y0, x1, y1 = frame(c)
     height = y1 - y0
@@ -260,7 +288,7 @@ def draw(name: str) -> Canvas:
 
 
 def main() -> None:
-    for name in NAMES + ZOOM_NAMES:
+    for name in NAMES + ZOOM_NAMES + ACTION_NAMES:
         canvas = draw(name)
         for size in SIZES:
             rgba = canvas.to_rgba(size)

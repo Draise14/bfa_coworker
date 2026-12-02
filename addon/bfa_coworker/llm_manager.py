@@ -476,6 +476,48 @@ def build_server_tuning_args(*, gpu: bool, kv_q8: bool, slots: int = 1, projecto
     return args
 
 
+def build_launch_args(server_exe: str, *, port: int, ctx_size: int, ngpu_layers: int, gpu: bool, kv_q8: bool,
+                      slots: int = 1, model_path: "Path | str | None" = None,
+                      mmproj_path: "Path | str | None" = None, hf_repo: str = "", hf_file: str = "",
+                      verbose: bool = False, preset_extra: "tuple[str, ...]" = (),
+                      use_hf: bool = False) -> list[str]:
+    """The ``llama-server`` command line (before the binary's own ``--help`` filter), from plain values (#757).
+
+    The chat's start and the helper model's start (``helper_llm``) both build it here, so the two never drift:
+    nothing in it reads or writes the chat's state."""
+    args = [
+        server_exe,
+        '--jinja',
+        '--host', '127.0.0.1',
+        '--port', str(port),
+        '--ctx-size', str(ctx_size),
+        '--n-gpu-layers', str(ngpu_layers),
+    ]
+    args.extend(_filter_flags_for_build(tuple(build_server_tuning_args(
+        gpu=gpu, kv_q8=kv_q8, slots=slots, projector=mmproj_path is not None, verbose=verbose,
+        preset_extra=tuple(preset_extra or ())))))
+    if use_hf or hf_repo:
+        args.extend(['--hf-repo', hf_repo, '--hf-file', hf_file])
+    else:
+        args.extend(['--model', str(model_path)])
+        if mmproj_path:
+            args.extend(['--mmproj', str(mmproj_path)])
+    return args
+
+
+def launch_env(hf_token: str = "") -> dict[str, str]:
+    """The environment a ``llama-server`` is launched with: ours, the bundled folder on ``PATH`` (the companion DLLs),
+    and the Hugging Face token when there is one (#757: shared by the chat's start and the helper's)."""
+    env = os.environ.copy()
+    if hf_token:
+        env["HF_TOKEN"] = hf_token
+    bundled_dir = str(_get_bundled_llama_dir())
+    existing_path = env.get("PATH", "")
+    if bundled_dir not in existing_path:
+        env["PATH"] = bundled_dir + os.pathsep + existing_path
+    return env
+
+
 _llama_server_version_cache: str = ""
 # macOS (#684): the answer of ``--version`` per binary path -- (version, problem, expires), where
 # *problem* is "" when it ran and *expires* is 0 (kept) or a monotonic time (a timeout: retry later).
@@ -3917,6 +3959,18 @@ def last_start_was_cancelled() -> bool:
     return bool(getattr(_tls, "cancelled", False))
 
 
+def _yield_to_chat() -> None:
+    """One Local model at a time (#757): a helper model that the video tools started is stopped before the chat's
+    server starts, so the chat gets the memory and then serves the tools itself.  The only place the two meet."""
+    if not __package__:
+        return              # loaded on its own (a test, a script): there is no helper model beside it
+    try:
+        from . import helper_llm
+        helper_llm.yield_to_chat()
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        print("[Coworker] start_local_llama: the helper model could not be stopped first -- {:s}".format(str(ex)))
+
+
 def start_local_llama(
     model_path: Path | str | None = None,
     port: int | None = None,
@@ -3950,6 +4004,7 @@ def start_local_llama(
         _launch_seq += 1
         owner = _launch_owner = _launch_seq
     try:
+        _yield_to_chat()
         return _start_local_llama(model_path, port, allow_download)
     finally:
         with _lock:
@@ -4219,24 +4274,12 @@ def _start_local_llama(
                                                 projector_bytes=projector_bytes, kv_q8=kv_q8, slots=slots)
         else:
             ngpu_layers = 99 if gpu else 0
-        args = [
-            server_exe,
-            '--jinja',
-            '--host', '127.0.0.1',
-            '--port', str(port),
-            '--ctx-size', str(ctx_size),
-            '--n-gpu-layers', str(ngpu_layers),
-        ]
-        args.extend(_filter_flags_for_build(tuple(build_server_tuning_args(
-            gpu=gpu, kv_q8=kv_q8, slots=slots, projector=mmproj_path is not None, verbose=verbose,
-            preset_extra=tuple(preset_extra or ())))))
-        if use_hf:
-            args.extend(['--hf-repo', hf_repo, '--hf-file', hf_file])
-        else:
-            args.extend(['--model', str(model_path)])
-            if mmproj_path:
-                args.extend(['--mmproj', str(mmproj_path)])
-                print("[Coworker] start_local_llama: using mmproj at {:s}".format(str(mmproj_path)))
+        args = build_launch_args(
+            server_exe, port=port, ctx_size=ctx_size, ngpu_layers=ngpu_layers, gpu=gpu, kv_q8=kv_q8, slots=slots,
+            model_path=None if use_hf else model_path, mmproj_path=mmproj_path, hf_repo=hf_repo if use_hf else "",
+            hf_file=hf_file if use_hf else "", verbose=verbose, preset_extra=preset_extra, use_hf=use_hf)
+        if mmproj_path and not use_hf:
+            print("[Coworker] start_local_llama: using mmproj at {:s}".format(str(mmproj_path)))
 
         # -- Fresh, captureable server log ------------------------------
         # Start a new log so the tail we read on failure reflects THIS
@@ -4265,7 +4308,10 @@ def _start_local_llama(
                 print("[Coworker][WARN] start_local_llama: dropping flags unsupported by this "
                       "build: {:s}".format(", ".join(sorted(set(_dropped)))))
 
-        env = os.environ.copy()
+        with _lock:
+            cfg_token = _config.hf_token
+        # Ours, the bundled folder on PATH (the companion DLLs: cudart64_12.dll, ...) and HF_TOKEN for gated models.
+        env = launch_env(cfg_token)
         if use_hf:
             # A download: redirect the HF cache into the models dir so it lands
             # in the user's configured models directory.  Only then -- a local
@@ -4274,19 +4320,7 @@ def _start_local_llama(
             hf_cache_dir.mkdir(parents=True, exist_ok=True)
             env["HF_HOME"] = str(hf_cache_dir)
             env["HF_HUB_CACHE"] = str(hf_cache_dir)
-        # Pass HF_TOKEN for gated models.
-        with _lock:
-            cfg_token = _config.hf_token
-        if cfg_token:
-            env["HF_TOKEN"] = cfg_token
-
-        # Ensure the bundled directory is on PATH so companion DLLs
-        # (cudart64_12.dll, etc.) are found when llama-server launches in
-        # its own console window on Windows.
         bundled_dir = str(_get_bundled_llama_dir())
-        existing_path = env.get("PATH", "")
-        if bundled_dir not in existing_path:
-            env["PATH"] = bundled_dir + os.pathsep + existing_path
 
         # On Windows, also register the bundled dir as a DLL search directory.
         # PATH-based DLL discovery is unreliable when the child gets its own

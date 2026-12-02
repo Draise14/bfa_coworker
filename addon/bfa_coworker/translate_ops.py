@@ -46,6 +46,7 @@ import bpy  # pylint: disable=import-error
 from bpy.types import Operator  # pylint: disable=import-error
 
 from . import ask_json
+from . import helper_llm
 from . import translate_batches as tb
 from .wand.spec import agent_line
 from .wand_progress import WandProgress
@@ -168,6 +169,10 @@ def _work(box: dict[str, Any], asker: Any, texts: list[str], language: str, sour
         if JOB["id"] == job_id:           # a worker of a job that was reset must not write into the next one
             PROGRESS.step("batch {:d} of {:d}, {:,d} of {:,d} captions".format(batch, batches, done, total),
                           since_start=True)
+    def starting(text: str) -> None:
+        if JOB["id"] == job_id:
+            PROGRESS.step(text)
+    helper_llm.bind_job(stop_event.is_set, starting)      # #757: Stop ends the start of the helper model; its line is shown
     try:
         box["result"] = tb.run(texts, asker, language=language, source=source, context=context,
                                should_stop=stop_event.is_set, progress=progress)

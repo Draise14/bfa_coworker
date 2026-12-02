@@ -437,8 +437,16 @@ class _BFACW_OT_stop_llm(bpy.types.Operator):  # type: ignore[misc]
     bl_label = "Stop Local LLM"
     bl_description = "Stop the local llama-server"
 
+    # True: stop the Local model a video tool started for itself (#757), not the chat's server.
+    helper: bpy.props.BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})  # type: ignore[valid-type]
+
     def execute(self, context: bpy.types.Context) -> set[str]:
         del context
+        if self.helper:
+            from . import helper_llm
+            helper_llm.stop("stopped by the user", "user")
+            self.report({"INFO"}, "The video tools' model stopped")
+            return {"FINISHED"}
         llm = get_llm_manager()
         llm.stop_local_llama()
         self.report({"INFO"}, "llama-server stopped")

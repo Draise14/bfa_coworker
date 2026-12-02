@@ -43,8 +43,6 @@ __all__ = (
 import base64
 import json
 import re
-import threading
-import types
 from typing import Any, Callable, Iterable
 
 from . import ask_json
@@ -218,22 +216,8 @@ def make_box_asker(target: tuple[str, str, str], transport: Callable[..., Any]) 
 
 
 def _engine() -> tuple[tuple[str, str, str], Callable[..., Any]]:
-    import bpy  # pylint: disable=import-error
-    from . import llm_manager, llm_transport
-    try:
-        prefs = bpy.context.preferences.addons[__package__].preferences
-        mode = str(prefs.operating_mode)
-    except (KeyError, AttributeError):
-        mode = ""
-    target = vision_target(mode, llm_manager.get_config(), bool(llm_manager.get_state().is_running))
-    # Errors go to a throwaway state, so a failed frame never shows as the chat's error.
-    scratch = types.SimpleNamespace(error="", error_full="", error_kind="", is_thinking=False)
-
-    def transport(*args: Any, **kwargs: Any) -> Any:
-        with llm_transport.using(scratch, threading.Event()):
-            return llm_transport.openai_chat_completions(*args, **kwargs)
-    transport.error_kind = lambda: str(getattr(scratch, "error_kind", "") or "")    # type: ignore[attr-defined]
-    return target, transport
+    """``(target, transport)`` for the faces questions: the chat's Local server or Remote API, else the helper model."""
+    return ask_json.resolve_engine("Follow subject", True)
 
 
 def resolve_asker() -> Callable[[str, str, int], float | None]:
@@ -256,7 +240,7 @@ def frame_asker(follow: str) -> tuple[Callable[[str, str, int], tuple[list, list
     """Whether Frame Subject (#758), a one-click button, may ask a model for faces, and what to say when it does not: ``(asker or
     None, a few words for the report)``.  It asks only a model that is already running on this machine (the chat's Local server:
     the pictures stay here) and never starts one; it never sends pictures to a Remote API from a button that has no dialog saying
-    so (Follow Subject has one).  Another helper model that is already running can be added here, and only here.  *follow*
+    so (Follow Subject has one).  The helper Local model (``helper_llm``) is used here only when it is ready right now: never started, never waited for.  *follow*
     ``screen`` never asks; ``face`` with nobody to ask raises :class:`Unavailable`."""
     if follow == "screen":
         return None, ""
@@ -270,17 +254,30 @@ def frame_asker(follow: str) -> tuple[Callable[[str, str, int], tuple[list, list
         mode = ""
     cfg = llm_manager.get_config()
     kind = ask_json.engine_kind(mode, cfg)
+    running = bool(llm_manager.get_state().is_running)
     if kind == "remote":
         why = "Follow Subject can ask the Remote model for faces"
-    elif kind == "external":
-        why = "no face finding with an agent: looked at what moves"
-    elif not bool(llm_manager.get_state().is_running):
-        why = "no model running: looked at what moves"
-    else:
+    elif running and kind != "external":
         try:
             return resolve_box_asker(), ""
         except Unavailable as ex:
             why = "{:s}: looked at what moves".format(str(ex).rstrip("."))
+    else:
+        from . import helper_llm
+        ready = helper_llm.ready_target(True)           # the Local model a video tool started, only if it is up right now (#757)
+        if ready is not None:
+            import threading
+            import types
+            from . import llm_transport
+            scratch = types.SimpleNamespace(error="", error_full="", error_kind="", is_thinking=False)
+
+            def transport(*args: Any, **kwargs: Any) -> Any:
+                with llm_transport.using(scratch, threading.Event()):
+                    return llm_transport.openai_chat_completions(*args, **kwargs)
+            transport.error_kind = lambda: str(getattr(scratch, "error_kind", "") or "")    # type: ignore[attr-defined]
+            return make_box_asker(ready, helper_llm.use_ready(transport)), "asked the Local model that was running"
+        why = ("no face finding with an agent: looked at what moves" if kind == "external"
+               else "no model running: looked at what moves")
     if follow == "face":
         raise Unavailable("Frame Subject: {:s}.".format(why))
     return None, why
@@ -291,6 +288,12 @@ def engine_notice(operating_mode: str) -> str:
     if operating_mode == "REMOTE_API":
         return "Remote engine: a few small pictures of each shot are sent to it to find faces."
     if operating_mode in ("EXTERNAL_AGENT", "EXTERNAL_HARNESS"):
+        try:
+            from . import helper_llm
+            if helper_llm.privacy_kind("external", True) == "local":      # #757: a Local model Coworker starts for it
+                return "Local engine: the pictures stay on this machine."
+        except Exception:  # pylint: disable=broad-exception-caught  # no Blender (tests), or the preferences not ready
+            pass
         return "No face finding here (an agent runs its own model); screen activity only."
     return "Local engine: the pictures stay on this machine."
 

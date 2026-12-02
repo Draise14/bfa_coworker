@@ -343,6 +343,8 @@ def engine_line(kind: str, host: str = "") -> tuple[str, str]:
     ``ask_json.engine_kind`` decided (``local``, ``remote`` or ``external``), the same decision the search acts on."""
     if kind == "remote":
         return ("The transcript text is sent to {:s}.".format(host or "the Remote API"), "remote")
+    if kind == "none":      # #757: the Local model cannot start (memory, the chat's own model starting): nothing is asked
+        return ("Nothing is sent anywhere, and nothing is asked: the Local model cannot start (see below).", "none")
     if kind == "external":
         return ("Your agent reads the transcript, so the text goes to its own service. The search is handed to it as a "
                 "message (External Harness: copied to the clipboard).", "external")

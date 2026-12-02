@@ -1,0 +1,566 @@
+{
+ "auto_cpu": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "0",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "console": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf",
+   "--log-file",
+   "<TMP>/llama-server.log"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "console_filter": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cpu": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "0",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cpu_kvq": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "0",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "ctx64k": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "65536",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cuda_default": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cuda_kvq": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--cache-type-k",
+   "q8_0",
+   "--cache-type-v",
+   "q8_0",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cuda_projector": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf",
+   "--mmproj",
+   "<TMP>/models/mmproj-tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cuda_slots3": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "3",
+   "--kv-unified",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "cuda_tight_q8": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "0",
+   "--cache-type-k",
+   "q8_0",
+   "--cache-type-v",
+   "q8_0",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "help_filter": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--parallel",
+   "1",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "hf_download": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--hf-repo",
+   "org/repo",
+   "--hf-file",
+   "missing.gguf"
+  ],
+  "env_extra": {
+   "HF_HOME": "<TMP>/models/.hf_cache",
+   "HF_HUB_CACHE": "<TMP>/models/.hf_cache",
+   "HF_TOKEN": "hf_y"
+  },
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "hf_download_no_repo": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--hf-repo",
+   "",
+   "--hf-file",
+   "missing.gguf"
+  ],
+  "env_extra": {
+   "HF_HOME": "<TMP>/models/.hf_cache",
+   "HF_HUB_CACHE": "<TMP>/models/.hf_cache"
+  },
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "preset_extra": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--no-context-shift",
+   "--temp",
+   "0.6",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "token": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {
+   "HF_TOKEN": "hf_x"
+  },
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "verbose": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--verbose",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ },
+ "vulkan": {
+  "args": [
+   "<TMP>/bundled/llama-server.exe",
+   "--jinja",
+   "--host",
+   "127.0.0.1",
+   "--port",
+   "8081",
+   "--ctx-size",
+   "32768",
+   "--n-gpu-layers",
+   "99",
+   "--batch-size",
+   "2048",
+   "--ubatch-size",
+   "512",
+   "--parallel",
+   "1",
+   "--cache-ram",
+   "2048",
+   "--model",
+   "<TMP>/models/tiny.gguf"
+  ],
+  "env_extra": {},
+  "err": "",
+  "kw": {
+   "stdin": -3
+  },
+  "launched": true,
+  "path_first": "<TMP>/bundled"
+ }
+}

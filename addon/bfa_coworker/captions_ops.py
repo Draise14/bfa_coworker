@@ -627,7 +627,8 @@ def _read_plan(rows: list[dict[str, Any]], scene: Any, frame_range: tuple[int, i
         # A movie and its sound are one clip when they overlap (plan_strips' partners), not only when their handles match.
         clips = [it["name"] for it in cap.plan_strips([_strip_item(ed, s, row["path"]) for s in row["missing"]])[0]] if ed is not None else []
         out.append({"path": row["path"], "name": names[0] if len(clips) <= 1 else _names_text(clips),
-                    "seconds": float(seconds), "need": need, "before": _count_in(_doc_words(row["doc"]), need)})
+                    "seconds": float(seconds), "need": need, "before": _count_in(_doc_words(row["doc"]), need),
+                    "many": len(clips) > 1})
     return out
 
 
@@ -992,7 +993,9 @@ def _result_line(item: dict[str, Any], language: str | None) -> str | None:
     total = _count_in(words, item.get("need"))
     if not item.get("before"):
         return "Transcribed {:s} of '{:s}' ({:s})".format(_hms(item["seconds"]), item["name"], _words_text(total))
-    return "Transcribed {:s} more of '{:s}' (the clip now has {:s})".format(_hms(item["seconds"]), item["name"], _words_text(total))
+    return "Transcribed {:s} more of '{:s}' (the {:s} now {:s} {:s})".format(
+        _hms(item["seconds"]), item["name"], "clips" if item.get("many") else "clip", "have" if item.get("many") else "has",
+        _words_text(total))
 
 
 def transcribe_result_text(read: list[dict[str, Any]], language: str | None, failures: list[str | None],

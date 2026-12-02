@@ -365,6 +365,12 @@ class TestResultLine(_Base):
         text = self.ops.transcribe_result_text([self.item(seconds=60.0, before=90)], None, [""])
         self.assertEqual(text, "Transcribed 1:00 more of 'P3' (the clip now has 180 words)")
 
+    def test_several_clips_say_the_clips_have_words(self):
+        self.have.add("talk.wav")
+        self.words["talk.wav"] = T._run("one two three")
+        text = self.ops.transcribe_result_text([self.item(many=True, before=1, seconds=64.0, name="PC and PD")], None, [""])
+        self.assertEqual(text, "Transcribed 1:04 more of 'PC and PD' (the clips now have 3 words)")
+
     def test_the_words_are_counted_over_the_parts_the_clips_show(self):
         self.have.add("talk.wav")
         self.words["talk.wav"] = T._run(" ".join("w%d" % i for i in range(40)), step=0.5)        # 0 to 20 s

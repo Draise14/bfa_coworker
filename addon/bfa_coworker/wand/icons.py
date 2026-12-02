@@ -45,7 +45,7 @@ ICON_NAMES = ("remove_silences", "captions", "vertical", "transcribe", "tidy_nod
 LAYOUT_ICON_NAMES = ("reframe_full", "reframe_full_blur", "reframe_full_tracked", "reframe_split_half",
                      "reframe_split_top", "reframe_split_bottom", "reframe_track_all",
                      "reframe_zoom_top_left", "reframe_zoom_top_right", "reframe_zoom_center",
-                     "reframe_zoom_bottom_left", "reframe_zoom_bottom_right")
+                     "reframe_zoom_bottom_left", "reframe_zoom_bottom_right", "reframe_frame_subject")
 THEMES = ("dark", "light")
 SIZES = (32, 64)
 

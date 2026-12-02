@@ -611,6 +611,9 @@ class TestOperatorAndTooltips(unittest.TestCase):
     def test_bezier_keys_made_straight_are_said_once(self):
         def prepare(scene, strip):
             rf.apply_follow(scene, {"clip0": [(1, 0.3), (25, 0.5), (49, 0.8)]})
+            for fc in scene.fcurves:                       # Follow Subject's keys are straight since #758: keys of the artist's own are eased
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'BEZIER'
         _res, reports, _scene, strip = self.run_op("RIGHT", True, 25, prepare)
         self.assertEqual(reports[0][1].count(rf.LINEAR_NOTE), 1)
         self.assertIn("keyed at frame 25", reports[0][1])

@@ -97,7 +97,7 @@ class TestDialog(unittest.TestCase):
         props = [c[1][1] for c in layout.named("prop")]
         self.assertEqual(props, ["scope", "target", "raise_whole", "headroom", "strength", "max_change", "reset_defaults"])
         headers = [c[2]["text"] for c in layout.named("label")]
-        self.assertTrue(any(h.startswith("Which") for h in headers), headers)
+        self.assertTrue(any(h.startswith("Range") for h in headers), headers)
         self.assertTrue(any(h.startswith("Target") for h in headers), headers)
         said = [c[2]["text"] for c in layout.named("wrapped")]
         self.assertTrue(any(h.startswith("Whole strip: +") and "to reach Podcast (-16)" in h for h in said), said)
@@ -164,7 +164,7 @@ class TestDialog(unittest.TestCase):
     def test_with_nothing_to_level_the_dialog_says_what_to_select(self):
         layout = Layout()
         OPS._draw_dialog(layout, Op())
-        self.assertTrue(any("Select a sound strip" in c[2]["text"] for c in layout.named("label")))
+        self.assertTrue(any("No sound strip here" in c[2]["text"] for c in layout.named("label")))
 
     def test_with_the_switch_off_the_dialog_says_the_strip_is_left_as_it_is(self):
         _strips, prepared = _prepared(self.scene, 1)

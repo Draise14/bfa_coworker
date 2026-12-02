@@ -1178,12 +1178,14 @@ def media_duration(media: str) -> float:
 
 
 def strip_window(scene: Any, strip: Any, duration: float,
-                 margin: float | None = None) -> tuple[float, float] | None:
+                 margin: float | None = None, frame_range: tuple[int, int] | None = None) -> tuple[float, float] | None:
     """The seconds of its file a strip shows, with *margin* each side, clamped to the file (#739); ``None``
     when that can't be told, so the whole file is asked for: the length of the file is not known, or the strip is
     retimed or sped up, or a movie at another frame rate than the scene (the mapping
     :func:`transcripts.strip_words` uses holds for none of them).  The mapping from
-    frames to file seconds is :func:`transcripts.strip_span`'s, the captions' own (a sound strip's offset counts)."""
+    frames to file seconds is :func:`transcripts.strip_span`'s, the captions' own (a sound strip's offset counts).
+    *frame_range* (#750): ``(first, end)`` timeline frames, Scene Frame Range: only the part the strip shows inside them
+    (a strip with no frame inside them is not narrowed: callers leave such strips out)."""
     if duration <= 0:
         return None
     margin = transcripts.WINDOW_MARGIN_S if margin is None else margin
@@ -1200,20 +1202,24 @@ def strip_window(scene: Any, strip: Any, duration: float,
         if movie_fps > 0 and abs(movie_fps - timing["fps"]) > 0.01 * timing["fps"]:
             return None
         offset = float(getattr(strip, "sound_offset", 0.0) or 0.0) if str(getattr(strip, "type", "")) == "SOUND" else 0.0
-        return transcripts.strip_span(timing["left"], timing["right"], timing["content_start"], offset,
-                                      timing["fps"], duration, margin)
+        left, right = timing["left"], timing["right"]
+        if frame_range is not None and max(left, frame_range[0]) < min(right, frame_range[1]):
+            left, right = max(left, frame_range[0]), min(right, frame_range[1])
+        return transcripts.strip_span(left, right, timing["content_start"], offset, timing["fps"], duration, margin)
     except (TypeError, ValueError, AttributeError):
         return None
 
 
-def strip_covered(scene: Any, strip: Any, doc: Any) -> bool:
+def strip_covered(scene: Any, strip: Any, doc: Any, frame_range: tuple[int, int] | None = None) -> bool:
     """*doc* has the words the strip plays (:func:`transcripts.strip_covered`; a window that can't be told counts
-    as covered only by a whole transcript)."""
+    as covered only by a whole transcript).  *frame_range* (#750): only the part inside these frames."""
     if doc is None:
         return False
     if transcripts.doc_spans(doc) is None:
         return True
-    window = strip_window(scene, strip, transcripts._duration(doc), 0.0)  # pylint: disable=protected-access
+    duration = transcripts._duration(doc)  # pylint: disable=protected-access
+    window = (strip_window(scene, strip, duration, 0.0) if frame_range is None
+              else strip_window(scene, strip, duration, 0.0, frame_range))
     return window is not None and transcripts.covers(doc, window[0], window[1])
 
 

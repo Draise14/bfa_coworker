@@ -153,7 +153,11 @@ class LevelVoice(unittest.TestCase):
         self.assertIn("_TARGET_ICONS", source)
         for ident in ("VIDEO", "PODCAST", "QUIET"):
             self.assertIn('"{:s}":'.format(ident), source)
-        self.assertIn("SCOPES = ((", source)
+        self.assertIn("SCOPES = tuple(_scope.items())", source)           # #750: the Range choice is defined once, in wand/scope.py
+        scope = (_ADDON / "wand" / "scope.py").read_text(encoding="utf-8")
+        for ident in ("SELECTED", "SCENE", "EDIT"):
+            self.assertIn('{:s}: "'.format(ident), scope)                 # a tooltip each
+        self.assertIn("_ICONS = {", scope)
 
 
 class DropDowns(unittest.TestCase):

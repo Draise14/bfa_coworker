@@ -479,7 +479,8 @@ def build_server_tuning_args(*, gpu: bool, kv_q8: bool, slots: int = 1, projecto
 def build_launch_args(server_exe: str, *, port: int, ctx_size: int, ngpu_layers: int, gpu: bool, kv_q8: bool,
                       slots: int = 1, model_path: "Path | str | None" = None,
                       mmproj_path: "Path | str | None" = None, hf_repo: str = "", hf_file: str = "",
-                      verbose: bool = False, preset_extra: "tuple[str, ...]" = ()) -> list[str]:
+                      verbose: bool = False, preset_extra: "tuple[str, ...]" = (),
+                      use_hf: bool = False) -> list[str]:
     """The ``llama-server`` command line (before the binary's own ``--help`` filter), from plain values (#757).
 
     The chat's start and the helper model's start (``helper_llm``) both build it here, so the two never drift:
@@ -495,7 +496,7 @@ def build_launch_args(server_exe: str, *, port: int, ctx_size: int, ngpu_layers:
     args.extend(_filter_flags_for_build(tuple(build_server_tuning_args(
         gpu=gpu, kv_q8=kv_q8, slots=slots, projector=mmproj_path is not None, verbose=verbose,
         preset_extra=tuple(preset_extra or ())))))
-    if hf_repo:
+    if use_hf or hf_repo:
         args.extend(['--hf-repo', hf_repo, '--hf-file', hf_file])
     else:
         args.extend(['--model', str(model_path)])
@@ -3961,6 +3962,8 @@ def last_start_was_cancelled() -> bool:
 def _yield_to_chat() -> None:
     """One Local model at a time (#757): a helper model that the video tools started is stopped before the chat's
     server starts, so the chat gets the memory and then serves the tools itself.  The only place the two meet."""
+    if not __package__:
+        return              # loaded on its own (a test, a script): there is no helper model beside it
     try:
         from . import helper_llm
         helper_llm.yield_to_chat()
@@ -4274,7 +4277,7 @@ def _start_local_llama(
         args = build_launch_args(
             server_exe, port=port, ctx_size=ctx_size, ngpu_layers=ngpu_layers, gpu=gpu, kv_q8=kv_q8, slots=slots,
             model_path=None if use_hf else model_path, mmproj_path=mmproj_path, hf_repo=hf_repo if use_hf else "",
-            hf_file=hf_file if use_hf else "", verbose=verbose, preset_extra=preset_extra)
+            hf_file=hf_file if use_hf else "", verbose=verbose, preset_extra=preset_extra, use_hf=use_hf)
         if mmproj_path and not use_hf:
             print("[Coworker] start_local_llama: using mmproj at {:s}".format(str(mmproj_path)))
 

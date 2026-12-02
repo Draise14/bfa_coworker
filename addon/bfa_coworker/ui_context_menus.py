@@ -361,13 +361,15 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
     shown: BoolProperty(options={'SKIP_SAVE', 'HIDDEN'})  # type: ignore[valid-type]  # the dialog was up
     span: StringProperty(options={'SKIP_SAVE', 'HIDDEN'})  # type: ignore[valid-type]  # Text Editor selection
 
+    # Set by the menu entry just before it makes the button (allow_direct): many captions are asked directly, so a Local
+    # model Coworker starts itself serves them without the chat (#757).  Any other text still needs the chat.
+    direct_ok = False
+
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        if not chat_ready():
-            from . import helper_llm
-            if not helper_llm.can_serve():       # #757: many captions go to a Local model Coworker starts itself
-                cls.poll_message_set("Start Coworker first (its own chat: not in External Harness), or set up a Local model")
-                return False
+        if not chat_ready() and not cls.direct_ok:
+            cls.poll_message_set("Start Coworker first (its own chat: not in External Harness)")
+            return False
         return True
 
     def invoke(self, context: bpy.types.Context, _event) -> set[str]:
@@ -404,7 +406,7 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
             for row in textwrap.wrap(text, 48):
                 col.label(text=row)
             from . import helper_llm
-            helper_llm.draw_line(box, width=46)         # #757: what will happen with the Local model
+            helper_llm.draw_line(box, width=46, purpose="Translate Captions")         # #757: what will happen with the Local model
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         if not self.path:
@@ -518,7 +520,7 @@ def _privacy_line() -> tuple[str, str]:
     """``(text, kind)``: where the captions' text goes (the line Highlights and Make Chapters show)."""
     try:
         from . import highlight_picks_ops
-        text, kind = highlight_picks_ops._engine()      # pylint: disable=protected-access
+        text, kind = highlight_picks_ops._engine("Translate Captions")      # pylint: disable=protected-access
     except Exception:  # pylint: disable=broad-exception-caught
         return "The captions' text goes to the model Coworker is set to use.", "local"
     if kind == "external":
@@ -702,8 +704,20 @@ def _wand_op(layout: Any, idname: str, text: str, icon: str, fallback: str) -> A
     return wand_icons.operator(layout, idname, name=icon, fallback=fallback, text=text)
 
 
+def allow_direct(captions: bool) -> None:
+    """Called by a menu just before it makes a Translate button: whether a Local model could serve it without the chat
+    (many captions, and a model that is running or can be started).  Text that is not captions stays greyed out
+    with the chat not started."""
+    ok = False
+    if captions:
+        from . import helper_llm
+        ok = helper_llm.can_serve()
+    BFACW_OT_translate.direct_ok = ok
+
+
 def _translate_op(layout: Any, path: str, current: str, what: str, label: str) -> None:
     layout.operator_context = 'INVOKE_DEFAULT'      # some menus run their items without a dialog
+    allow_direct(_is_captions_path(path))
     op = _wand_op(layout, "bfacw.translate", label, "translate", 'FONT_DATA')
     op.path, op.current, op.what = path, current[:2000], what
 
@@ -758,6 +772,7 @@ def _draw_text_editor_menu(self: Any, context: Any) -> None:
         chosen, what, label = text.as_string(), "the text \u201c{:s}\u201d".format(text.name), "Translate Text..."
     self.layout.separator()
     self.layout.operator_context = 'INVOKE_DEFAULT'
+    allow_direct(False)
     op = _wand_op(self.layout, "bfacw.translate", label, "translate", 'FONT_DATA')
     # A Text is edited as a whole: the instruction names the part, the path is the datablock.
     op.path, op.current, op.what = "{!r}".format(text) + ".as_string()", chosen[:2000], what

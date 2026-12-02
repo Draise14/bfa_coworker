@@ -294,7 +294,8 @@ def ask_json(messages: list[dict[str, Any]], schema: dict[str, Any], *,
     url, key, model = target
     convo = _with_instruction(messages, schema)
     budget = 0 if (thinking_off and _is_local(url)) else None
-    memo = (url, model or "")
+    key_of = getattr(transport, "endpoint_key", None)          # the helper's endpoint is remembered by its model, not its URL
+    memo = (str(key_of()) if callable(key_of) else url, model or "")
     use_schema = bool(send_schema) and memo not in _NO_SCHEMA
     errors: list[str] = []
     text = ""
@@ -430,4 +431,4 @@ def resolve_engine(purpose: str = "This tool", vision: bool = False,
         with llm_transport.using(scratch, threading.Event()):
             return llm_transport.openai_chat_completions(*args, **kwargs)
     transport.error_kind = lambda: str(getattr(scratch, "error_kind", "") or "")    # type: ignore[attr-defined]
-    return routed.target, (helper_llm.wrap_transport(transport) if routed.helper else transport)
+    return routed.target, (helper_llm.wrap_transport(transport, purpose, vision) if routed.helper else transport)

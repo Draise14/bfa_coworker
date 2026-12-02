@@ -2087,14 +2087,19 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
         # llama-server loads the model; changing it while the model runs
         # would silently disagree with the server.  Lock the controls while
         # it runs and offer the one action that applies a change.
-        _model_loaded = bool(getattr(llm_state, "is_running", False))
+        _chat_loaded = bool(getattr(llm_state, "is_running", False))
+        from . import helper_llm as _helper
+        _helper_up = _helper.is_alive()          # #757: the Local model a video tool started for itself
+        _model_loaded = _chat_loaded or _helper_up
         if _model_loaded:
             lock_row = ctx_box.row(align=True)
             lock_row.label(
-                text="Fixed while the model is loaded -- stop it to change",
+                text=("Fixed while the model is loaded -- stop it to change" if _chat_loaded else
+                      "Fixed while the video tools' model runs (it stops by itself after 5 minutes)"),
                 icon='LOCKED',
             )
-            lock_row.operator("bfacw.stop_llm", text="Stop Model", icon='PAUSE')
+            _stop = lock_row.operator("bfacw.stop_llm", text="Stop Model", icon='PAUSE')
+            _stop.helper = not _chat_loaded
         row = ctx_box.row(align=True)
         row.enabled = not _model_loaded
         active_ctx = self.local_ctx_size

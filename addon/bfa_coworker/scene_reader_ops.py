@@ -201,7 +201,8 @@ def context_tokens() -> int | None:
         cfg = int(llm_manager._config.local_ctx_size)  # pylint: disable=protected-access
         proc = llm_manager.get_llama_process()
         if proc is None or proc.poll() is not None:
-            return cfg
+            from . import helper_llm
+            return helper_llm.running_ctx() or cfg       # #757: a running helper model's own context, not Preferences'
         return llm_manager.get_runtime_ctx() or cfg
     except Exception:  # pylint: disable=broad-exception-caught
         return None

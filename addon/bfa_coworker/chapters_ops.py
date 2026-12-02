@@ -270,7 +270,7 @@ def _wrapped(layout: Any, text: str, width: int) -> None:
 
 def _engine() -> tuple[str, str]:
     from .highlight_picks_ops import _engine as engine
-    text, kind = engine()
+    text, kind = engine("Make Chapters")
     return text.replace("Find Highlights", "Make Chapters").replace("The search needs", "Making chapters needs"), kind
 
 
@@ -318,7 +318,7 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box = layout.box()
     box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind in ("local", "none") else "WORLD"))
     _wrapped(box, text, 56)
-    helper_llm.draw_line(box)                         # #757: what will happen with the Local model
+    helper_llm.draw_line(box, purpose="Make Chapters")                         # #757: what will happen with the Local model
     if load(_seq.sequencer_scene(bpy.context) or bpy.context.scene)["markers"]:
         layout.separator()
         layout.operator("bfacw.chapters_remove", icon=safe_icon("X"))

@@ -221,7 +221,7 @@ def _finder() -> Any:
         return None
 
 
-def _engine() -> tuple[str, str]:
+def _engine(purpose: str = "Find Highlights") -> tuple[str, str]:
     """The line the dialog shows about where the transcript text goes: ``(text, kind)``.  The kind is the one
     ``ask_json.engine_kind`` decides, the decision the search itself acts on."""
     from . import ask_json, llm_manager
@@ -233,7 +233,7 @@ def _engine() -> tuple[str, str]:
         cfg = llm_manager.get_config()
     except Exception:  # pylint: disable=broad-exception-caught
         cfg = None
-    kind = helper_llm.privacy_kind(ask_json.engine_kind(mode, cfg))     # #757: an External Agent's job goes to the Local model
+    kind = helper_llm.privacy_kind(ask_json.engine_kind(mode, cfg), purpose=purpose)     # #757: an External Agent's job goes to the Local model
     host = ""
     if kind == "remote":
         from urllib.parse import urlparse

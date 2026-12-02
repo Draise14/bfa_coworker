@@ -27,6 +27,7 @@ Run with::
 __all__ = ()
 
 import copy
+import dataclasses
 import importlib
 import json
 import os
@@ -138,6 +139,10 @@ class Base(unittest.TestCase):
 
     def setUp(self) -> None:
         FakeProc.made = []
+        self.idle_gate = threading.Event()
+        for k, v in dataclasses.asdict(llm.LLMState()).items():       # a test that ran the chat's start left its marks
+            setattr(llm._state, k, v)
+        llm._llama_process = None
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
@@ -148,6 +153,8 @@ class Base(unittest.TestCase):
         self.clock = Clock()
         self.health_ports: set = set()
         self.free = [24000]
+        self.gpus = [1]
+        self.ram = [64000]
         self.speech = [False]
         self.guard: list = []
         self.cfg = llm.LLMConfig(model_filename="vision-27b.gguf", local_ctx_size=32768, local_port=8081,
@@ -168,11 +175,14 @@ class Base(unittest.TestCase):
 
         patches = [
             mock.patch.object(hl, "clock", self.clock),
-            mock.patch.object(hl, "sleep", lambda s: time.sleep(0.002)),
+            mock.patch.object(hl, "sleep", self._sleep),
             mock.patch.object(hl, "popen", popen),
             mock.patch.object(hl, "health", lambda port, timeout=2.0: port in self.health_ports or (
                 self.serve and any(p.port == port and p.server is not None for p in FakeProc.made))),
             mock.patch.object(hl, "free_vram_mib", lambda fresh=False: self.free[0]),
+            mock.patch.object(hl, "gpu_count", lambda: self.gpus[0]),
+            mock.patch.object(hl, "free_ram_mib", lambda: self.ram[0]),
+            mock.patch.object(hl, "_request_redraw", lambda: None),
             mock.patch.object(hl, "_speech_running", lambda: self.speech[0]),
             mock.patch.object(hl, "log_path", lambda: self.dir / "helper.log"),
             mock.patch.object(hl, "IDLE_CHECK_S", 3600.0),
@@ -198,12 +208,20 @@ class Base(unittest.TestCase):
         self.addCleanup(self._teardown)
 
     def _teardown(self) -> None:
+        self.idle_gate.set()
         hl.stop("test over", "user")
         for t in threading.enumerate():
             if t.name.startswith("bfacw-helper-start"):
                 t.join(5)                  # a start that was still launching ends before the folder goes
         for p in FakeProc.made:
             p._close()
+
+    def _sleep(self, seconds):
+        """No waiting; the idle timer (a sleep as long as the idle check) waits until a test lets it look."""
+        if seconds >= 3600.0:
+            self.idle_gate.wait(10)
+        else:
+            time.sleep(0.002)
 
     # -- helpers --------------------------------------------------------------------------------------
     def setup_now(self, **kw) -> "hl.Setup":
@@ -260,12 +278,11 @@ class TestDecisionTable(Base):
             self.assertEqual((d.route, d.start), ("helper", False), mode)
 
     def test_no_model_set_up_says_so_and_the_external_kind_is_kept_for_the_agent_hand_over(self):
-        d = self.decide("EXTERNAL_AGENT", existing="")
         self.cfg.model_filename = "missing.gguf"
         d = self.decide("EXTERNAL_AGENT", existing="")
-        self.assertEqual((d.route, d.code, d.message), ("none", "no_model", hl.NO_MODEL))
+        self.assertEqual((d.route, d.code, d.message), ("none", "no_model", "No Local model is set up: the job goes to your agent."))
         with mock.patch.object(llm, "_find_model_in_hf_cache", lambda repo, name: None):
-            routed = None
+            hl._peek_setup(self.cfg, "", fresh=True)
             with mock.patch.object(hl, "_gather", lambda: ("EXTERNAL_AGENT", self.cfg, "", False, False)):
                 with self.assertRaises(aj.Unavailable) as cm:
                     hl.resolve("Find Highlights")
@@ -293,6 +310,7 @@ class TestDecisionTable(Base):
 
     def test_unavailable_kinds(self):
         self.has_projector[0] = False
+        hl._peek_setup(self.cfg, str(self.model), fresh=True)
         with mock.patch.object(hl, "_gather", lambda: ("EXTERNAL_AGENT", self.cfg, str(self.model), False, False)):
             with self.assertRaises(aj.Unavailable) as cm:
                 hl.resolve("Follow subject", True)
@@ -313,7 +331,7 @@ class TestMemoryCheck(Base):
             d = self.decide("EXTERNAL_AGENT")
             self.assertEqual((d.route, d.code), ("none", "no_memory"))
             self.assertIn("needs about 20.6 GB of graphics memory, 6.0 GB is free", d.message)
-            self.assertIn("nothing was started", d.message)
+            self.assertIn("it was not started", d.message)
             with self.assertRaises(aj.Unavailable):
                 hl.begin_start(self.cfg, d.setup, "EXTERNAL_AGENT")
         self.assertEqual(len(FakeProc.made), 0)
@@ -346,7 +364,9 @@ class TestMemoryCheck(Base):
     def test_a_cpu_backend_has_no_graphics_memory_check(self):
         self.cfg.llama_backend = "cpu"
         got = self.setup_now()
-        self.assertEqual((got.problem, got.gpu, got.free_mib), ("", False, None))
+        self.assertEqual((got.problem, got.gpu, got.free_mib, got.fits), ("", False, 64000, True))
+        self.free[0] = 1          # the card is not looked at on a CPU run
+        self.assertEqual(self.setup_now().problem, "")
 
 
 class TestHelperServer(Base):
@@ -544,7 +564,9 @@ class TestIdleStop(Base):
         proc = self.ready()
         proc.returncode = 1
         self.assertTrue(hl.check_idle(self.clock.t))
-        self.assertEqual(hl.get_state().phase, "off")
+        st = hl.get_state()
+        self.assertEqual((st.phase, st.fail_code), ("failed", "failed"))        # not an idle stop: it is not started again by itself
+        self.assertIn("exited (exit code 1", st.error)
 
     def test_a_job_that_asks_again_after_the_idle_stop_starts_it_again(self):
         self.ready()
@@ -560,6 +582,7 @@ class TestIdleStop(Base):
         self.assertTrue(hl._idle_thread.is_alive())
         with mock.patch.object(hl, "sleep", lambda s: time.sleep(0.002)):
             hl.stop("x")
+            self.idle_gate.set()
             hl._idle_thread.join(3)
         self.assertFalse(hl._idle_thread.is_alive())
 
@@ -679,7 +702,11 @@ class TestDialogLine(Base):
         self.cfg.model_filename = "none.gguf"
         self.model = self.dir / "gone.gguf"
         got = self.line()
+        self.assertEqual((got.text, got.buttons), ("No Local model is set up: the job goes to your agent.", ("setup",)))
+        got = self.line("LOCAL_LLM")
         self.assertEqual((got.text, got.level, got.buttons), (hl.NO_MODEL, "ERROR", ("setup",)))
+        got = self.line(vision=True)
+        self.assertEqual(got.text, "No Local model is set up: faces are not found; looking at what moves only.")
 
     def test_faces_without_a_projector_say_so_with_the_setup_button(self):
         self.has_projector[0] = False
@@ -712,7 +739,8 @@ class TestDialogLine(Base):
                 ctx=32768, kv_q8=False, need_mib=20000, free_mib=4000, fits=False)):
             hl._cached_setup(self.cfg, str(self.model), fresh=True)
             with mock.patch.object(hl, "_gather", lambda: ("EXTERNAL_AGENT", self.cfg, str(self.model), False, False)):
-                self.assertEqual(hl.privacy_kind("external"), "none")
+                self.assertEqual(hl.privacy_kind("external"), "external")                  # Find Highlights: the agent
+                self.assertEqual(hl.privacy_kind("external", purpose="Make Chapters"), "none")   # no hand-off: nothing asked
         hp = importlib.import_module(_pkg() + ".highlight_picks")
         text, kind = hp.engine_line("none")
         self.assertEqual(kind, "none")
@@ -750,7 +778,7 @@ class TestOneWayThroughAskJson(Base):
         with mock.patch.object(hl, "_gather", lambda: ("EXTERNAL_HARNESS", self.cfg, str(self.model), False, False)):
             target, _transport = aj.resolve_engine("Follow subject", True)
         self.assertTrue(target[0].startswith("http://127.0.0.1:0/"))
-        self.assertEqual(hl.get_state().phase in ("starting", "ready"), True)
+        self.assertIn(hl.get_state().phase, ("checking", "starting", "ready"))
 
 
 class TestToolsAreWired(Base):

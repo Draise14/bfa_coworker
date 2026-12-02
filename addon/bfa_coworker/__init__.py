@@ -307,6 +307,12 @@ def _after_register_timer() -> None:
     _restore_settings_backup()
     _migrate_ctx_preset()
     _publish_secrets()      # the restored keys, whatever their update callbacks did (#346)
+    try:
+        from . import helper_llm
+        helper_llm.install_redraw_timer()       # draws the dialogs again when a thread finished its look (main thread only)
+        helper_llm.warm()       # the look at the Local model files, on a thread: the first dialog finds it done (#757)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
     _schedule_autostart()
     return None
 

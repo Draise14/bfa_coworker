@@ -744,7 +744,6 @@ _TAG = "bfacw_caption"      # captions.TAG: a caption strip's tag (its role, the
 # Strip types a piece of which can be played faster (retimed, or just shortened when it has no
 # time inside): the rest refuses Speed Up where a silence touches it (#542).
 SPED_TAG = "bfacw_sped"          # custom property on a piece Speed Up retimed: the factor
-PUNCH_TAG = "coworker_punch_in"  # Zoom To's tag (reframe_plain.PUNCH): a later piece of a split does not keep it
 SPEEDABLE = frozenset({"MOVIE", "SOUND", "IMAGE", "COLOR", "ADJUSTMENT", "TEXT"})
 
 
@@ -971,16 +970,6 @@ def _rename(editor: Any, pieces: dict) -> dict[str, list[str]]:
     return {original: [p.name for p in ps] for original, ps in pieces.items()}
 
 
-def _untag(pieces: dict) -> None:
-    """The later pieces of a split strip do not keep Zoom To's punch-in tag (its keys stay on the first piece, by name)."""
-    for ps in pieces.values():
-        for piece in ps[1:]:
-            try:
-                del piece[PUNCH_TAG]
-            except (KeyError, TypeError, AttributeError):
-                pass
-
-
 def _content_end(strips: Any) -> int:
     return max((_right(s) for s in strips), default=0)
 
@@ -1181,7 +1170,6 @@ def apply_cuts(scene: Any, cuts: list[tuple], ripple: bool = True, update_end: b
         if ripple:
             _ripple(strips, cuts_index, the_plan["trim"])
         new_names = _rename(editor, pieces)
-        _untag(pieces)
         if texts:
             _text_pieces(list(strips), {n: ps for n, ps in pieces.items() if n in texts}, new_names, fresh)
         _refit(scene, [p for n in sorted(fresh) for p in new_names.get(n, [n])] + trimmed)
@@ -1409,7 +1397,6 @@ def speed_up(scene: Any, ranges: list[tuple], factor: float = 4.0, update_end: b
         _ripple(strips, smap, the_plan["trim"])
         pieces_by_name = {n: [p for p, _fast in ps] for n, ps in members.items()}
         new_names = _rename(editor, pieces_by_name)
-        _untag(pieces_by_name)
         _refit(scene, [p for n in sorted(fresh) for p in new_names.get(n, [n])] + trimmed)
         for strip in strips:                            # the retiming borrowed the selection: back as it was
             if strip.as_pointer() in chosen:

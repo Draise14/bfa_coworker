@@ -819,33 +819,53 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
 
 
 def zoom_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float, y: float,
-                zoom: float) -> dict[str, Any]:
+                zoom: float, auto_key: bool = False) -> dict[str, Any]:
     """Zoom To on split parts: the region (*x*, *y* as Frame Inside's: -1 .. 1, a corner is +-1 +-1) at *zoom* inside each
-    part named, the way Zoom To frames a plain strip: the framing is the preset's and Frame Inside keys of the part go.  A
-    part keyed by Follow Subject or Track All is refused (its keys stay), as on a plain strip.  Static only (no Punch In)."""
+    part named, an absolute framing, by :func:`reframe_rule.rule` (#769): with *auto_key* (Auto Keying on) it is keyed as an
+    anchor at the current frame, on a part with or without keys; without it a part that has no keys is set and a keyed one is
+    refused (:func:`reframe_rule.refusal`).  A part keyed by Follow Subject or Track All is refused (its keys stay), as by Pan
+    and Zoom.  ``keyed`` in the answer: the parts keyed at the current frame."""
     found = _by_name(strips)
     done: list[str] = []
+    keyed: list[str] = []
+    every: dict[str, int] = {}
+    notes: list[str] = []
     skipped: list[dict] = []
+    frame = int(backend.current_frame(scene))
     for name in [str(n) for n in names]:
         strip = found.get(name)
         why = "no strip of that name here" if strip is None else _problem(strip)
         if not why:
             try:
-                _inside_context(strip, backend, scene)
-                if backend.has_keys(scene, strip) and not backend.anchors(strip):
+                layout_id, index, rect, sw, sh = _inside_context(strip, backend, scene)
+                fw, fh = backend.canvas_size(scene)
+                anchors = dict(backend.anchors(strip))
+                if backend.has_keys(scene, strip) and not anchors:
                     why = FOLLOW_KEYED
             except LayoutError as ex:
                 why = str(ex)
         if why:
             skipped.append({"strip": name, "reason": why})
             continue
-        backend.clear_keys(scene, strip)
-        out = set_inside(scene, strips, [name], backend, x=x, y=y, zoom=zoom)
-        if out["status"] != "ok":
-            skipped.extend(out["skipped"] or [{"strip": name, "reason": out["message"]}])
+        try:
+            wanted = ri.Inside(float(x), float(y), float(zoom))
+            framing = ri.framing_from_inside(wanted, rect, sw, sh)
+            how = rr.rule(rr.SET_FRAMING, bool(auto_key), bool(anchors))
+            if how.scope == rr.REFUSE:
+                raise LayoutError(rr.refusal(name)[len(name) + 3:])
+            if not how.key:
+                _show(strip, layout_id, index, framing, sw, sh, fw, fh)
+            else:
+                anchors[frame] = (framing.u, framing.v, framing.zoom)
+                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
+                keyed.append(name)
+        except (LayoutError, ValueError) as ex:
+            skipped.append({"strip": name, "reason": str(ex)})
             continue
         done.append(name)
-    return _inside_result("Zoomed", done, skipped)
+    out = _inside_result("Zoomed", done, skipped)
+    out["keyed"] = keyed
+    return out
 
 
 def key_inside(scene: Any, strip: Any, backend: Backend, anchors: dict[int, tuple[float, float, float]]) -> None:

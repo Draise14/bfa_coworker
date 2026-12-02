@@ -34,18 +34,16 @@ from typing import Any
 __all__ = (
     "CARRY_OUT_PREFIX",
     "GoalPlan",
-    "HELD_PLAN_LINE",
+    "PROPOSED_LABEL",
     "PLAN_DONE",
     "PLAN_PROPOSED",
     "PLAN_RUNNING",
-    "PLAN_STOPPED",
     "active_for_turn",
     "auto_progress",
     "carry_out_message",
     "finish",
     "propose",
     "start",
-    "stop",
     "PLAN_TOOL_NAME",
     "PLAN_TOOL_SCHEMA",
     "PLAN_TEXT_NAME",
@@ -70,16 +68,15 @@ _MAX_STEPS = 12
 _NOTES_CHARS = 500
 
 # The plan's state (#736).  A plan made in Plan mode is only PROPOSED; it RUNS once it is carried
-# out; it is DONE when every step is; STOPPED when the user ended its run.
+# out; it is DONE when every step is.  (A Stop, in Auto mode or not, leaves it running.)
 PLAN_PROPOSED = "proposed"
 PLAN_RUNNING = "running"
 PLAN_DONE = "done"
-PLAN_STOPPED = "stopped"
-_PLAN_STATES = (PLAN_PROPOSED, PLAN_RUNNING, PLAN_DONE, PLAN_STOPPED)
+_PLAN_STATES = (PLAN_PROPOSED, PLAN_RUNNING, PLAN_DONE)
 
-# The one line a request in another mode is given about a proposed plan (nothing else of it).
-HELD_PLAN_LINE = ("A plan was proposed earlier in this chat and not started; ignore it unless the "
-                  "user asks for it.")
+# What a request in another mode is told about a proposed plan, above its steps.
+PROPOSED_LABEL = ("Proposed plan, NOT started: carry it out only if the current request asks for it "
+                  "(for example 'go ahead'); then call update_plan(current=1) first. Otherwise ignore it.")
 # How the message of "Carry Out the Plan" begins: seeing it as a request starts the plan.
 CARRY_OUT_PREFIX = "Carry out the plan now ("
 
@@ -198,8 +195,8 @@ def active_for_turn(plan: Any) -> bool:
 
 
 def auto_progress(plan: Any) -> tuple[int, int]:
-    """``(done, total)`` as Auto mode sees the plan: a plan that is not running (only proposed,
-    or stopped) is no plan to carry on, so total is 0 and Auto stops with "no plan" (#736)."""
+    """``(done, total)`` as Auto mode sees the plan: a plan that is not running (only
+    proposed) is no plan to carry on, so total is 0 and Auto stops with "no plan" (#736)."""
     done, total = plan.progress()
     if total and not active_for_turn(plan) and getattr(plan, "state", "") != PLAN_DONE:
         return done, 0
@@ -216,10 +213,11 @@ def carry_out_message(plan: Any) -> str:
             "Keep the plan updated as you finish each step.".format(CARRY_OUT_PREFIX, done, total, step))
 
 
-def propose(plan: Any) -> None:
+def propose(plan: Any, replaces: bool = False) -> None:
     """Plan mode made or refined the plan: it is proposed, unless it already runs (a plan under
-    way that is refined stays running)."""
-    if plan.steps and plan.state != PLAN_RUNNING and plan.state != PLAN_PROPOSED:
+    way that is refined stays running).  A NEW plan (*replaces*: none of its steps is one of the
+    running plan's) takes the place of the running one and is proposed."""
+    if plan.steps and plan.state != PLAN_PROPOSED and (plan.state != PLAN_RUNNING or replaces):
         plan.state = PLAN_PROPOSED
         plan.revision += 1
 
@@ -241,13 +239,6 @@ def finish(plan: Any) -> None:
         plan.revision += 1
 
 
-def stop(plan: Any) -> None:
-    """The user ended the plan's run before it was done."""
-    if plan.steps and plan.state == PLAN_RUNNING:
-        plan.state = PLAN_STOPPED
-        plan.revision += 1
-
-
 class GoalPlan:
     """Pinned goal + plan state for one chat thread."""
 
@@ -261,8 +252,8 @@ class GoalPlan:
         # Steps completed during the CURRENT request (progress signal for the
         # auto-continue decision).
         self.done_this_request: int = 0
-        # The plan's one state (#736): "" (no plan), proposed / running / done / stopped.  It
-        # changes only through propose / start / finish / stop below; every path that feeds the
+        # The plan's one state (#736): "" (no plan), proposed / running / done.  It
+        # changes only through propose / start / finish below; every path that feeds the
         # plan to a model or acts on it asks active_for_turn().
         self.state: str = ""
         self.request_mode: str = ""     # the mode of the latest real request (not saved)
@@ -274,6 +265,10 @@ class GoalPlan:
 
     def _touch(self) -> None:
         self.revision += 1
+
+    def note_mode(self, mode: str) -> None:
+        """A turn that is no goal (an Ask question) is in *mode*: later reads of the plan see it."""
+        self.request_mode = str(mode or "")
 
     def set_request(self, content: Any, mode: str = "") -> None:
         """Record a new real user request (goal capture).
@@ -339,6 +334,10 @@ class GoalPlan:
         args = args if isinstance(args, dict) else {}
         mode = self.request_mode if mode is None else str(mode or "")
         changed = False
+        was_state = self.state
+        old_texts = {_norm(s["text"]) for s in self.steps}
+        sent_steps = False          # the call carried steps ...
+        same_steps = False          # ... and every one is a step the plan already had
         raw_steps = args.get("steps")
         if isinstance(raw_steps, str):
             raw_steps = [ln for ln in raw_steps.splitlines() if ln.strip()]
@@ -373,6 +372,8 @@ class GoalPlan:
                         status = _known.get(_norm(text), "todo")
                     new_steps.append({"text": text, "status": status})
             if new_steps:
+                sent_steps = True
+                same_steps = all(_norm(s["text"]) in old_texts for s in new_steps)
                 self.steps = new_steps
                 changed = True
         done = args.get("done")
@@ -408,8 +409,10 @@ class GoalPlan:
                 nxt["status"] = "doing"
         if changed:
             if self.steps:
-                if mode == "PLAN":
-                    propose(self)
+                if mode in ("PLAN", "ASK"):
+                    # a plan with none of the running plan's steps is a NEW plan, not a refinement
+                    propose(self, replaces=sent_steps and not any(
+                        _norm(s["text"]) in old_texts for s in self.steps))
                 else:
                     start(self)
                 if self.state == PLAN_RUNNING and not self.pending_steps():
@@ -419,7 +422,11 @@ class GoalPlan:
             return ("No plan set. Call update_plan with `steps` (a short "
                     "ordered list) to create one.")
         d, t = self.progress()
-        return "Plan updated ({:d}/{:d} done):\n{:s}".format(d, t, self._steps_text())
+        result = "Plan updated ({:d}/{:d} done):\n{:s}".format(d, t, self._steps_text())
+        if (changed and was_state == PLAN_PROPOSED and self.state == PLAN_RUNNING
+                and (same_steps or not sent_steps)):
+            result = "The proposed plan is now started.\n" + result     # the model chose it (#736)
+        return result
 
     def _step_index(self, ref: Any) -> int | None:
         """Resolve a step reference: a 1-based number, or (part of) its text."""
@@ -496,7 +503,9 @@ class GoalPlan:
         self._touch()
         return True
 
-    def _steps_text(self, collapse_done: bool = False) -> str:
+    def _steps_text(self, collapse_done: bool = False, marks: bool = True) -> str:
+        if not marks:               # a proposed plan: the steps, no progress marks
+            return "\n".join(" {:d}. {:s}".format(i, s["text"]) for i, s in enumerate(self.steps, 1))
         lines: list[str] = []
         done_run: list[int] = []
         for i, s in enumerate(self.steps, 1):
@@ -520,17 +529,20 @@ class GoalPlan:
     def is_empty(self) -> bool:
         return not (self.session_goal or self.turn_goal or self.steps or self.user_notes)
 
-    def render_block(self, max_chars: int = 1600, with_tool_hint: bool = False) -> str:
-        """The pinned block appended to the system prompt of every request."""
+    def render_block(self, max_chars: int = 1600, with_tool_hint: bool = False,
+                     mode: str | None = None) -> str:
+        """The pinned block appended to the system prompt of every request.  *mode*: the chat
+        mode of this request (default: the latest one's)."""
         if self.is_empty():
             return ""
         header = "[Goal & plan -- pinned; this survives context compaction]"
-        # A proposed plan: shown whole only to a refinement in Plan mode; any other request is
-        # told in one line that it exists (#736).  A stopped plan is not shown.
-        proposed = self.state == PLAN_PROPOSED
-        refining = proposed and self.request_mode == "PLAN"
+        # A proposed plan: shown to a refinement in Plan mode as the plan; to any other request
+        # under a label that says it is not started (#736), steps without progress marks.
+        mode = self.request_mode if mode is None else mode
+        proposed = bool(self.steps) and self.state == PLAN_PROPOSED
+        refining = proposed and mode == "PLAN"
         shown = bool(self.steps) and (self.state in (PLAN_RUNNING, PLAN_DONE) or refining)
-        held = bool(self.steps) and proposed and not refining
+        held = proposed and not refining
         session = self.session_goal
         request = self.turn_goal
         if request and request == _clip(session, _TURN_GOAL_CHARS):
@@ -560,7 +572,8 @@ class GoalPlan:
                     lines.append("Plan ({:d}/{:d} done):".format(d, t))
                 lines.append(self._steps_text(collapse_done=collapse))
             elif held:
-                lines.append(HELD_PLAN_LINE)
+                lines.append(PROPOSED_LABEL)
+                lines.append(self._steps_text(marks=False))
             if nts:
                 lines.append("User notes: {:s}".format(nts))
             if hint:
@@ -683,6 +696,10 @@ class GoalPlan:
                 self.state = ""
             elif not self.state:
                 start(self)     # steps you wrote into the file are yours: they run (#736)
+            elif self.state == PLAN_DONE and self.pending_steps():
+                self.state = PLAN_RUNNING       # a step added to a finished plan
+            elif self.state == PLAN_RUNNING and not self.pending_steps():
+                self.state = PLAN_DONE          # every step ticked in the file
         if "notes" in sections:
             self.user_notes = _clip(_body("notes"), _NOTES_CHARS)
         changed = json.dumps(self.to_dict(), sort_keys=True) != before
@@ -730,6 +747,8 @@ class GoalPlan:
         saved = str(data.get("state", "") or "")
         if saved in _PLAN_STATES:
             return saved
+        if str(data.get("turn_goal", "") or "").startswith(CARRY_OUT_PREFIX):
+            return PLAN_DONE if all(s["status"] == "done" for s in self.steps) else PLAN_RUNNING
         if data.get("proposed"):
             return PLAN_PROPOSED
         if all(s["status"] == "done" for s in self.steps):

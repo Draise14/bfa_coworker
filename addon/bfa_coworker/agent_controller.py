@@ -7444,9 +7444,11 @@ def _run_conversation_turn_inner(
     # conversation and are re-sent with every request, so no trim,
     # compaction or memory-writer failure can lose them.
     try:
-        if chat_mode != "ASK":      # an Ask question (Explain This...) is no goal for the plan
-            with session_memory.store_lock:
+        with session_memory.store_lock:
+            if chat_mode != "ASK":      # an Ask question (Explain This...) is no goal for the plan
                 session_memory.store.goal.set_request(_stored_content, chat_mode)
+            else:
+                session_memory.store.goal.note_mode(chat_mode)
     except Exception as _goal_ex:  # pylint: disable=broad-exception-caught
         print("[Coworker] run_conversation_turn: goal capture skipped -- {:s}".format(
             str(_goal_ex)))
@@ -7903,6 +7905,7 @@ def _run_conversation_turn_inner(
                         max(900, min(2400, int(prompt_budget * 0.04 * _CHARS_PER_TOKEN)))
                         if prompt_budget > 0 else 2400),
                     with_tool_hint=bool(openai_tools) and chat_mode != "ASK",
+                    mode=chat_mode,
                 )
         except Exception:  # pylint: disable=broad-exception-caught
             _goal_text = ""

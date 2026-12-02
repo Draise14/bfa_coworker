@@ -142,6 +142,10 @@ def _acp_engine():
         def thread_plan(tag: str, steps: list[dict[str, str]]) -> None:
             with _sm.store_lock:      # the mode of the turn that made the plan, not of a later one (#736)
                 _thread_store(tag).goal.apply_update({"steps": steps}, mode=_acp.applying_mode or None)
+        def thread_mode(tag: str, mode: str) -> None:     # a turn that is no goal (Ask) still has a mode
+            with _sm.store_lock:
+                _thread_store(tag).goal.note_mode(mode)
+        _acp.on_thread_mode = thread_mode
         _acp.on_thread_request = thread_request
         _acp.on_thread_plan = thread_plan
         _acp.applier.on_plan = lambda steps: thread_plan("", steps)
@@ -5505,7 +5509,6 @@ _PLAN_STATE_WORDS = {
     "proposed": "Proposed, not started",
     "running": "Running",
     "done": "Done",
-    "stopped": "Stopped",
 }
 
 
@@ -5630,10 +5633,7 @@ def _auto_finish(thread) -> None:
     if run is None:
         return
     with _sm.store_lock:
-        goal = agent_controller._memory(thread).store.goal
-        done, total = goal.progress()
-        if run.stopped in ("you pressed Stop", "you turned it off"):
-            _sm.goal_plan.stop(goal)        # the user ended the run: Carry Out the Plan resumes it (#736)
+        done, total = agent_controller._memory(thread).store.goal.progress()
     auto["last"] = run.summary(done, total).replace("**", "")
     agent_controller.thread_state(thread).warning = auto["last"]
     print("[Coworker] " + auto["last"])

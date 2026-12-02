@@ -134,6 +134,7 @@ class AcpEngine:
         # *on_thread_plan(thread, steps)*; unset, :attr:`on_request` / the applier's plan hook.
         self.on_thread_request: Callable[[str, str], None] | None = None
         self.on_thread_plan: Callable[[str, list], None] | None = None
+        self.on_thread_mode: Callable[[str, str], None] | None = None   # a turn that is no goal (Ask)
 
     # -- the running turns (#359) ------------------------------------------------------
     @property
@@ -679,6 +680,8 @@ class AcpEngine:
                 self.on_thread_request(tag, prompt.text)
             elif self.on_request is not None:
                 self.on_request(prompt.text)
+        elif self.on_thread_mode is not None:
+            self.on_thread_mode(tag, prompt.chat_mode)
         threading.Thread(target=self._run, args=(turn_id, prompt, slot), daemon=True, name="acp-turn").start()
         return turn_id
 

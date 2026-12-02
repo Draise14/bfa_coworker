@@ -67,6 +67,8 @@ _GENERIC_MARKERS = ("python",)
 
 _KIND_MARKERS = {
     "llama-server": ("llama-server",),
+    # The Local model the video tools start on their own (#757): its own kind, so the chat's Stop never ends it.
+    "llama-helper": ("llama-server",),
     # Speech to text (#375), managed like llama-server.
     "whisper-server": ("whisper-server",),
     "mcp-server": ("python", "blmcp", "bfa-coworker-mcp", "bfa_coworker"),

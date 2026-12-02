@@ -3663,6 +3663,7 @@ def _draw_context_menu(self: Any, context: Any) -> None:
     except ImportError:
         pass
     path, current, what = translate_request(scene, strips)
+    from . import ui_context_menus; ui_context_menus.allow_direct(True)        # #757: a Local model can serve many captions without the chat
     op = layout.operator("bfacw.translate", text="Translate Captions ({:d})...".format(len(strips)),
                          icon=safe_icon('FONT_DATA'))
     op.path, op.current, op.what = path, current, what

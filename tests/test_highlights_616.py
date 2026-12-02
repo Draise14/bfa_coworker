@@ -28,6 +28,7 @@ __all__ = ()
 import ast
 import importlib
 import sys
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -353,8 +354,14 @@ class TestSuggestHighlights(_Base):
 
     def test_a_stop_in_the_panel_ends_the_job_with_what_was_found(self):
         self.stand_in()
+        # The stand-in answers at once: hold it until Stop is pressed, so the worker is still asking then (it used to be
+        # kept alive only by the time its first lazy import took, which a module imported earlier took away, #757).
+        gate = threading.Event()
+        inner = AJ.STUB
+        AJ.STUB = lambda *a, **k: (gate.wait(10), inner(*a, **k))[1]
         out = self.tools.tool_suggest_highlights("podcast", 60, 5)
         self.ops.BFACW_OT_highlights_stop().execute(None)
+        gate.set()
         self.finish_search()
         self.ops._job_tick()
         LJ.poll()

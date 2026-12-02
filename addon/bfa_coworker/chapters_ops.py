@@ -41,6 +41,7 @@ from bpy.props import BoolProperty, FloatProperty, IntProperty  # pylint: disabl
 from bpy.types import Operator  # pylint: disable=import-error
 
 from . import chapters as ch
+from . import helper_llm
 from . import scene_reader_ops
 from .shared import icon as safe_icon
 from .wand_progress import WandProgress
@@ -214,6 +215,7 @@ def _work(box: dict[str, Any], asker: Any, opts: dict[str, Any], stop: Any, job_
         if _JOB["id"] == job_id:           # a worker from a job that was reset must not write into the next one
             _JOB["progress"] = str(text)
             _PROGRESS.step(str(text))
+    helper_llm.bind_job(stop.is_set, progress)      # #757: Esc ends the start of the helper model; its line is shown
     try:
         box["result"] = ch.find_chapters(
             box["sentences"], opts["fps"], opts["frame_start"], opts["end_frame"], asker, count=opts["count"],
@@ -268,7 +270,7 @@ def _wrapped(layout: Any, text: str, width: int) -> None:
 
 def _engine() -> tuple[str, str]:
     from .highlight_picks_ops import _engine as engine
-    text, kind = engine()
+    text, kind = engine("Make Chapters")
     return text.replace("Find Highlights", "Make Chapters").replace("The search needs", "Making chapters needs"), kind
 
 
@@ -314,8 +316,9 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box.prop(op, "min_seconds")
     text, kind = _engine()
     box = layout.box()
-    box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind == "local" else "WORLD"))
+    box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind in ("local", "none") else "WORLD"))
     _wrapped(box, text, 56)
+    helper_llm.draw_line(box, purpose="Make Chapters")                         # #757: what will happen with the Local model
     if load(_seq.sequencer_scene(bpy.context) or bpy.context.scene)["markers"]:
         layout.separator()
         layout.operator("bfacw.chapters_remove", icon=safe_icon("X"))

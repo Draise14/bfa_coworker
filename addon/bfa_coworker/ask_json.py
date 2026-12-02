@@ -20,8 +20,9 @@ sentence ranges, Suggest Edits' menu of edits) asks through :func:`ask_json`:
    again without it, and remembered (per URL and model) for the session.  A dead server, a
    loading model (503), a timeout or a context overflow is not asked twice.
 5. External Agent and External Harness run their own model loop, so there is no direct
-   request: :class:`Unavailable` is raised with ``kind == "external"`` so the caller can
-   hand the job to the agent as a message instead.
+   request to them.  The questions go to a Local model Coworker starts for the job
+   (``helper_llm``, #757); only when none can be set up is :class:`Unavailable` raised with
+   ``kind == "external"`` so the caller can hand the job to the agent as a message instead.
 
 The request goes through ``llm_transport.openai_chat_completions`` with a throwaway
 state (an error never shows as the chat's error) and never through the agent's chat
@@ -47,6 +48,7 @@ __all__ = (
     "make_asker",
     "resolve_asker",
     "reset_schema_memory",
+    "resolve_engine",
     "validate",
 )
 
@@ -292,7 +294,8 @@ def ask_json(messages: list[dict[str, Any]], schema: dict[str, Any], *,
     url, key, model = target
     convo = _with_instruction(messages, schema)
     budget = 0 if (thinking_off and _is_local(url)) else None
-    memo = (url, model or "")
+    key_of = getattr(transport, "endpoint_key", None)          # the helper's endpoint is remembered by its model, not its URL
+    memo = (str(key_of()) if callable(key_of) else url, model or "")
     use_schema = bool(send_schema) and memo not in _NO_SCHEMA
     errors: list[str] = []
     text = ""
@@ -406,18 +409,21 @@ def make_asker(target: tuple[str, str, str], transport: Callable[..., Any]) -> C
 
 
 def resolve_asker(purpose: str = "This tool", vision: bool = False) -> Callable[..., Result]:
-    """The asker for Coworker's current engine (or :data:`STUB`); raises :class:`Unavailable`."""
+    """The asker for where this tool's questions go now (or :data:`STUB`); raises :class:`Unavailable`.
+
+    ``helper_llm`` decides (#757): the chat's Local server when it runs, the Remote API when the chat is on it, else
+    the helper Local model, which is started for the job (the asker waits for it on the tool's worker thread)."""
     if STUB is not None:
         return make_asker(("stub://engine/v1/chat/completions", "", ""), STUB)
-    from . import llm_manager, llm_transport
-    import bpy  # pylint: disable=import-error
-    try:
-        prefs = bpy.context.preferences.addons[__package__].preferences
-        mode = str(prefs.operating_mode)
-    except (KeyError, AttributeError):
-        mode = ""
-    cfg = llm_manager.get_config()
-    target = engine_target(mode, cfg, bool(llm_manager.get_state().is_running), purpose=purpose, vision=vision)
+    target, transport = resolve_engine(purpose, vision)
+    return make_asker(target, transport)
+
+
+def resolve_engine(purpose: str = "This tool", vision: bool = False,
+                   fetch: Callable[[str], dict[str, Any]] | None = None) -> tuple[tuple[str, str, str], Callable[..., Any]]:
+    """``(target, transport)`` for *purpose*'s questions (the one place the engine is chosen; see ``helper_llm``)."""
+    from . import helper_llm, llm_transport
+    routed = helper_llm.resolve(purpose, vision, fetch)
     # Errors go to a throwaway state, so a failed request never shows as the chat's error.
     scratch = types.SimpleNamespace(error="", error_full="", error_kind="", is_thinking=False)
 
@@ -425,4 +431,4 @@ def resolve_asker(purpose: str = "This tool", vision: bool = False) -> Callable[
         with llm_transport.using(scratch, threading.Event()):
             return llm_transport.openai_chat_completions(*args, **kwargs)
     transport.error_kind = lambda: str(getattr(scratch, "error_kind", "") or "")    # type: ignore[attr-defined]
-    return make_asker(target, transport)
+    return routed.target, (helper_llm.wrap_transport(transport, purpose, vision) if routed.helper else transport)

@@ -50,7 +50,7 @@ from typing import Any, Iterable
 import bpy  # pylint: disable=import-error
 
 from . import follow_motion as fmo
-from . import reframe, reframe_follow
+from . import helper_llm, reframe, reframe_follow
 from . import reframe_math as rm
 from . import short_plan
 from . import subject_find as sf
@@ -186,8 +186,15 @@ def _moments(strip: Any, scene: Any, outdir: str, count: int, around: int | None
 
 # -- the worker ---------------------------------------------------------------------------------------
 
+def _start_line(text: str, state: dict[str, Any]) -> None:
+    """The line while the helper Local model starts (#757): "starting the Local model, 12 s"; the first answer ends it."""
+    state["starting"] = True
+    _PROGRESS.step(text)
+
+
 def _work(jobs: list[_Job], follow: str, layout: str, ask: Any, state: dict[str, Any]) -> None:
     try:
+        helper_llm.bind_job(lambda: bool(state.get("cancel")), lambda text: _start_line(text, state))
         out: dict[str, Any] = {}
         state["total"] = sum(len(j.moments) for j in jobs)
         state["done"] = 0
@@ -202,6 +209,7 @@ def _work(jobs: list[_Job], follow: str, layout: str, ask: Any, state: dict[str,
                 if ask is not None:
                     try:
                         got_faces, got_people = ask(png, job.name, frame)
+                        state.pop("starting", None)
                         faces, people = [sf.Box(*b) for b in got_faces], [sf.Box(*b) for b in got_people]
                     except Exception as ex:  # pylint: disable=broad-exception-caught  # Unavailable: no answer
                         # the model is gone for this run: go on with what moves, which needs no model
@@ -693,7 +701,7 @@ def _poll() -> float | None:
         return None
     if thread.is_alive():
         done, total = state.get("done", 0), state.get("total", 0)
-        if state.get("faces") and done != _RUN.get("asked"):
+        if state.get("faces") and done != _RUN.get("asked") and not state.get("starting"):
             _RUN["asked"] = done             # a new request is out: the line counts it and its seconds start again
             _PROGRESS.step("asking the model, request {:d} of {:d}".format(min(done + 1, total), total))
         _PROGRESS.refresh()

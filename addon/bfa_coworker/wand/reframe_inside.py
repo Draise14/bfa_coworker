@@ -35,9 +35,11 @@ __all__ = (
     "ZOOM_MAX_SPAN",
     "Inside",
     "bake",
+    "edge_count",
     "framing_from_inside",
     "inside_from_framing",
     "nudged",
+    "zoom_stopped",
     "pan_anchors",
     "zoom_anchors",
 )
@@ -128,6 +130,30 @@ def pan_anchors(anchors: dict[int, tuple[float, float, float]], action: str, ste
         framing = framing_from_inside(nudged(was, action, step), rect, sw, sh)
         out[frame] = (framing.u, framing.v, framing.zoom)
     return out
+
+
+def edge_count(anchors: dict[int, tuple[float, float, float]], action: str, step: float, rect: rl.Rect, sw: int,
+               sh: int) -> int:
+    """How many of the *anchors* a pan of *step* (Auto Keying off) stops at the edge of the room: the keys whose pan would
+    leave -1 .. 1.  A key already at the edge counts."""
+    sign = {"RIGHT": 1.0, "UP": 1.0, "LEFT": -1.0, "DOWN": -1.0}[action]
+    count = 0
+    for u, v, zoom in anchors.values():
+        was = inside_from_framing(rl.Framing(float(u), float(v), float(zoom)), rect, sw, sh)
+        at = was.x if action in ("LEFT", "RIGHT") else was.y
+        if abs(at + sign * float(step)) > 1.0 + 1e-9:
+            count += 1
+    return count
+
+
+def zoom_stopped(anchors: dict[int, tuple[float, float, float]], action: str, step: float, rect: rl.Rect, sw: int,
+                 sh: int) -> bool:
+    """True when a zoom of *step* changes none of the *anchors* (every one is at 1 or at ``MAX_ZOOM`` already)."""
+    for u, v, zoom in anchors.values():
+        was = inside_from_framing(rl.Framing(float(u), float(v), float(zoom)), rect, sw, sh)
+        if abs(nudged(Inside(0.0, 0.0, was.zoom), action, step).zoom - was.zoom) > 1e-9:
+            return False
+    return True
 
 
 ZOOM_LOG_STEP = 0.004  # a stretch whose zoom changes is keyed so the zoom changes by at most this (a logarithm) between keys

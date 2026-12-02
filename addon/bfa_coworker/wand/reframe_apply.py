@@ -767,6 +767,7 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
     done: list[str] = []
     keyed: list[str] = []
     every: dict[str, int] = {}
+    notes: list[str] = []                                  # limits said out loud (#759)
     skipped: list[dict] = []
     frame = int(backend.current_frame(scene))
     for name in [str(n) for n in names]:
@@ -787,6 +788,13 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
             now = ri.inside_from_framing(_framing(strip, layout_id, index, sw, sh, fw, fh), rect, sw, sh)
             wanted = ri.nudged(now, action, float(step))
             how = rr.rule(action, bool(auto_key), bool(anchors))
+            if action in rr.ZOOM_ACTIONS and (ri.zoom_stopped(anchors, action, step, rect, sw, sh) if how.scope == rr.ALL
+                                              else abs(wanted.zoom - now.zoom) < 1e-9):
+                notes.append(rr.ZOOM_LIMIT[action])
+            if how.scope == rr.ALL and action in rr.PAN_ACTIONS:
+                stopped = ri.edge_count(anchors, action, float(step), rect, sw, sh)
+                if stopped:
+                    notes.append(rr.edge_note(stopped))
             if not how.key:
                 _show(strip, layout_id, index, ri.framing_from_inside(wanted, rect, sw, sh), sw, sh, fw, fh)
             else:
@@ -806,6 +814,7 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
     out = _inside_result(_NUDGE_WORDS.get(action, "Framed"), done, skipped)
     out["keyed"] = keyed
     out["every"] = every
+    out["notes"] = list(dict.fromkeys(notes))
     return out
 
 

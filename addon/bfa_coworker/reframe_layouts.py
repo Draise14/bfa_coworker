@@ -55,7 +55,7 @@ from .wand.spec import agent_line, model_line
 
 CATEGORY = places.SIDEBAR_CATEGORY
 PANEL_LABEL = "Reframe"
-PAN_LABEL = "Pan and Zoom"                    # the panel of its own (#759)
+PAN_LABEL = "Pan Zoom"                    # the panel of its own (#759)
 SECTION_ICONS = {"One picture": "IMAGE_DATA", "Split in two": "SPLIT_HORIZONTAL"}
 SWAP_ICON, RESET_ICON = "ARROW_LEFTRIGHT", "LOOP_BACK"
 INSIDE_KEY = "coworker_inside"          # a part's Frame Inside keys the artist set: {frame - origin: [u, v, zoom]} (#625)

@@ -14,7 +14,7 @@ connect the tool to the header, and the left toolshelf is a shorthand of those o
   Strip menu: Video, Reframe, Zoom To), tab **Marker** for what works on the whole timeline (the header's Marker menu:
   Make Chapters, Find Highlights...).  Lists and properties are in the right sidebar: **Tool** (Reframe's Frame Inside
   sliders), **Marker** (the Highlights picks), **Coworker** (the chat).
-* Blender, and Bforartists with the tabs off: the buttons are in the sidebar too: Reframe and Zoom To in **Tool**, the
+* Blender, and Bforartists with the tabs off: the buttons are in the sidebar too: Pan and Zoom, Reframe and Zoom To in **Tool**, the
   Marker entries above the picks in **Marker**, the Video panel in **Coworker**.
 
 The poll rules of the panels read these helpers, so every panel of a place follows the same rule.
@@ -44,13 +44,13 @@ MARKER_CATEGORY = "Marker"        # the header's Marker menu, its sidebar tab an
 TOOL_CATEGORY = "Tool"            # the sidebar's tab of the active tool: Reframe's properties and Zoom To are tools (#742)
 
 # After Bforartists' own panels of the Strip tab (those have order 0 and are registered first).
-SHELF_ORDER = {"video": 10, "reframe": 11, "zoom_to": 12}
+SHELF_ORDER = {"video": 10, "pan_zoom": 11, "reframe": 12, "zoom_to": 13}
 # The sidebar: the Video panel first, then the rest in the order they are registered (equal numbers).
 SIDEBAR_ORDER = {"video": 0}
 # The Marker tab (the sidebar's, and the toolshelf's): the buttons first, then the picks.
 MARKER_ORDER = {"buttons": 0, "highlights": 1}
 # The Tool tab: after the editor's own Active Tool panel (order 0, registered first).
-TOOL_ORDER = {"reframe": 10, "zoom_to": 11}
+TOOL_ORDER = {"pan_zoom": 10, "reframe": 11, "zoom_to": 12}
 
 
 def tabs_on(space: Any) -> bool:

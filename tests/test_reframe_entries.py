@@ -109,9 +109,11 @@ class TestTheList(_Base):
         self.assertEqual(len({e.id for e in E.ENTRIES}), len(E.ENTRIES))
 
     def test_the_order(self):
+        # #759: Pan and Zoom is a panel of its own, drawn right above Reframe from the same list
+        self.assertEqual(_ids(E.rows("pan", "running")),
+                         ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out"])
         self.assertEqual(_ids(E.rows("panel", "running")),
-                         ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out",
-                          "full", "full_blur", "full_tracked", "follow_stop",
+                         ["full", "full_blur", "full_tracked", "follow_stop",
                           "split_half", "split_top", "split_bottom", "track_all", "swap", "reset"])
         self.assertEqual(_ids(E.rows("reframe", "running")),
                          ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out",
@@ -124,8 +126,9 @@ class TestTheList(_Base):
         rows = E.rows("reframe", "x")
         self.assertEqual(rows.count(E.SEPARATOR), 3)             # move | frame | follow | reset
         rows = E.rows("panel", "x")
-        self.assertEqual(rows.count(E.SEPARATOR), 4)             # move | frame | follow | layout | reset
-        for place in ("reframe", "layout", "panel"):
+        self.assertEqual(rows.count(E.SEPARATOR), 3)             # frame | follow | layout | reset (pan and zoom: own panel)
+        self.assertEqual(E.rows("pan").count(E.SEPARATOR), 0)
+        for place in ("reframe", "layout", "panel", "pan"):
             rows = E.rows(place, "x")
             self.assertIsNot(rows[0], E.SEPARATOR)
             self.assertIsNot(rows[-1], E.SEPARATOR)
@@ -137,20 +140,26 @@ class TestTheList(_Base):
         self.assertNotIn("follow_stop", _ids(E.rows("layout", "3 of 20")))
 
     def test_the_menu_is_the_panel_without_the_layouts_and_with_zoom_to(self):
-        panel = {e.id: e for e in E.rows("panel", "x") if e is not E.SEPARATOR}
+        panel = {e.id: e for e in E.rows("panel", "x") + E.rows("pan", "x") if e is not E.SEPARATOR}
         menu = [e for e in E.rows("reframe", "x") if e is not E.SEPARATOR]
         for entry in menu:
             if entry.id == "zoom_to":
                 self.assertNotIn(entry.id, panel)            # Zoom To has its own panel
                 continue
             self.assertIs(panel[entry.id], entry)            # the very same entry: same label, icon, operator
-        order = [e.id for e in E.rows("panel", "x") if e is not E.SEPARATOR]
+        order = [e.id for e in E.rows("pan", "x") + E.rows("panel", "x") if e is not E.SEPARATOR]
         self.assertEqual([i for i in order if i in {e.id for e in menu}], [e.id for e in menu if e.id != "zoom_to"])
 
     def test_no_entry_twice_in_one_place_or_in_the_strip_menu(self):
-        for place in ("reframe", "layout", "panel"):
+        for place in ("reframe", "layout", "panel", "pan"):
             ids = _ids(E.rows(place, "x"))
             self.assertEqual(len(ids), len(set(ids)), place)
+        # each entry once per place, and the two toolshelf panels share none (#759)
+        self.assertEqual(set(_ids(E.rows("pan", "x"))) & set(_ids(E.rows("panel", "x"))), set())
+        # the menu has every entry of both panels except the layouts, in the same order: pan first, then the rest
+        menu = _ids(E.rows("reframe", "x"))
+        self.assertEqual(menu[:6], _ids(E.rows("pan", "x")))
+        self.assertTrue(all(i in menu or i in _ids(E.rows("layout")) for i in _ids(E.rows("panel", "x"))))
         self.assertEqual(set(_ids(E.rows("reframe", "x"))) & set(_ids(E.rows("layout", "x"))), set())
         # a name is not used by two actions
         labels = [e.label for e in E.ENTRIES]
@@ -182,7 +191,8 @@ class TestDrawing(_Base):
         return layout.log
 
     def test_the_menu_and_the_panel_draw_the_same_name_icon_and_operator(self):
-        shelf = {(row[1].get("text"), row[0]): row[1] for row in self._shelf(running="1 of 9")}
+        shelf = {(row[1].get("text"), row[0]): row[1]
+                 for where in ("pan", "panel") for row in self._shelf(running="1 of 9", where=where)}
         menu = [row for row in self._menu("reframe", running="1 of 9") if row[0] != "--"]
         self.assertTrue(menu)
         for idname, kwargs, _op, _enabled in menu:
@@ -265,8 +275,11 @@ class TestToolshelfDraw(_Base):
         layout = _Layout()
         E.draw_toolshelf(layout, None, "full", tools)
         self.assertEqual(layout.log, [])
-        self.assertEqual(seen[0].count(sep), 4)
+        self.assertEqual(seen[0].count(sep), 3)
         self.assertEqual(len([e for e in seen[0] if e is not sep]), len(_ids(E.rows("panel"))))
+        seen.clear()
+        E.draw_toolshelf(_Layout(), None, "", tools, "", "pan")                  # #759: the Pan and Zoom panel
+        self.assertEqual([e.entry.id for e in seen[0]], _ids(E.rows("pan")))
 
     def test_an_exception_in_draw_entries_falls_back_to_the_plain_column(self):
         def boom(*_a):

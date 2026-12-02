@@ -78,6 +78,8 @@ def _ctx(view, tabs):
 _PANELS = {
     "video": ("wand/sequencer.py", "COWORKER_PT_sequencer_toolshelf", "COWORKER_PT_sequencer_sidebar", VIEWS,
               ("SHELF_CATEGORY", "SHELF_ORDER['video']"), ("SIDEBAR_CATEGORY", "SIDEBAR_ORDER['video']")),
+    "pan_zoom": ("reframe_layouts.py", "BFACW_PT_pan_zoom_toolshelf", "BFACW_PT_pan_zoom_sidebar", entries.PREVIEW_VIEWS,
+                 ("SHELF_CATEGORY", "SHELF_ORDER['pan_zoom']"), ("TOOL_CATEGORY", "TOOL_ORDER['pan_zoom']")),
     "reframe": ("reframe_layouts.py", "BFACW_PT_reframe_toolshelf", "BFACW_PT_reframe_sidebar", entries.PREVIEW_VIEWS,
                 ("SHELF_CATEGORY", "SHELF_ORDER['reframe']"), ("TOOL_CATEGORY", "TOOL_ORDER['reframe']")),
     "zoom_to": ("reframe_layouts.py", "BFACW_PT_zoom_to_toolshelf", "BFACW_PT_zoom_to_sidebar", entries.PREVIEW_VIEWS,
@@ -111,6 +113,7 @@ class TestPlaces(unittest.TestCase):
         self.assertEqual(places.TOOL_CATEGORY, "Tool")             # Reframe's properties and Zoom To
         self.assertEqual(places.MARKER_CATEGORY, "Marker")         # the Marker menu's name, in the sidebar and the toolshelf
         self.assertTrue(all(v > 0 for v in places.TOOL_ORDER.values()))       # after the editor's own Active Tool panel
+        self.assertLess(places.TOOL_ORDER["pan_zoom"], places.TOOL_ORDER["reframe"])     # #759: right above Reframe
         self.assertLess(places.TOOL_ORDER["reframe"], places.TOOL_ORDER["zoom_to"])
         self.assertNotIn("reframe", places.SIDEBAR_ORDER)
         self.assertLess(places.MARKER_ORDER["buttons"], places.MARKER_ORDER["highlights"])
@@ -129,7 +132,7 @@ class TestPlaces(unittest.TestCase):
         # Bforartists' own Strip-tab panels have order 0 and are registered first; ours come after, in this order
         orders = places.SHELF_ORDER
         self.assertTrue(all(v > 0 for v in orders.values()))
-        self.assertEqual(sorted(orders, key=orders.get), ["video", "reframe", "zoom_to"])
+        self.assertEqual(sorted(orders, key=orders.get), ["video", "pan_zoom", "reframe", "zoom_to"])
 
     def test_tabs_on_the_buttons_are_in_the_toolshelf_in_the_views_of_each_panel(self):
         for key, spec in _PANELS.items():

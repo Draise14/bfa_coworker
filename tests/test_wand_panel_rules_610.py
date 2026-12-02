@@ -36,7 +36,7 @@ _BUTTON_SCOPES = (
     ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header", "_wand")),
     ("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
     ("reframe.py", ("BFACW_MT_reframe",)),
-    ("reframe_layouts.py", ("_draw_buttons", "BFACW_MT_reframe_layout")),
+    ("reframe_layouts.py", ("_draw_buttons", "_draw_pan_buttons", "BFACW_MT_reframe_layout")),
     ("wand/reframe_entries.py", ("draw_entry", "ReframeButton")),                      # #742 the one list of entries
     ("wand/sequencer.py", ("CoworkerEntry", "_draw_strip_menu", "_draw_progress_box", "_draw_marker_menu",
                            "_draw_submenu")),

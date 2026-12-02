@@ -1506,8 +1506,19 @@ class BFACW_OT_reframe(Operator):
         if row[0] in ("CROP", "BLUR_FILL"):
             text += ". On a part of a split the strip becomes one picture again with this framing"
         elif row[0] in rr.PAN_ACTIONS or row[0] in rr.ZOOM_ACTIONS:
-            text += ". " + rr.key_note(row[0])
+            text += ". " + rr.key_note(row[0]) + " " + rr.STEP_NOTE
         return agent_line(text)
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """Shift: a small step, Ctrl: a large one (#759), from the toolshelf, the sidebar and the menus alike; only for a pan
+        or zoom, and not when the caller set ``step`` itself."""
+        self._held = ""
+        if self.action in rr.PAN_ACTIONS or self.action in rr.ZOOM_ACTIONS:
+            shift, ctrl = bool(getattr(event, "shift", False)), bool(getattr(event, "ctrl", False))
+            if not self.is_property_set("step"):
+                self.step = rr.modified_step(self.step, shift, ctrl)
+                self._held = rr.step_label(shift, ctrl)
+        return self.execute(context)
 
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
@@ -1558,6 +1569,8 @@ class BFACW_OT_reframe(Operator):
             self.report({'ERROR'}, refused[0] if len(refused) == 1 else "{:s} (and {:d} more)".format(refused[0], len(refused) - 1))
             return {'CANCELLED'}
         label = next((a[1] for a in _ACTIONS if a[0] == self.action), self.action)
+        if getattr(self, "_held", ""):
+            label += " ({:s})".format(self._held)
         pieces = []
         if plain:
             pieces.append("{:s}: {:d} strip{:s}".format(label, len(plain), "" if len(plain) == 1 else "s"))

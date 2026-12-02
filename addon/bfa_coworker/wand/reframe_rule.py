@@ -35,7 +35,12 @@ __all__ = (
     "ZOOM_ACTIONS",
     "Rule",
     "KEY_NOTE",
+    "STEP_NOTE",
+    "FINE",
+    "COARSE",
     "is_zoom",
+    "modified_step",
+    "step_label",
     "key_note",
     "rule",
 )
@@ -82,3 +87,31 @@ def key_note(action: str) -> str:
     if action not in PAN_ACTIONS and action not in ZOOM_ACTIONS:
         raise ValueError("not a pan or zoom action: {!r}".format(action))
     return KEY_NOTE
+
+
+# Shift and Ctrl on a Pan or Zoom button (#759): the step the button has (0.1: a pan moves 0.1 of the room the picture leaves,
+# a zoom multiplies by 1.1) times FINE with Shift, times COARSE with Ctrl.  Pan 0.025 / 0.1 / 0.4 of the room, zoom 1.025 / 1.1
+# / 1.4: the large step stays under half the room and a zoom of 1.4 is a visible jump, the small one a fine adjustment
+# that still moves a 1080-pixel room by 27 pixels; all three are inside the property's 0.01 to 1.0 and far from the
+# zoom limits (0.1 and 10).
+FINE = 0.25
+COARSE = 4.0
+STEP_NOTE = "Shift: small step. Ctrl: large step."
+
+
+def modified_step(step: float, shift: bool = False, ctrl: bool = False) -> float:
+    """*step* changed by the keys held.  Both held: Shift wins (the careful one)."""
+    if shift:
+        return step * FINE
+    if ctrl:
+        return step * COARSE
+    return step
+
+
+def step_label(shift: bool = False, ctrl: bool = False) -> str:
+    """The word the report line puts after the action: ``"small step"``, ``"large step"`` or ``""``."""
+    if shift:
+        return "small step"
+    if ctrl:
+        return "large step"
+    return ""

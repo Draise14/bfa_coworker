@@ -97,7 +97,7 @@ class _Rig(unittest.TestCase):
         ops._tool_strip = lambda scene, name: (types.SimpleNamespace(name="talk"), "")
         ops.strip_path = lambda strip: "c:/talk.mp4"
         ops.find_transcript = lambda media, strips=None: "t.json"
-        ops.covered_problem = lambda scene, strip, path: ""
+        ops.covered_problem = lambda scene, strip, path, **_kw: ""
         ops.text_for = lambda scene, source: self.text if block == "the text" else None
 
         def opened(scene, strip, path=""):

@@ -69,6 +69,9 @@ _TICK_S = 0.25
 NOT_TRANSCRIBED = ("“{:s}” hasn't been transcribed yet: Edit by Transcript transcribes it first once Speech is set up "
                    "(Preferences > Speech), or use Transcribe, or ask Coworker to transcribe it")
 
+# What the chat's tools say to a model (short, no button words): call transcribe_strip first.
+NOT_TRANSCRIBED_TOOL = "“{:s}” isn't transcribed yet: call transcribe_strip first"
+
 # Per text (by name): what the timer last saw and the preview of the pending edit.
 _SEEN: dict[str, dict[str, Any]] = {}
 _WORDS: dict[tuple, list] = {}
@@ -194,15 +197,16 @@ def _windows_of(strips: Any) -> list[tuple[float, float]]:
     return out
 
 
-def covered_problem(scene: Any, strip: Any, path: str) -> str:
+def covered_problem(scene: Any, strip: Any, path: str, tool: bool = False) -> str:
     """"" when the transcript *path* has the words *strip* plays (the shared test, ``speech.strip_covered``), else the
-    sentence for "not transcribed yet" (#739)."""
+    sentence for "not transcribed yet" (#739); *tool*: the sentence for a model (a chat tool), not for a button."""
+    said = NOT_TRANSCRIBED_TOOL if tool else NOT_TRANSCRIBED
     from . import speech
     try:
         doc = load_doc(path)
     except (OSError, ValueError):
-        return NOT_TRANSCRIBED.format(strip.name)
-    return "" if speech.strip_covered(scene, strip, doc) else NOT_TRANSCRIBED.format(strip.name)
+        return said.format(strip.name)
+    return "" if speech.strip_covered(scene, strip, doc) else said.format(strip.name)
 
 
 def load_doc(path: str) -> dict:
@@ -408,6 +412,16 @@ def text_for(scene: Any, source: str) -> Any:
     return None
 
 
+def _left_out_reason(scene: Any, strip: Any) -> str:
+    """"'P5' is retimed: ...; it is left out" for a clip Transcribe, Auto Captions and the subtitles leave out, else "" (#770)."""
+    try:
+        from . import captions_ops
+        out = captions_ops.left_out(scene, [strip])
+    except ImportError:
+        return ""
+    return captions_ops.left_out_text(strip.name, out[0][1]) if out else ""
+
+
 def open_transcript(scene: Any, strip: Any, transcript_path: str = "") -> tuple[Any, str]:
     """The transcript text of *strip* (made, or brought up to date with the timeline when it has
     no edits pending); ``(text, note)``.  Raises :class:`_Problem`."""
@@ -415,6 +429,10 @@ def open_transcript(scene: Any, strip: Any, transcript_path: str = "") -> tuple[
     if not media:
         raise _Problem("“{:s}” isn't a sound or movie strip with a file".format(strip.name))
     path = bpy.path.abspath(transcript_path) if transcript_path else find_transcript(media, [strip])
+    if not transcript_path:
+        why = _left_out_reason(scene, strip)
+        if why:
+            raise _Problem(why)
     if not path or not os.path.isfile(path):
         raise _Problem(NOT_TRANSCRIBED.format(strip.name))
     if not transcript_path:
@@ -962,7 +980,7 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
         if not _seq_scene.poll(cls, context):
             return False
         if _source_strip(context) is None:
-            cls.poll_message_set("Select a sound or movie strip that has been transcribed")
+            cls.poll_message_set("Select a sound or movie strip")
             return False
         return True
 
@@ -986,35 +1004,7 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
         return {'FINISHED'}
 
     def _transcribe_first(self, context, scene, strip):
-        """A clip whose own part is not transcribed yet is transcribed first (#770: the job Transcribe and Auto Captions
-        share, its status line, Esc stops it and nothing is opened); the document opens when it is done.  ``None``: there is
-        nothing to wait for (transcribed already, or transcription can't run here: the refusal says why)."""
-        try:
-            from . import captions_ops as co
-        except ImportError:
-            return None
-        if not co.transcription_available() or not co.untranscribed([strip], None, scene):
-            return None
-        problem = co.transcription_problem(None)
-        if problem == co.cap.NO_TRANSCRIPTION:
-            return None
-        if problem:
-            self.report({'WARNING'}, "“{:s}” hasn't been transcribed yet. {:s}".format(strip.name, problem))
-            return {'CANCELLED'}
-        wait = co.waits_in_window(context, self)
-        try:
-            job = co.transcribe_job(scene, [strip], None, None, _finish_open, what=WHAT, stopped=WHAT + " stopped: nothing was opened.",
-                                    params={"strip": strip.name}, undo=not wait, then="the transcript opens when it's done.",
-                                    label="transcribing “{:s}” first".format(strip.name))
-        except co.CaptionsError as ex:
-            self.report({'WARNING'}, str(ex))
-            return {'CANCELLED'}
-        if job["state"] != "running" or not wait:
-            if job["state"] == "done" and callable(job.get("shown")):
-                job["shown"](context)
-            self.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
-            return {'FINISHED'}
-        return co.wait_begin(self, context, job)
+        return transcribe_first(self, context, scene, strip)
 
     def modal(self, context, event):
         from . import captions_ops
@@ -1023,6 +1013,47 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
     def cancel(self, context):
         from . import captions_ops
         captions_ops.wait_cancel(self, context)
+
+
+def transcribe_first(op: Any, context: Any, scene: Any, strip: Any) -> Any:
+    """A clip whose file is not transcribed over what the document shows is transcribed first (#770: the job Transcribe and
+    Auto Captions share, its status line, Esc stops it and nothing is opened); the document opens when it is done.  The
+    document is of the whole file (every piece of it on the timeline: :func:`source_strips`), so all of them are asked for
+    in one request.  ``None``: there is nothing to wait for (transcribed already, or transcription can't run here: the refusal
+    says why).  *op*: the operator that waits (it needs ``modal`` and ``cancel`` that call ``captions_ops.wait_modal`` and
+    ``wait_cancel``)."""
+    try:
+        from . import captions_ops as co
+    except ImportError:
+        return None
+    pieces = source_strips(scene, _norm(strip_path(strip))) or [strip]
+    if strip not in pieces:
+        pieces = [strip] + pieces
+    if co.left_out(scene, [strip]) or not co.counts(scene, pieces):     # a clip that is left out: say why, don't promise a transcription
+        op.report({'WARNING'}, "; ".join(co.left_out_lines(scene, [strip]) or co.left_out_lines(scene, pieces)) + ": nothing to transcribe")
+        return {'CANCELLED'}
+    if not co.transcription_available() or not co.untranscribed(pieces, None, scene):
+        return None
+    problem = co.transcription_problem(None)
+    if problem == co.cap.NO_TRANSCRIPTION:
+        return None
+    if problem:
+        op.report({'WARNING'}, "“{:s}” hasn't been transcribed yet. {:s}".format(strip.name, problem))
+        return {'CANCELLED'}
+    wait = co.waits_in_window(context, op)
+    try:
+        job = co.transcribe_job(scene, pieces, None, None, _finish_open, what=WHAT, stopped=WHAT + " stopped: nothing was opened.",
+                                params={"strip": strip.name}, undo=not wait, then="the transcript opens when it's done.",
+                                label="transcribing “{:s}” first".format(strip.name))
+    except co.CaptionsError as ex:
+        op.report({'WARNING'}, str(ex))
+        return {'CANCELLED'}
+    if job["state"] != "running" or not wait:
+        if job["state"] == "done" and callable(job.get("shown")):
+            job["shown"](context)
+        op.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
+        return {'FINISHED'}
+    return co.wait_begin(op, context, job)
 
 
 def _opened_message(text: Any, note: str, open_it: bool = False) -> str:
@@ -1850,6 +1881,7 @@ def _draw_entry(layout: Any, entry: dict[str, Any], state: dict | None, context:
             setattr(op, name, value)
         if entry.get("media") and state:                            # ... of this document's clip
             op.media = str(state.get("source") or "")
+            op.scene_name = str(state.get("scene") or "")           # the document's own scene
 
 
 class BFACW_MT_text_document(Menu):  # type: ignore[misc]
@@ -2300,8 +2332,8 @@ def tool_get_transcript_text(strip: str | None = None) -> dict[str, Any]:
         else:
             path = find_transcript(media, [s])
             if not path:
-                raise _Problem(NOT_TRANSCRIBED.format(s.name))
-            why = covered_problem(scene, s, path)
+                raise _Problem(NOT_TRANSCRIBED_TOOL.format(s.name))
+            why = covered_problem(scene, s, path, tool=True)
             if why:
                 raise _Problem(why)
             state = {"source": source, "path": media, "scene": scene.name, "transcript": path, "retext": "{}"}
@@ -2361,8 +2393,8 @@ def tool_apply_transcript_edit(strip: str | None = None, text: str | None = None
         else:
             path = find_transcript(media, [s])
             if not path:
-                raise _Problem(NOT_TRANSCRIBED.format(s.name))
-            why = covered_problem(scene, s, path)
+                raise _Problem(NOT_TRANSCRIBED_TOOL.format(s.name))
+            why = covered_problem(scene, s, path, tool=True)
             if why:
                 raise _Problem(why)
             state = {"source": _norm(media), "path": media, "scene": scene.name, "transcript": path,

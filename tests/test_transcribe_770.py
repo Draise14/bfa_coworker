@@ -33,6 +33,7 @@ from unittest import mock
 
 import test_caption_edit_ops_766 as CE
 import test_captions as TC
+import test_wand_remove_silences as W
 from test_captions import _OpsCase, _clip, _STATE, cap
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -272,7 +273,7 @@ class TestTranscribe(_Stand):
         self.scene.sequence_editor.channels[1].mute = False
         op, reports = self.transcribe_op()
         self.assertEqual(op.execute(SimpleNamespace(scene=self.scene)), {'CANCELLED'})
-        self.assertIn("muted and retimed strips are left out", reports[-1][1])
+        self.assertEqual(reports[-1][1], "Nothing to transcribe: 'speech' is muted: it is left out")
 
     def test_the_language_is_the_one_memory_of_both_dialogs(self):
         self.stand_ins()
@@ -498,36 +499,67 @@ class TestSubtitleExport(_OpsCase):
         self.assertEqual(reports[-1], ('ERROR', "No captions to export"))
 
     def test_the_export_stands_in_the_captions_menu_next_to_export_srt(self):
-        menu = (_ADDON / "captions_ops.py").read_text(encoding="utf-8")
-        self.assertIn('text="Export SRT from Transcript..."', menu)
+        made = []
+
+        class Layout:
+            operator_context = ""
+
+            def operator(self, idname, **kw):
+                made.append(SimpleNamespace(idname=idname, **kw))
+                return made[-1]
+        self.ops.BFACW_MT_captions.draw(SimpleNamespace(layout=Layout()), SimpleNamespace(scene=self.scene, workspace=None, sequencer_scene=self.scene))
+        rows = [(m.idname, m.text, getattr(m, "source", "")) for m in made]
+        self.assertEqual(rows[:4], [("bfacw.captions_import_srt", "Import SRT...", ""), ("bfacw.captions_export_srt", "Export SRT...", ""),
+                                    ("bfacw.captions_export_srt", "Export SRT from Transcript...", "TRANSCRIPT")][:3] + rows[3:4])
 
 
 # -- Where it sits ----------------------------------------------------------------------------------------
 
 class TestPlace(unittest.TestCase):
 
+    def setUp(self):
+        self.seq = W._load_sequencer(W._fake_bpy(False))
+        patch = mock.patch.object(self.seq, "_registered", return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_transcribe_is_first_of_the_text_tools_with_an_icon_and_a_fallback(self):
-        tree = ast.parse((_ADDON / "wand" / "sequencer.py").read_text(encoding="utf-8"))
-        others = next(ast.literal_eval(n.value) for n in tree.body
-                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "OTHERS")
-        names = [row[0] for row in others]
-        self.assertLess(names.index("bfacw.level_voice"), names.index("bfacw.transcribe"))
-        self.assertEqual(names.index("bfacw.transcribe") + 1, names.index("bfacw.auto_captions"))
-        row = others[names.index("bfacw.transcribe")]
-        self.assertEqual(row[1:], ("BFACW_OT_transcribe", "Transcribe", "transcribe_sound", "SPEAKER"))
-        icons = (_ADDON / "wand" / "icons.py").read_text(encoding="utf-8")
-        self.assertIn('"transcribe_sound"', icons)
+        made = []
+
+        class Layout:
+            operator_context = ""
+
+            def separator(self):
+                made.append("-")
+
+            def operator(self, idname, **kw):
+                made.append((idname, kw.get("text")))
+
+            def menu(self, *a, **kw):
+                pass
+        self.seq._draw_strip_menu(SimpleNamespace(layout=Layout()), SimpleNamespace(space_data=SimpleNamespace(view_type="SEQUENCER")))
+        names = [m[0] if m != "-" else "-" for m in made]
+        at = names.index("bfacw.transcribe")
+        self.assertEqual(names[at - 1], "-", "the group starts with it")
+        self.assertEqual(names[at + 1], "bfacw.auto_captions")
+        self.assertEqual(made[at], ("bfacw.transcribe", "Transcribe..."))
+        entry = [e for e in self.seq._entries() if e is not self.seq.SEPARATOR and e.operator == "bfacw.transcribe"][0]
+        self.assertEqual((entry.text, entry.icon, entry.fallback), ("Transcribe", "transcribe_sound", "SPEAKER"))
+        edit = [e for e in self.seq._entries() if e is not self.seq.SEPARATOR and e.operator == "bfacw.open_transcript"][0]
+        self.assertNotEqual(entry.icon, edit.icon, "its own picture, not Edit by Transcript's")
         for theme in ("dark", "light"):
             for size in (32, 64):
                 self.assertTrue((_ADDON / "icons" / "wand" / "transcribe_sound_{:s}_{:d}.png".format(theme, size)).is_file())
 
     def test_the_tooltip_is_one_sentence_and_the_speech_line(self):
-        source = (_ADDON / "captions_ops.py").read_text(encoding="utf-8")
-        start = source.index("class BFACW_OT_transcribe")
-        block = source[start:start + 600]
-        self.assertIn('"""Transcribe the sound or movie strips: only the speech is read and saved, nothing is made on the timeline"""', block)
-        self.assertIn('also="Needs Speech set up once (Preferences) to transcribe."', block)
-        self.assertIn('"bfacw.transcribe"', (_ADDON / "wand" / "spec.py").read_text(encoding="utf-8"))
+        ops = TC._ops()
+        text = ops.BFACW_OT_transcribe.bl_description
+        first, rest = text.split(chr(10), 1)
+        self.assertEqual(first, "Transcribe the sound or movie strips: only the speech is read and saved, nothing is made on the timeline")
+        self.assertIn("Works without the agent started.", rest)
+        self.assertIn("Needs Speech set up once (Preferences) to transcribe.", rest)
+        spec = (_ADDON / "wand" / "spec.py").read_text(encoding="utf-8")
+        self.assertIn('"bfacw.transcribe"', spec)
 
 
 if __name__ == "__main__":

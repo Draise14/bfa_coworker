@@ -2053,7 +2053,7 @@ SEPARATOR = object()          # between groups of entries; the toolshelf swaps i
 
 
 def _rows() -> list:
-    """The rows after Remove Silences, in order: Level Voice with Remove Levelling as one group, the text tools (Auto
+    """The rows after Remove Silences, in order: Level Voice with Remove Levelling as one group, the text tools (Transcribe, Auto
     Captions, Edit by Transcript, Edit Captions, Remove Filler Words) as the next, then the others; ``None`` between
     groups."""
     grouped = [row for row in OTHERS[:1] + LAST if _registered(row[1])]

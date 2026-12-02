@@ -558,27 +558,83 @@ def _tick_jobs() -> None:
         pass
 
 
-def _read_plan(rows: list[dict[str, Any]], scene: Any, frame_range: tuple[int, int] | None) -> list[dict[str, Any]]:
-    """What a job will read, per media file of *rows* (:func:`_needing`): ``{"path", "name" (the clip, or the file when
-    several clips play it), "seconds" (of the file: the part that is missing, or all of it), "need" (the file seconds its
-    clips show, ``None``: all of it)}``, for the result line of Transcribe."""
+def left_out(scene: Any, sources: list) -> list[tuple[Any, str]]:
+    """The media strips of *sources* that Auto Captions, Transcribe and the transcript's subtitles leave out, with why:
+    ``[(strip, reason)]`` (:data:`captions.SKIP_MUTED`, :data:`captions.SKIP_RETIMED`).  One truth for the dialogs, the
+    refusals and the result lines (#770)."""
+    ed = getattr(scene, "sequence_editor", None)
+    out = []
+    for s in _media_strips(sources):
+        if (_muted(ed, s) if ed is not None else getattr(s, "mute", False)):
+            out.append((s, cap.SKIP_MUTED))
+        elif _retimed(s):
+            out.append((s, cap.SKIP_RETIMED))
+    return out
+
+
+def left_out_text(name: str, reason: str) -> str:
+    """"'P5' is retimed: its speech cannot be mapped to the timeline; it is left out"."""
+    if reason == cap.SKIP_RETIMED:
+        return "'{:s}' is retimed: its speech cannot be mapped to the timeline; it is left out".format(name)
+    return "'{:s}' is {:s}: it is left out".format(name, reason)
+
+
+def left_out_lines(scene: Any, sources: list) -> list[str]:
+    return [left_out_text(s.name, why) for s, why in left_out(scene, sources)]
+
+
+def counts(scene: Any, sources: list) -> bool:
+    """Does at least one clip of *sources* count (is not muted or retimed)?"""
+    return any(_active_strips(scene, strips) for _path, strips in _file_groups(sources).values())
+
+
+def _doc_words(doc: Any) -> list:
     mod = _transcripts()
+    try:
+        return list(mod.words(doc)) if doc is not None and mod is not None else []
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+
+
+def _count_in(words: list, need: Any) -> int:
+    """How many of *words* start inside *need* (file seconds spans; ``None``: all of the file)."""
+    if need is None:
+        return len(words)
+    count = 0
+    for w in words:
+        try:
+            t = float(w.get("start", w.get("t", 0.0)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if any(a <= t < b for a, b in need):
+            count += 1
+    return count
+
+
+def _read_plan(rows: list[dict[str, Any]], scene: Any, frame_range: tuple[int, int] | None) -> list[dict[str, Any]]:
+    """What a job will read, per media file of *rows* (:func:`_needing`): ``{"path", "name" (the clip as the artist
+    selected it; several clips of the file: their names), "seconds" (of the file: the part that is missing, or all of it),
+    "need" (the file seconds its clips show, ``None``: all of it), "before" (the words the clips had in that)}``, for the
+    result line of Transcribe."""
+    mod = _transcripts()
+    ed = getattr(scene, "sequence_editor", None)
     out = []
     for row in rows:
         need, duration = _file_need(scene, row["path"], row["strips"], frame_range=frame_range)
         todo = mod.plan_spans(row["doc"], need, duration) if mod is not None and hasattr(mod, "plan_spans") else None
         seconds = duration if todo is None else sum(e - s for s, e in todo)
         names = [s.name for s in row["missing"]]
-        spans = {(_left(s), _right(s)) for s in row["missing"]}         # a movie and its sound over the same frames: one clip
-        out.append({"path": row["path"], "name": names[0] if len(spans) == 1 else os.path.basename(row["path"]),
-                    "seconds": float(seconds), "need": need})
+        # A movie and its sound are one clip when they overlap (plan_strips' partners), not only when their handles match.
+        clips = [it["name"] for it in cap.plan_strips([_strip_item(ed, s, row["path"]) for s in row["missing"]])[0]] if ed is not None else []
+        out.append({"path": row["path"], "name": names[0] if len(clips) <= 1 else _names_text(clips),
+                    "seconds": float(seconds), "need": need, "before": _count_in(_doc_words(row["doc"]), need)})
     return out
 
 
 def transcribe_job(scene: Any, sources: list, language: str | None, frame_range: tuple[int, int] | None,
                    finish: Any, what: str = "Auto Captions", stopped: str = STOPPED, params: dict[str, Any] | None = None,
                    undo: bool = True, then: str = "the captions follow when it's done.",
-                   label: str = "") -> dict[str, Any]:
+                   label: str = "", stopped_shared: str = "") -> dict[str, Any]:
     """Start transcribing what the clips of *sources* lack (``transcribe_strip``'s job): the one function Auto Captions,
     Transcribe and Edit by Transcript share (#770).  The clips are grouped by media file, one request per file for the
     union of the parts of it the clips show (inside *frame_range* with Scene Frame Range), a job of Auto Captions' own
@@ -587,15 +643,17 @@ def transcribe_job(scene: Any, sources: list, language: str | None, frame_range:
     the artist (it raises :class:`CaptionsError` for what went wrong).  *what*: the tool's name in the lines it shows;
     *stopped*: what Esc says; *params*: kept on the job for *finish*; *undo*: *finish* pushes its own undo step (False:
     the operator waiting for it does); *then*: how the first message ends; *label*: the status line's own words before
-    whisper says more.  Returns the job: ``state`` "running" with ``message`` what to tell the artist now, or "done" when
+    whisper says more; *stopped_shared*: what Esc says when another request keeps the speech job going.  Returns the job: ``state`` "running" with ``message`` what to tell the artist now, or "done" when
     nothing had to wait (*finish* has run; no undo step)."""
     sp = _speech()
     params = dict(params or {})
     rows = _needing(sources, language, scene, frame_range) if frame_range is not None else _needing(sources, language, scene)
     todo = [row["missing"][0] for row in rows]
     groups = _file_groups(sources)
-    checkers, errors = [], []
+    checkers, errors, refs = [], [], []
     for s in todo:
+        ref: dict[str, Any] = {"checker": None, "error": ""}
+        refs.append(ref)
         # One request per file, for the union of the parts of it the selected strips show (#739).
         path, strips = groups.get(source_key(media_path(s)), (media_path(s), [s]))
         need, _duration = _file_need(scene, path, strips, frame_range=frame_range)
@@ -604,16 +662,20 @@ def transcribe_job(scene: Any, sources: list, language: str | None, frame_range:
                                   owner=getattr(sp, "CAPTIONS", "captions"),
                                   spans=need if need is not None else getattr(sp, "WHOLE", None))
         if callable(res):
+            ref["checker"] = len(checkers)
             checkers.append(res)
             _show_job(sp, res)
         elif isinstance(res, dict) and res.get("status") != "ok":
-            errors.append(str(res.get("message") or "Transcribing {:s} failed.".format(s.name)))
+            ref["error"] = str(res.get("message") or "Transcribing {:s} failed.".format(s.name))
+            errors.append(ref["error"])
     job = {"scene": scene.name, "uid": getattr(scene, "session_uid", None),
            "sources": [s.name for s in _media_strips(sources)], "params": params, "checkers": checkers,
            "missing": [s.name for row in rows for s in row["missing"]],
-           "read": _read_plan(rows, scene, frame_range), "language": language,
+           "read": _read_plan(rows, scene, frame_range), "language": language, "file_refs": refs,
+           "left_out": left_out_lines(scene, sources),
            "errors": errors, "undo": undo, "t0": _clock(), "state": "running", "message": "", "warn": False,
-           "what": what, "finish": finish, "stopped_text": stopped, "label": label}
+           "what": what, "finish": finish, "stopped_text": stopped, "label": label,
+           "stopped_shared": stopped_shared}
     if not checkers:                    # already done (a background run waits; a cached file)
         job["undo"] = False
         job.update(state="done", message=finish(job, []))
@@ -666,7 +728,7 @@ def wait_modal(op: Any, context: Any, event: Any) -> set[str]:
     (if it has one, called with the context) shows what it made and the message is reported."""
     job = op._job                                   # pylint: disable=protected-access
     if job["state"] == "running" and event.type == 'ESC' and event.value == 'PRESS':
-        stop_pending()
+        stop_job(job)                               # this tool's own wait: the others go on (#770)
     if job["state"] == "running":
         if event.type == 'TIMER':
             set_status(context, job_status_text(job))
@@ -688,7 +750,7 @@ def wait_modal(op: Any, context: Any, event: Any) -> set[str]:
 def wait_cancel(op: Any, context: Any) -> None:
     """Blender ends the wait (a file load, the window closes) or the dialog is cancelled: nothing is made later."""
     if getattr(op, "_job", None) is not None and op._job["state"] == "running":     # pylint: disable=protected-access
-        stop_pending()
+        stop_job(op._job)                                                           # pylint: disable=protected-access
     wait_end(op, context)
 
 
@@ -845,6 +907,33 @@ def stop_pending() -> int:
     return len(jobs)
 
 
+def stop_job(job: dict[str, Any]) -> bool:
+    """Stop the wait of one job (the Esc of the tool that waits for it, #770): its tool makes and opens nothing, the other
+    waiting tools go on, and its speech request stops only when nobody else waits for it (another request for the same
+    file keeps it going; a chat's Stop stays apart, #522).  ``False``: it was not waiting any more."""
+    if job not in _PENDING:
+        return False
+    _PENDING[:] = [j for j in _PENDING if j is not job]
+    if not _PENDING:
+        _unregister_timer()
+    sp = _speech()
+    touched, ended = 0, 0
+    try:
+        if sp is not None and hasattr(sp, "stop_waiters"):
+            touched, ended = sp.stop_waiters(job["checkers"])
+        elif sp is not None and hasattr(sp, "stop_jobs"):       # the older answer: every Auto Captions wait
+            sp.stop_jobs(getattr(sp, "CAPTIONS", "captions"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+    message = job.get("stopped_text", STOPPED)
+    if touched > ended and job.get("stopped_shared"):
+        message = job["stopped_shared"]
+    job.update(state="stopped", message=message)
+    _tick_jobs()
+    print("[Coworker] " + job["message"])
+    return True
+
+
 def job_status_text(job: dict[str, Any]) -> str:
     """The status bar while a job waits for its transcriptions: what whisper does, the time, how to stop."""
     text = ""
@@ -865,6 +954,7 @@ def job_status_text(job: dict[str, Any]) -> str:
 # -- Transcribe (#770): the transcript on its own, no captions --------------------------------
 
 TRANSCRIBE_STOPPED = "Transcribe stopped: nothing was saved."
+TRANSCRIBE_SHARED = "Transcribe stopped waiting; the transcription goes on for another request."
 ALREADY = "Already transcribed"
 
 
@@ -891,49 +981,53 @@ def _words_text(count: int) -> str:
     return "{:,d} word{:s}".format(count, "" if count == 1 else "s")
 
 
-def _words_read(item: dict[str, Any], language: str | None) -> int | None:
-    """How many words the transcript of *item* (a file of :func:`_read_plan`) holds over the part that was read; ``None``
-    when it can't be read."""
+def _result_line(item: dict[str, Any], language: str | None) -> str | None:
+    """One file's line: what was READ now, and what the clips have in all: "Transcribed 1:06 of 'P3' (90 words)" when
+    everything was new, else "Transcribed 1:00 more of 'P3' (the clip now has 180 words)"; ``None``: the transcript can't be
+    read."""
     try:
         words, _lang = load_words(item["path"], language, "", item.get("need"))
     except CaptionsError:
         return None
-    need = item.get("need")
-    if need is None:
-        return len(words)
-    count = 0
-    for w in words:
-        try:
-            t = float(w.get("start", w.get("t", 0.0)))
-        except (AttributeError, TypeError, ValueError):
-            continue
-        if any(a <= t < b for a, b in need):
-            count += 1
-    return count
+    total = _count_in(words, item.get("need"))
+    if not item.get("before"):
+        return "Transcribed {:s} of '{:s}' ({:s})".format(_hms(item["seconds"]), item["name"], _words_text(total))
+    return "Transcribed {:s} more of '{:s}' (the clip now has {:s})".format(_hms(item["seconds"]), item["name"], _words_text(total))
 
 
-def transcribe_result_text(read: list[dict[str, Any]], language: str | None, errors: list[str] | None = None) -> str:
-    """The line after Transcribe: "Transcribed 12:40 of 'clip' (1,830 words)" for each file (several: joined by "; "); a
-    file whose transcript can't be read is left out and its failure said.  Raises :class:`CaptionsError` when none was."""
+def transcribe_result_text(read: list[dict[str, Any]], language: str | None, failures: list[str | None],
+                           left: list[str] | None = None) -> str:
+    """The line after Transcribe: one "Transcribed ..." per file that went through (joined by "; "), then the failures (a
+    file whose request failed has only its failure: *failures* holds one entry per file of *read*, ``""``/``None`` when it
+    went through) and what was left out.  Raises :class:`CaptionsError` when no file went through."""
     done, failed = [], []
-    for item in read:
-        words = _words_read(item, language)
-        if words is None:
-            failed.append(item["name"])
-            continue
-        done.append("Transcribed {:s} of '{:s}' ({:s})".format(_hms(item["seconds"]), item["name"], _words_text(words)))
-    notes = [e for e in (errors or []) if e]
+    for item, why in zip(read, failures):
+        line = None if why else _result_line(item, language)
+        if why:
+            failed.append(why)
+        elif line is None:
+            failed.append("Couldn't read the transcript of '{:s}'.".format(item["name"]))
+        else:
+            done.append(line)
+    notes = failed + (["Left out: " + "; ".join(left)] if left else [])
     if not done:
-        raise CaptionsError(" ".join(notes) or "Nothing was transcribed: {:s}.".format(_names_text(failed) or "no clip"))
+        raise CaptionsError(" ".join(failed) or "Nothing was transcribed.")
     return "; ".join(done) + ("" if not notes else ". " + " ".join(notes))
 
 
 def _transcribe_finish(job: dict[str, Any], results: list) -> str:
     """Transcribe's end (main thread): the line that says what was read; nothing is made."""
-    errors = list(job["errors"]) + [str(r.get("message") or "") for r in results
-                                    if isinstance(r, dict) and r.get("status") != "ok"]
-    text = transcribe_result_text(job["read"], job.get("language"), errors)
-    job["warn"] = bool([e for e in errors if e])
+    failures: list[str | None] = []
+    for ref in job.get("file_refs") or [{} for _ in job["read"]]:
+        why = ref.get("error") or ""
+        k = ref.get("checker")
+        if k is not None and k < len(results):
+            r = results[k]
+            if isinstance(r, dict) and r.get("status") != "ok":
+                why = str(r.get("message") or "Transcribing failed.")
+        failures.append(why)
+    text = transcribe_result_text(job["read"], job.get("language"), failures, job.get("left_out"))
+    job["warn"] = bool([f for f in failures if f] or job.get("left_out"))
     resent = sum(int(((r.get("pieces") or {}).get("resent")) or 0) for r in results if isinstance(r, dict))
     return text + (". " + _speech().resent_text(resent) if resent else "")
 
@@ -942,8 +1036,8 @@ def transcript_subtitles(scene: Any, sources: list, language: str | None = None,
                          frame_range: tuple[int, int] | None = None, max_chars: int = 0, max_lines: int = 0) -> dict[str, Any]:
     """Subtitle cues from the transcript of the clips *sources* for what they show on the timeline (#770): ``(start, end,
     text)`` in seconds from the scene's start, built by :func:`captions.transcript_cues` with the line rules captions use
-    (*max_chars*, *max_lines*: 0 takes what the last Auto Captions run used, else the Clean style's fit for the frame; at most
-    two lines).  No strip is made.  Raises :class:`CaptionsError`: a clip that isn't transcribed (Transcribe first), or no
+    (*max_chars*, *max_lines*: 0 takes what the last Auto Captions run used, else the Clean style's fit for the frame and its own
+    line count; at most two lines).  Muted and retimed clips are left out and named in ``skipped``.  No strip is made.  Raises :class:`CaptionsError`: a clip that isn't transcribed (Transcribe first), or no
     speech.  Result: the keys of :func:`captions.transcript_cues` plus ``max_chars``, ``max_lines``."""
     ed = scene.sequence_editor
     if ed is None:
@@ -964,8 +1058,14 @@ def transcript_subtitles(scene: Any, sources: list, language: str | None = None,
     style = cap.style_key(saved.get("style")) or "CLEAN"
     chars = int(max_chars or (saved.get("max_chars") if cm.valid("max_chars", saved.get("max_chars")) else 0) or
                 cap.default_max_chars(style, scene.render.resolution_x, scene.render.resolution_y))
-    lines = int(max_lines or (1 if saved.get("lines") == "1" else 2))
-    todo, _outcome, _partners = cap.plan_strips(items)
+    # Lines: the caption settings' own; "As the Style" (or nothing saved) is the style's own line count, as Auto Captions has it.
+    lines = int(max_lines or (int(saved["lines"]) if saved.get("lines") in ("1", "2") else cap.STYLES[style]["max_lines"]))
+    lines = 1 if lines <= 1 else 2
+    todo, outcome, _partners = cap.plan_strips(items)
+    skipped = [{"strip": n, "reason": why} for n, why in outcome.items()]
+    if not todo:
+        raise CaptionsError("No clip to write subtitles for: " + "; ".join(
+            left_out_text(x["strip"], x["reason"]) for x in skipped) + ".")
     fps = _fps(scene)
     files, errors = [], []
     for key in dict.fromkeys(it["key"] for it in todo):
@@ -982,7 +1082,7 @@ def transcript_subtitles(scene: Any, sources: list, language: str | None = None,
     got = cap.transcript_cues(files, fps, scene.frame_start, chars, lines)
     if not got["cues"]:
         raise CaptionsError("There's no speech in what these clips show.")
-    return dict(got, max_chars=chars, max_lines=lines, errors=errors)
+    return dict(got, max_chars=chars, max_lines=lines, errors=errors, skipped=skipped)
 
 
 # -- making and removing caption strips ---------------------------------------------------
@@ -3667,12 +3767,15 @@ def _wrapped(col: Any, text: str, icon: str) -> None:
 _DIALOG: dict[str, Any] = {}
 
 
-def _dialog_state(context: Any, language: str, scope: Any = None) -> tuple[list[str], str]:
+def _dialog_state(context: Any, language: str, scope: Any = None, sources: list | None = None,
+                  scene: Any = None) -> tuple[list[str], str]:
     """``(untranscribed clips, what speech is missing or "")`` for the dialog (#516); for the Range *scope* (#750; left
-    out: the selected clips)."""
-    scene = seq_scene(context)
+    out: the selected clips), or for the clips *sources* given (#770: the clips of one document, of the scene *scene*)."""
+    scene = scene or seq_scene(context)
     ed = getattr(scene, "sequence_editor", None)
-    if scope is None:
+    if sources is not None:
+        span = None
+    elif scope is None:
         sources, span = ([s for s in _media_strips(_top(ed)) if s.select] if ed is not None else []), None
     else:
         sources, span, _choice = range_sources(scene, scope)
@@ -3725,6 +3828,12 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
     language: EnumProperty(  # type: ignore[valid-type]
         name="Language", items=_language_pictures,
         description="The language that is spoken, so it is transcribed right (Detect: let the transcription find it)", options={'SKIP_SAVE'})
+    clips: StringProperty(  # type: ignore[valid-type]
+        name="Clips", default="", options={'HIDDEN', 'SKIP_SAVE'},
+        description="The names of the strips to transcribe, one per line (Export Subtitles asks for its own clips; empty: the Range)")
+    scene_name: StringProperty(  # type: ignore[valid-type]
+        name="Scene", default="", options={'HIDDEN', 'SKIP_SAVE'},
+        description="The scene those clips are in (empty: the Sequencer's)")
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -3736,9 +3845,20 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
             return False
         return True
 
+    def _scene(self, context: Any) -> Any:
+        return (bpy.data.scenes.get(getattr(self, "scene_name", "")) if getattr(self, "scene_name", "") else None) or seq_scene(context)
+
+    def _picked(self, scene: Any) -> tuple[list, tuple[int, int] | None]:
+        """The clips: the ones named (``clips``), else those of the Range."""
+        if getattr(self, "clips", ""):
+            pool = _all(scene.sequence_editor)
+            return [s for s in (pool.get(n) for n in getattr(self, "clips", "").split("\n") if n) if s is not None], None
+        sources, span, _choice = range_sources(scene, self.scope)
+        return sources, span
+
     def invoke(self, context: Any, _event: Any) -> set[str]:
         _DIALOG.clear()                 # transcribed or set up since the last time: look again
-        scene = seq_scene(context)
+        scene = self._scene(context)
         every = list(_top(scene.sequence_editor))
         if not _given(self, "scope"):   # the default follows the selection; the Range is chosen per run (#750)
             _DIALOG["quiet"] = True
@@ -3746,8 +3866,12 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
                 self.scope = _scope.default(every, lambda s: s.type in {'SOUND', 'MOVIE'})
             finally:
                 _DIALOG.pop("quiet", None)
-        if not range_sources(scene, self.scope)[0]:
+        picked = self._picked(scene)[0]
+        if not picked:
             self.report({'WARNING'}, _scope.nothing_message(self.scope, "sound or movie strip", "transcribe"))
+            return {'CANCELLED'}
+        if not counts(scene, picked):           # nothing to read: say why instead of a dialog whose OK can only refuse
+            self.report({'WARNING'}, "Nothing to transcribe: " + "; ".join(left_out_lines(scene, picked)))
             return {'CANCELLED'}
         saved = cm.MEMORY.recall(scene).get("language")         # the language Auto Captions was last run with: one memory
         if not _given(self, "language") and cm.valid("language", saved):
@@ -3760,11 +3884,16 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
     def draw(self, context: Any) -> None:
         layout = self.layout
         layout.use_property_split = True
+        scene = self._scene(context)
+        sources, _span = self._picked(scene)
         box = layout.box()
-        box.label(text="Range: which part of the edit", icon=safe_icon("RESTRICT_SELECT_OFF"))
-        box.prop(self, "scope", expand=True)
-        for n, text in enumerate(_scope.wrap(_range_line(context, getattr(self, "scope", None)) or " ", 50)):
-            box.label(text=text, icon=safe_icon("INFO") if n == 0 else 'BLANK1')
+        if getattr(self, "clips", ""):
+            box.label(text="Clips: " + _names_text([s.name for s in sources]), icon=safe_icon("RESTRICT_SELECT_OFF"))
+        else:
+            box.label(text="Range: which part of the edit", icon=safe_icon("RESTRICT_SELECT_OFF"))
+            box.prop(self, "scope", expand=True)
+            for n, text in enumerate(_scope.wrap(_range_line(context, getattr(self, "scope", None)) or " ", 50)):
+                box.label(text=text, icon=safe_icon("INFO") if n == 0 else 'BLANK1')
         box = layout.box()
         box.label(text="Text: what is said", icon=safe_icon(cap.ICONS["section"]["text"]))
         col = box.column()
@@ -3774,8 +3903,14 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
             col = layout.column(align=True)
             col.label(text="Transcription isn't in this build yet.", icon=safe_icon('INFO'))
             return
-        todo, problem = _dialog_state(context, self.language, getattr(self, "scope", None))
-        if todo and problem:
+        counted = counts(scene, sources)
+        for text in left_out_lines(scene, sources):             # the clips that are only skipped, and why
+            _wrapped(layout.column(align=True), text + ".", 'ERROR' if not counted else 'INFO')
+        todo, problem = (_dialog_state(context, self.language, getattr(self, "scope", None), sources, scene) if getattr(self, "clips", "")
+                         else _dialog_state(context, self.language, getattr(self, "scope", None), scene=scene))
+        if not counted:
+            _wrapped(layout.column(align=True), "Nothing to transcribe: every clip here is left out.", 'ERROR')
+        elif todo and problem:
             _wrapped(layout.column(align=True), "{:s} {:s} transcribed yet. {:s}".format(
                 _names_text(todo), "isn't" if len(todo) == 1 else "aren't", problem), 'ERROR')
             op = layout.operator("bfacw.open_addon_prefs", text="Set Up Speech...", icon=safe_icon('PREFERENCES'))
@@ -3792,8 +3927,8 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
                 _wrapped(layout.column(align=True), note, 'SPEAKER')
 
     def execute(self, context: Any) -> set[str]:
-        scene = seq_scene(context)
-        sources, span, _choice = range_sources(scene, getattr(self, "scope", None))
+        scene = self._scene(context)
+        sources, span = self._picked(scene)
         language = None if self.language == "auto" else self.language
         if not sources:
             self.report({'ERROR'}, _scope.nothing_message(self.scope, "sound or movie strip", "transcribe"))
@@ -3801,10 +3936,9 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
         if not transcription_available():
             self.report({'ERROR'}, cap.NO_TRANSCRIPTION)
             return {'CANCELLED'}
-        if not any(_active_strips(scene, strips) for _path, strips in _file_groups(sources).values()):
-            self.report({'ERROR'}, "No sound or movie strip to transcribe: muted and retimed strips are left out.")
+        if not counts(scene, sources):
+            self.report({'ERROR'}, "Nothing to transcribe: " + "; ".join(left_out_lines(scene, sources)))
             return {'CANCELLED'}
-        cm.MEMORY.remember(scene, dict(cm.MEMORY.recall(scene), language=self.language))     # Auto Captions opens with it too
         todo = untranscribed(sources, language, scene, span)
         if not todo:
             self.report({'INFO'}, ALREADY)
@@ -3814,10 +3948,12 @@ class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
             self.report({'ERROR'}, NOT_SET_UP_HERE.format(_names_text([s.name for s in todo]), problem)
                         if problem != cap.NO_TRANSCRIPTION else problem)
             return {'CANCELLED'}
+        # Auto Captions opens with the language too: remembered only by a run that transcribed something.
+        cm.MEMORY.remember(scene, dict(cm.MEMORY.recall(scene), language=self.language))
         wait = waits_in_window(context, self)
         try:
             job = transcribe_job(scene, sources, language, span, _transcribe_finish, what="Transcribe",
-                                 stopped=TRANSCRIBE_STOPPED, undo=False, then="")
+                                 stopped=TRANSCRIBE_STOPPED, undo=False, then="", stopped_shared=TRANSCRIBE_SHARED)
         except CaptionsError as ex:
             self.report({'ERROR'}, str(ex))
             return {'CANCELLED'}
@@ -3895,6 +4031,9 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
     media: StringProperty(  # type: ignore[valid-type]
         name="Clip", default="", options={'HIDDEN', 'SKIP_SAVE'},
         description="The media file of the open transcript document (Edit by Transcript): only the clips that play it")
+    scene_name: StringProperty(  # type: ignore[valid-type]
+        name="Scene", default="", options={'HIDDEN', 'SKIP_SAVE'},
+        description="The scene of that document (empty: the one the Sequencer shows)")
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -3908,6 +4047,9 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
             return False
         return True
 
+    def _scene(self, context: Any) -> Any:
+        return (bpy.data.scenes.get(getattr(self, "scene_name", "")) if getattr(self, "scene_name", "") else None) or seq_scene(context)
+
     def _clips(self, scene: Any) -> tuple[list, tuple[int, int] | None]:
         """The clips of the transcript export: the open document's (``media``), else the Range's."""
         if self.media:
@@ -3917,7 +4059,7 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
         return sources, span
 
     def invoke(self, context: Any, event: Any) -> set[str]:
-        scene = seq_scene(context)
+        scene = self._scene(context)
         if not _given(self, "scope"):
             self.scope = _scope.default(list(_top(scene.sequence_editor)), lambda s: s.type in {'SOUND', 'MOVIE'}) \
                 if scene.sequence_editor is not None else _scope.EDIT
@@ -3932,10 +4074,11 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
             missing = _needing(clips, language, scene, span) if span is not None else _needing(clips, language, scene)
             if missing:
                 names = [s.name for row in missing for s in row["missing"]]
-                self.report({'WARNING'}, "Transcribe first: {:s} {:s} transcribed yet.".format(
+                self.report({'WARNING'}, "Transcribe first: {:s} {:s} transcribed yet; press Export again when it is done.".format(
                     _names_text(names), "isn't" if len(names) == 1 else "aren't"))
-                try:
-                    bpy.ops.bfacw.transcribe('INVOKE_DEFAULT')       # its dialog, on the same clips
+                try:                                  # Transcribe's dialog for THESE clips (never the selection), then export again
+                    bpy.ops.bfacw.transcribe('INVOKE_DEFAULT', clips="\n".join(s.name for row in missing for s in row["strips"]),
+                                             scene_name=scene.name)
                 except (RuntimeError, AttributeError, TypeError):
                     pass
                 return {'CANCELLED'}
@@ -3951,7 +4094,7 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
             layout.prop(self, "scope", expand=True)
 
     def execute(self, context: Any) -> set[str]:
-        scene = seq_scene(context)
+        scene = self._scene(context)
         if self.source == "TRANSCRIPT":
             clips, span = self._clips(scene)
             try:
@@ -3959,7 +4102,8 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
             except CaptionsError as ex:
                 self.report({'ERROR'}, str(ex))
                 return {'CANCELLED'}
-            cues, warn = got["cues"], bool(got["errors"] or got["left_out"] or got["no_speech"])
+            cues, warn = got["cues"], bool(got["errors"] or got["left_out"] or got["no_speech"] or got["skipped"])
+            left = [left_out_text(x["strip"], x["reason"]) for x in got["skipped"]]
         else:
             cues, warn = caption_cues(scene, self.selected_only), False
         if not cues:
@@ -3972,7 +4116,8 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
             self.report({'ERROR'}, "Couldn't write {:s}: {!s}".format(self.filepath, ex))
             return {'CANCELLED'}
         self.report({'WARNING'} if warn else {'INFO'}, "{:d} {:s} written to {:s}".format(
-            len(cues), "subtitles" if self.source == "TRANSCRIPT" else "captions", os.path.basename(self.filepath)))
+            len(cues), "subtitles" if self.source == "TRANSCRIPT" else "captions", os.path.basename(self.filepath))
+                    + ("; " + "; ".join(left) if self.source == "TRANSCRIPT" and left else ""))
         return {'FINISHED'}
 
 

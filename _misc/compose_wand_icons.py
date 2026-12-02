@@ -225,16 +225,16 @@ def transcribe() -> str:
 
 
 def transcribe_sound() -> str:
-    # play_sound (speaker with its green waves; outline made black, as in transcribe) on the left and a subtitle band
-    # of our own on the right (white lines on black, as in captions): the speech written out, nothing else made.
-    band = ('<path inkscape:label="text band (ours)" fill="{b}" d="M 8.5,3.2 h 7.5 v 9.6 h -7.5 Z"/>'
-            '<path inkscape:label="text lines (ours)" fill="{w}" d="M 9.5,4.7 h 5.5 v 1.3 h -5.5 Z '
-            'M 9.5,7.4 h 4 v 1.3 h -4 Z M 9.5,10.1 h 5 v 1.3 h -5 Z"/>').format(b=BLACK, w=WHITE)
-    return "\n".join([
-        band,
-        bfa("play_sound", recolour={"#323232": BLACK},
-            transform="translate(0,3.2) scale(0.6)", label="speaker and waves (play_sound)"),
-    ])
+    # A sound wave turning into text lines, no page and no speaker (so it differs from transcribe's speaker and page at
+    # toolshelf size): play_sound's three green waves, drawn big on the left, then three white lines of text (ours) with a black
+    # outline, and a short bar between them for "becomes" (ours).
+    waves = bfa("play_sound", only=("path821-5",), transform="translate(-13.55,-4.4) scale(1.55)",
+                label="sound waves (play_sound)")
+    lines = ('<path inkscape:label="text lines outline (ours)" fill="{b}" d="M 8.6,2.6 h 7.4 v 3 h -7.4 Z M 8.6,6.6 h 7.4 v 3 h -7.4 Z '
+             'M 8.6,10.6 h 7.4 v 3 h -7.4 Z"/>'
+             '<path inkscape:label="text lines (ours)" fill="{w}" d="M 9.2,3.4 h 6.2 v 1.4 h -6.2 Z M 9.2,7.4 h 4.4 v 1.4 h -4.4 Z '
+             'M 9.2,11.4 h 5.6 v 1.4 h -5.6 Z"/>').format(b=BLACK, w=WHITE)
+    return "\n".join([waves, lines])
 
 
 def translate_() -> str:

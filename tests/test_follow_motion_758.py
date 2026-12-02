@@ -22,6 +22,7 @@ Run with::
 __all__ = ()
 
 import random
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -393,10 +394,6 @@ class TestRunAndDialog(unittest.TestCase):
         self.assertEqual(fmo.MODES, ("auto", "static", "follow"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # -- Frame Subject (#758) ---------------------------------------------------------------------------------------------
 
 from tests.test_frame_inside_625 import _split
@@ -434,7 +431,7 @@ class TestFrameSubjectPlain(PlainCase):
         before = _pts(self.scene, self.strip, "offset_x")
         count = rf.framing_key_count(self.scene, self.strip)
         said = self.frame(0.6, at=25)
-        self.assertEqual(said, "moved the whole framing (3 keys)")
+        self.assertTrue(said.startswith("moved the whole framing (3 keys)"), said)
         self.assertEqual(rf.framing_key_count(self.scene, self.strip), count)
         after = _pts(self.scene, self.strip, "offset_x")
         self.assertEqual([f for f, _v in after], [f for f, _v in before])
@@ -470,7 +467,7 @@ class TestFrameSubjectPart(unittest.TestCase):
                 notes.append("every key of '{:s}' moved ({:d} keys)".format(name, count))
         fake = SimpleNamespace(BlenderBackend=lambda scene: backend)
         with mock.patch.dict("sys.modules", {"bfacw_plain_pkg.reframe_layouts": fake}), mock.patch.object(rf, "apply_reframe", apply):
-            return rf.frame_subject(None, top, kind, spot, auto)
+            return rf.frame_subject(SimpleNamespace(frame_current=backend.frame), top, kind, spot, auto)
 
     def test_a_part_is_framed_once_and_no_anchor_or_key_is_written(self):
         strips, top, _b, backend = _split("split_half")
@@ -491,7 +488,7 @@ class TestFrameSubjectPart(unittest.TestCase):
         backend.frame = 60
         rf._layouts.nudge_inside(None, strips, ["clip"], backend, "LEFT", 0.2, True)
         said = self._frame(strips, top, backend, (0.7, 0.3, 0.1, 0.2))
-        self.assertEqual(said, "moved the whole framing (2 keys)")
+        self.assertTrue(said.startswith("moved the whole framing (2 keys)"), said)
         self.assertEqual(sorted(backend.anchors(top)), [1, 60])
         backend.frame = 60
         self.assertGreater(rf._layouts.inside_of(None, top, backend)["x"], 0.0)
@@ -536,13 +533,14 @@ class TestFrameJob(unittest.TestCase):
     def _scene(self, *strips):
         return SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=_Strips(strips), active_strip=None))
 
-    def _apply(self, strip_list, analyses, pairs=()):
+    def _apply(self, strip_list, analyses, pairs=(), looks_of=None):
         calls = []
 
-        def frame_subject(scene, strip, kind, spot, auto_key=False):
+        def frame_subject(scene, strip, kind, spot, auto_key=False, at=None):
             calls.append((strip.name, kind, round(spot[0], 2), auto_key))
             return "keyed at frame 3" if auto_key else ""
-        with mock.patch.object(rs.reframe, "frame_subject", frame_subject, create=True):
+        looks = looks_of or {}
+        with mock.patch.object(rs.reframe, "frame_subject", frame_subject, create=True),                 mock.patch.object(rs.reframe, "is_unframed", lambda strip: False, create=True),                 mock.patch.object(rs.reframe, "part_look", lambda scene, strip: looks.get(strip.name), create=True):
             out = rs.apply_frame(self._scene(*strip_list), analyses, False, pairs)
         return out, calls
 
@@ -576,7 +574,7 @@ class TestFrameJob(unittest.TestCase):
         a = SimpleNamespace(primary=[centred([0.8] * 3)], secondary=[])
         (lines, _c), calls = self._apply([top, bottom], {"A": a}, pairs=("A",))
         self.assertEqual(calls, [("A", "face", 0.8, False)])
-        self.assertIn("bottom no second subject", lines[0])
+        self.assertIn("bottom no subject found near this frame: left as it was", lines[0])
 
     def test_a_single_selected_part_is_framed_alone(self):
         top, bottom = PartStrip("A", "split_half", 0, "B"), PartStrip("B", "split_half", 1, "A")
@@ -589,12 +587,12 @@ class TestFrameJob(unittest.TestCase):
         top, bottom = PartStrip("A", "split_half", 0, "B"), PartStrip("B", "split_half", 1, "A")
         pairs = []
         scene = self._scene(top, bottom)
-        with mock.patch.object(ra, "_problem", lambda s: ""):
+        with mock.patch.object(ra, "_problem", lambda s: ""), mock.patch.object(rs.reframe, "is_unframed", lambda s: False, create=True):
             ok, _why = rs._frame_targets(scene, [top, bottom], pairs)
         self.assertEqual(([s.name for s in ok], pairs), (["A"], ["A"]))
         scene.sequence_editor.active_strip = bottom                        # one active: that one alone
         pairs = []
-        with mock.patch.object(ra, "_problem", lambda s: ""):
+        with mock.patch.object(ra, "_problem", lambda s: ""), mock.patch.object(rs.reframe, "is_unframed", lambda s: False, create=True):
             ok, _why = rs._frame_targets(scene, [top, bottom], pairs)
         self.assertEqual(([s.name for s in ok], pairs), (["B"], []))
 
@@ -628,3 +626,325 @@ class TestFrameSubjectEntry(unittest.TestCase):
         self.assertIn("BFACW_OT_reframe_frame_subject,", src)
         spec = (Path(__file__).resolve().parents[1] / "addon" / "bfa_coworker" / "wand" / "spec.py").read_text(encoding="utf-8")
         self.assertIn('"bfacw.reframe_frame_subject"', spec)
+
+
+
+# -- the fix round of #758 ----------------------------------------------------------------------------------------------
+
+def _two(a, b, n_a, n_b, size=0.08, gap=90):
+    """Two segments (a cut between them): *n_a* samples of a face at *a*, then *n_b* of one at *b*."""
+    one = centred([a] * n_a, frames=[46 + gap * i for i in range(n_a)], size=size) if False else None
+    first = sf.Track("face", tuple((46 + gap * i, sf.Box(a - size / 2, 0.15, a + size / 2, 0.25)) for i in range(n_a)), 1.0)
+    start = 46 + gap * n_a
+    second = sf.Track("face", tuple((start + gap * i, sf.Box(b - size / 2, 0.15, b + size / 2, 0.25)) for i in range(n_b)), 1.0)
+    return [first, second]
+
+
+def _part(tracks, mode="auto"):
+    return sf.part_motion(tracks, 1080, 960, 1920, 1080, FPS, mode)[0]
+
+
+class TestPerSegment(unittest.TestCase):
+    """Each stretch between cuts is judged on its own; one framing only when all are still and agree (#758 review)."""
+
+    def test_eighteen_at_one_place_and_the_last_two_elsewhere_are_keys(self):
+        xs = [0.3] * 18 + [0.75] * 2
+        m = _part([centred(xs, frames=[46 + 90 * i for i in range(20)])])
+        self.assertEqual(m.kind, "keys")
+
+    def test_the_first_two_elsewhere_are_keys(self):
+        m = _part([centred([0.75] * 2 + [0.3] * 18, frames=[46 + 90 * i for i in range(20)])])
+        self.assertEqual(m.kind, "keys")
+
+    def test_a_walk_off_in_the_last_tenth_is_keys(self):
+        xs = [0.3] * 18 + [0.5, 0.75]
+        m = _part([centred(xs, frames=[46 + 90 * i for i in range(20)])])
+        self.assertEqual(m.kind, "keys")
+        self.assertGreaterEqual(m.key_count, 3)
+
+    def test_an_unbalanced_cut_holds_each_side_and_jumps_at_the_cut(self):
+        m = _part(_two(0.35, 0.65, 14, 6))
+        self.assertEqual(m.kind, "keys")
+        ks = [(f, p) for f, p in m.keys]
+        jump = [(a, b) for a, b in zip(ks, ks[1:]) if abs(a[1][0] - b[1][0]) > 0.2]
+        self.assertEqual(len(jump), 1)
+        self.assertLessEqual(jump[0][1][0] - jump[0][0][0], 1)                 # two keys one frame apart: a hard cut, not a slide
+        self.assertLessEqual(m.key_count, 6)
+
+    def test_two_still_segments_in_one_place_are_framed_once(self):
+        m = _part(_two(0.88, 0.88, 10, 10))
+        self.assertEqual((m.kind, m.key_count), ("static", 0))
+
+    def test_two_still_segments_in_two_places_are_keys_not_one_framing(self):
+        m = _part(_two(0.3, 0.7, 10, 10))
+        self.assertEqual(m.kind, "keys")
+
+    def test_a_still_segment_next_to_a_moving_one_is_held_then_followed(self):
+        still = _two(0.4, 0.4, 8, 1)[0]
+        move = sf.Track("face", tuple((46 + 90 * 8 + 90 * i, sf.Box(0.3 + 0.4 * i / 9 - 0.04, 0.15, 0.3 + 0.4 * i / 9 + 0.04, 0.25))
+                                      for i in range(10)), 1.0)
+        m = _part([still, move])
+        self.assertEqual(m.kind, "keys")
+        self.assertEqual(m.keys[0][1][0], m.keys[1][1][0])                      # the still stretch: two equal keys
+
+    def test_a_monotone_drift_over_half_the_static_tolerance_is_keys_not_static(self):
+        view = 0.2468
+        allowed = fmo.allowed_spread(0.08 / view)
+        travel = 0.6 * allowed * view                                           # the end to end travel: over half the tolerance
+        xs = [0.5 - travel / 2 + travel * i / 19 for i in range(20)]
+        m = _part([centred(xs, frames=[46 + 90 * i for i in range(20)])])
+        self.assertLess(m.spread[0], allowed)                                  # the 10th to 90th band alone would have said still
+        self.assertEqual((m.kind, m.key_count), ("keys", 2))
+        small = 0.3 * allowed * view
+        xs = [0.5 - small / 2 + small * i / 19 for i in range(20)]
+        self.assertEqual(_part([centred(xs, frames=[46 + 90 * i for i in range(20)])]).kind, "static")
+
+    def test_the_full_found_range_must_keep_the_subject_in_the_frame(self):
+        # a stray position inside the 10th to 90th band's blind spot: 1 of 20 far away is under the band but not inside the frame
+        xs = [0.3] * 19 + [0.8]
+        self.assertEqual(_part([centred(xs, frames=[46 + 90 * i for i in range(20)])]).kind, "keys")
+
+    def test_a_noisy_walk_keeps_its_real_move_in_the_keys(self):
+        # the tolerance grows with the wobble, so the noise is not followed, but the walk (0.6 of the picture) is
+        rnd = random.Random(11)
+        xs = [0.2 + 0.6 * i / 29 + rnd.gauss(0, 0.02) for i in range(30)]
+        m = _part([centred(xs, frames=[46 + 60 * i for i in range(30)], size=0.08)], "follow")
+        self.assertTrue(2 <= m.key_count <= 8, m.key_count)
+        self.assertGreater(m.keys[-1][1][0] - m.keys[0][1][0], 0.3)
+
+    def test_the_tolerance_is_capped_at_the_static_tolerance(self):
+        seg = fmo.Segment(tuple((i * 10, (0.5 + (0.3 if i % 2 else -0.3),)) for i in range(20)), tuple((i * 10, (0.5 + (0.3 if i % 2 else -0.3),)) for i in range(20)))
+        judged = fmo._judge(seg, (0.3,), (0.1 / 0.3,))
+        self.assertLessEqual(max(judged.tolerance), fmo.allowed_spread(0.1 / 0.3) + 1e-12)
+
+
+class TestPlainStripSegments(PlainCase):
+
+    def _follow(self, tracks, mode="auto"):
+        samples = rf.fmo.Samples(*sf.follow_samples(tracks, FPS))
+        kinds = {}
+        out = rf.apply_follow(self.scene, {"Shot": samples}, smooth=False, motion=mode, kinds=kinds)
+        return out["Shot"], kinds.get("Shot")
+
+    def _track(self, xs, start, step=24):
+        return sf.Track("pip", tuple((start + step * i, sf.Box(x - 0.05, 0.3, x + 0.05, 0.5)) for i, x in enumerate(xs)), 1.0)
+
+    def test_follow_keys_are_straight_lines(self):
+        n, kind = self._follow([self._track([0.3 + 0.4 * i / 14 for i in range(15)], 1)])
+        self.assertEqual(kind, "keys")
+        kps = [kp for fc in self.scene.fcurves for kp in fc.keyframe_points]
+        self.assertTrue(kps)
+        self.assertEqual({kp.interpolation for kp in kps}, {"LINEAR"})
+
+    def test_the_crop_centre_stays_within_the_tolerance_of_the_subject_at_every_frame(self):
+        frames = [1 + 24 * i for i in range(30)]
+        xs = [0.3 + 0.4 * i / 29 for i in range(30)]
+        track = sf.Track("pip", tuple((f, sf.Box(x - 0.05, 0.3, x + 0.05, 0.5)) for f, x in zip(frames, xs)), 1.0)
+        n, kind = self._follow([track])
+        self.assertEqual((n, kind), (2, "keys"))
+        sw, _sh = rf.source_size(self.strip)
+        fw, _fh = rf.frame_size(self.scene)
+        scale = rm.cover_scale(sw, 1080, fw, 1920) * rm.BLEED
+        view = fw / (scale * sw)
+        for f in range(frames[0], frames[-1] + 1):
+            _goto(self.scene, self.strip, f)
+            seen = rm.offset_to_subject(_framing_at(self.scene, self.strip, f)["Offset X"], sw, fw, scale)
+            true = 0.3 + 0.4 * (f - 1) / (frames[-1] - 1)
+            self.assertLessEqual(abs(seen - true) / view, fmo.KEY_TOLERANCE + 0.004, f)         # with Bezier keys this missed by 0.18
+
+    def test_a_cut_inside_the_strip_gives_a_jump_and_a_still_stretch_each_side(self):
+        a = self._track([0.3] * 8, 1)
+        b = self._track([0.7] * 8, 1 + 24 * 8)
+        n, kind = self._follow([a, b])
+        self.assertEqual(kind, "keys")
+        pts = _pts(self.scene, self.strip, "offset_x")
+        steps = [(f0, f1) for (f0, v0), (f1, v1) in zip(pts, pts[1:]) if abs(v1 - v0) > 100]
+        self.assertEqual(len(steps), 1)
+        self.assertLessEqual(steps[0][1] - steps[0][0], 1)
+        for f in range(1, 1 + 24 * 16):
+            _goto(self.scene, self.strip, f)
+            self.assertGreaterEqual(_slack(self.scene, self.strip, f), -1e-6, f)
+
+    def test_one_place_in_two_segments_is_framed_once(self):
+        n, kind = self._follow([self._track([0.62] * 8, 1), self._track([0.63] * 8, 1 + 24 * 8)])
+        self.assertEqual((n, kind), (0, "static"))
+        self.assertEqual(self.scene.fcurves, [])
+
+
+class TestFrameSubjectFix(unittest.TestCase):
+
+    def _analysis(self, frames, cuts, primary, secondary=None):
+        secondary = secondary if secondary is not None else [None] * len(primary)
+        return sf.Analysis(tuple(frames), tuple(cuts), tuple(primary), tuple(secondary), (), "single")
+
+    def _tr(self, frames, x, kind="face"):
+        return sf.Track(kind, tuple((f, sf.Box(x - 0.04, 0.2, x + 0.04, 0.3)) for f in frames), 1.0)
+
+    def test_the_track_is_the_one_of_the_segment_that_holds_the_playhead(self):
+        a = self._analysis([0, 10, 20, 30, 40, 50], [3], [self._tr([0, 10, 20], 0.2), self._tr([30, 40, 50], 0.8)])
+        self.assertEqual(sf.subject_spot(sf.track_at(a, 11))[0], 0.2)
+        self.assertEqual(sf.subject_spot(sf.track_at(a, 31))[0], 0.8)               # right after the cut: what is on screen now
+        self.assertEqual(sf.subject_spot(sf.track_at(a, 99))[0], 0.8)
+
+    def test_a_segment_without_the_subject_says_so(self):
+        a = self._analysis([0, 10, 20, 30, 40, 50], [3], [self._tr([0, 10, 20], 0.2)])
+        self.assertIsNone(sf.track_at(a, 45))
+        self.assertIsNotNone(sf.track_at(a, 5))
+
+    def test_a_cut_inside_the_window_frames_the_playheads_segment(self):
+        a = self._analysis([970, 1000, 1030], [2], [self._tr([970, 1000], 0.2), self._tr([1030], 0.8)])
+        strip = PartStrip("A")
+        calls = []
+
+        def frame_subject(scene, strip_, kind, spot, auto_key=False, at=None):
+            calls.append((round(spot[0], 2), at))
+            return ""
+        scene = SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=_Strips([strip]), active_strip=None), name="V")
+        with mock.patch.object(rs.reframe, "frame_subject", frame_subject, create=True), \
+                mock.patch.object(rs.reframe, "is_unframed", lambda s: False, create=True), \
+                mock.patch.object(rs, "shown", lambda s, sc: (1, 5000)):
+            rs.apply_frame(scene, {"A": a}, False, (), 1000)
+            rs.apply_frame(scene, {"A": a}, False, (), 1031)
+        self.assertEqual(calls, [(0.2, 1000), (0.8, 1031)])
+
+    def test_the_playhead_outside_the_strip_frames_and_keys_at_the_nearest_shown_frame(self):
+        a = self._analysis([10, 20, 30], [], [self._tr([10, 20, 30], 0.5)])
+        calls = []
+
+        def frame_subject(scene, strip_, kind, spot, auto_key=False, at=None):
+            calls.append(at)
+            return ""
+        scene = SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=_Strips([PartStrip("A")]), active_strip=None), name="V")
+        with mock.patch.object(rs.reframe, "frame_subject", frame_subject, create=True), \
+                mock.patch.object(rs.reframe, "is_unframed", lambda s: False, create=True), \
+                mock.patch.object(rs, "shown", lambda s, sc: (100, 200)):
+            rs.apply_frame(scene, {"A": a}, True, (), 5000)
+            rs.apply_frame(scene, {"A": a}, True, (), 3)
+        self.assertEqual(calls, [199, 100])
+
+    def test_frame_subject_keys_at_the_frame_it_looked_at_and_gives_the_playhead_back(self):
+        class Scene:
+            frame_current = 5000
+        scene = Scene()
+        seen = []
+        real = rf.apply_reframe
+        with mock.patch.object(rf, "_layouts") as lay, mock.patch.object(rf, "_frame_plain",
+                                                                           lambda *a, **k: seen.append(scene.frame_current)):
+            lay.is_split_part.return_value = False
+            rf.frame_subject(scene, object(), "face", (0.5, 0.3, 0.1, 0.1), True, 199)
+        self.assertEqual((seen, scene.frame_current), ([199], 5000))
+        self.assertIs(rf.apply_reframe, real)
+
+    def test_both_parts_go_to_the_subject_nearer_to_what_each_shows(self):
+        left, right = (0.2, 0.5, 0.0), (0.8, 0.5, 0.0)
+        self.assertEqual(rs._assign([(0.2, 0.5), (0.8, 0.5)], [(0.2, 0.5), (0.8, 0.5)]), [0, 1])
+        self.assertEqual(rs._assign([(0.8, 0.5), (0.2, 0.5)], [(0.2, 0.5), (0.8, 0.5)]), [1, 0])      # a Swap stays
+        self.assertEqual(rs._assign([(0.8, 0.5), (0.2, 0.5)], [(0.8, 0.5), None]), [0, None])        # one subject: the part it is nearer to
+        self.assertEqual(rs._assign([(0.8, 0.5), (0.2, 0.5)], [(0.2, 0.5), None]), [None, 0])
+        self.assertEqual(rs._assign([None, None], [(0.2, 0.5), (0.8, 0.5)]), [0, 1])
+        self.assertEqual(rs._assign([(0.5, 0.5), (0.5, 0.5)], [None, None]), [None, None])
+
+    def test_a_swapped_split_keeps_the_main_subject_on_the_bottom(self):
+        top, bottom = PartStrip("A", "track_all", 0, "B"), PartStrip("B", "track_all", 1, "A")
+        a = SimpleNamespace(primary=[centred([0.2] * 3)], secondary=[centred([0.8] * 3, kind="screen")])
+        _out, calls = TestFrameJob()._apply([top, bottom], {"A": a}, looks_of={"A": (0.8, 0.5), "B": (0.2, 0.5)})
+        self.assertEqual(sorted(calls), [("A", "screen", 0.8, False), ("B", "face", 0.2, False)])
+
+    def test_a_strip_never_framed_gets_its_centre_crop_only_with_a_subject(self):
+        strip = PartStrip("A")
+        added = []
+        scene = SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=_Strips([strip]), active_strip=None), name="V")
+        with mock.patch.object(rs.reframe, "frame_subject", lambda *a, **k: "", create=True), \
+                mock.patch.object(rs.reframe, "is_unframed", lambda s: True, create=True), \
+                mock.patch.object(rs.reframe, "frame_unframed", lambda sc, ss: added.append([s.name for s in ss]), create=True):
+            lines, changed = rs.apply_frame(scene, {"A": SimpleNamespace(primary=[], secondary=[])}, False)
+            self.assertEqual((lines, changed, added), (["A: no subject found near this frame: left as it was"], False, []))
+            lines, changed = rs.apply_frame(scene, {"A": SimpleNamespace(primary=[centred([0.5] * 3)], secondary=[])}, False)
+        self.assertEqual((changed, added), (True, [["A"]]))
+
+    def test_strips_not_under_the_playhead_are_skipped_and_counted_and_the_status_line_says_how_many_moments(self):
+        a, b = PartStrip("A"), PartStrip("B")
+        b.left_handle, b.right_handle = 200, 300
+        scene = SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=_Strips([a, b]), active_strip=None), name="V",
+                                frame_current=50, render=SimpleNamespace(fps=30, fps_base=1.0))
+        rs._RUN.clear()
+        self.addCleanup(rs._RUN.clear)
+        with mock.patch.object(rs, "_frame_targets", lambda sc, strips, pairs: ([a, b], [])), \
+                mock.patch.object(rs, "_PROGRESS", mock.MagicMock()), \
+                mock.patch.object(rs.tempfile, "mkdtemp", lambda **k: "tmp"), \
+                mock.patch.object(rs.reframe_follow, "frame_asker", lambda follow: (None, ""), create=True):
+            line = rs.start_frame(scene, [a, b], "screen", False)
+        self.assertTrue(line.startswith("Frame Subject: sampling 3 moments of the video around the playhead"), line)
+        self.assertIn("in 1 shot(s) (3 sampled moments)", line)
+        self.assertEqual(rs._RUN["state"]["skipped"], ["1 strip is not under the playhead: left as it was"])
+        self.assertEqual([n for n, _c in rs._RUN["pending"]["plans"]], ["A"])
+
+    def test_the_messages_name_the_tool_that_ran(self):
+        self.assertEqual(rs._words({"frame": 1}), ("Frame subject", "framed"))
+        self.assertEqual(rs._words(None), ("Follow subject", "keyed"))
+        a = PartStrip("A")
+        scene = SimpleNamespace(sequence_editor=SimpleNamespace(strips_all=_Strips([a]), active_strip=None), name="V",
+                                frame_current=50, render=SimpleNamespace(fps=30, fps_base=1.0))
+        rs._RUN.clear()
+        self.addCleanup(rs._RUN.clear)
+        with mock.patch.object(rs, "_frame_targets", lambda sc, strips, pairs: ([], [])):
+            with self.assertRaises(rs.reframe.ReframeError) as ctx:
+                rs.start_frame(scene, [a], "screen", False)
+        self.assertTrue(str(ctx.exception).startswith("Nothing to frame: "), str(ctx.exception))
+        rs._RUN.update(pending={"x": 1})
+        with self.assertRaises(rs.reframe.ReframeError) as ctx:
+            rs.start_frame(scene, [a], "screen", False)
+        self.assertEqual(str(ctx.exception), "Frame subject is already running.")
+
+    def test_a_subject_that_fits_does_not_zoom_a_part_out(self):
+        strips, top, _b, backend = _split("split_half")
+        rf._layouts.nudge_inside(None, strips, ["clip"], backend, "ZOOM_IN", 0.5, False)
+        zoom = rf._layouts.inside_of(None, top, backend)["zoom"]
+        # a face box of 0.1 x 0.2 of the picture fits easily: no zoom out, whatever Follow Subject's composed margin would want
+        said = TestFrameSubjectPart()._frame(strips, top, backend, (0.5, 0.5, 0.1, 0.2))
+        self.assertEqual(said, "")
+        self.assertEqual(rf._layouts.inside_of(None, top, backend)["zoom"], zoom)
+
+    def test_a_keyed_framing_says_how_many_keys_stopped_at_the_edge(self):
+        strips, top, _b, backend = _split("split_half")
+        for frame, act in ((1, "RIGHT"), (60, "RIGHT")):
+            backend.frame = frame
+            rf._layouts.nudge_inside(None, strips, ["clip"], backend, act, 1.0, True)        # both keys at the right edge
+        said = TestFrameSubjectPart()._frame(strips, top, backend, (0.9, 0.5, 0.05, 0.05))
+        self.assertIn("2 keys stopped at the edge", said)
+
+
+class TestAsker(unittest.TestCase):
+    """Frame Subject asks a model only when it is already running here (reframe_follow.frame_asker)."""
+
+    def _ask(self, mode, running, follow="auto", url=""):
+        rfw = rf.reframe_follow
+        pkg = rfw.__package__
+        bpy = SimpleNamespace(context=SimpleNamespace(preferences=SimpleNamespace(
+            addons={pkg: SimpleNamespace(preferences=SimpleNamespace(operating_mode=mode))})))
+        llm = SimpleNamespace(get_config=lambda: SimpleNamespace(mode="local", remote_api_url=url, local_port=1234),
+                              get_state=lambda: SimpleNamespace(is_running=running))
+        with mock.patch.dict("sys.modules", {"bpy": bpy, pkg + ".llm_manager": llm}), \
+                mock.patch.object(sys.modules[pkg], "llm_manager", llm, create=True), \
+                mock.patch.object(rfw, "resolve_box_asker", lambda: "ASKER"), mock.patch.object(rfw, "BOX_STUB", None):
+            return rfw.frame_asker(follow)
+
+    def test_the_local_server_running_is_asked(self):
+        self.assertEqual(self._ask("LOCAL_LLM", True), ("ASKER", ""))
+
+    def test_no_model_running_looks_at_what_moves_and_says_so(self):
+        self.assertEqual(self._ask("LOCAL_LLM", False), (None, "no model running: looked at what moves"))
+
+    def test_a_remote_engine_is_never_asked_from_the_button(self):
+        self.assertEqual(self._ask("REMOTE_API", True, url="https://x"), (None, "Follow Subject can ask the Remote model for faces"))
+
+    def test_screen_only_never_asks_and_faces_only_with_nobody_to_ask_is_refused(self):
+        self.assertEqual(self._ask("LOCAL_LLM", True, "screen"), (None, ""))
+        with self.assertRaises(rf.reframe_follow.Unavailable):
+            self._ask("LOCAL_LLM", False, "face")
+        with self.assertRaises(rf.reframe_follow.Unavailable):
+            self._ask("REMOTE_API", True, "face")
+
+
+if __name__ == "__main__":
+    unittest.main()

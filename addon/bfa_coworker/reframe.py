@@ -1291,6 +1291,10 @@ def start_follow(scene: Any, strips: Iterable[Any], follow: str = "auto", layout
 def _follow_motion(samples: Any, fps: float, smooth: bool, view_x: float, motion: str) -> Any:
     """Static or keys (#758) for the horizontal track *samples* of a strip whose frame shows *view_x* of its picture's width:
     ``follow_samples`` from Follow Subject (sampled, smoothed per shot, the subject's size), or plain ``(frame, x)`` samples."""
+    if isinstance(samples, fmo.Samples) and samples.segments:
+        return fmo.decide_segments([fmo.Segment(tuple((int(fr), None if x is None else (float(x),)) for fr, x in r),
+                                                tuple((int(fr), (float(x),)) for fr, x in k)) for r, k in samples.segments],
+                                   (view_x,), motion, None if samples.size is None else (samples.size / max(view_x, 1e-9),))
     if isinstance(samples, fmo.Samples):
         raw, keys, size = list(samples.raw), list(samples.keys), samples.size
     else:
@@ -1328,6 +1332,9 @@ def _follow_plain(scene: Any, strip: Any, samples: Any, fps: float, smooth: bool
     for frame, (x,) in result.keys:
         _apply_part(strip, rp.subject_part(sw, sh, fw, fh, x, f["Offset Y"], f["Zoom"]))
         strip.transform.keyframe_insert("offset_x", frame=frame)
+    for fc in _offset_fcurves(scene, strip):                 # straight lines: the keys were simplified as lines (an eased key
+        for kp in fc.keyframe_points:                        # misses the subject by up to a fifth of the frame between two keys)
+            kp.interpolation = 'LINEAR'
     _set_marker(scene, strip)
     return len(result.keys)
 
@@ -1370,6 +1377,9 @@ def apply_follow(scene: Any, results: dict[str, Any], smooth: bool = True,
         for f, o in rm.track_to_offsets([(fr, x) for fr, (x,) in result.keys], sw, w, scale):
             item.value = o
             item.keyframe_insert("value", frame=f)
+        fc = fcurve_for(scene, mod, "Offset X")
+        for kp in (fc.keyframe_points if fc is not None else ()):
+            kp.interpolation = 'LINEAR'
         keyed[name] = len(result.keys)
     return keyed
 
@@ -1392,9 +1402,17 @@ def _pan_to(scene: Any, strip: Any, amount: float, plus: str, minus: str, auto_k
         apply_reframe(scene, strip, plus if amount > 0 else minus, abs(amount), auto_key, keyed_at, notes)
 
 
-def _frame_plain(scene: Any, strip: Any, spot: tuple, auto_key: bool, keyed_at: list[int], notes: list[str]) -> None:
+def is_unframed(strip: Any) -> bool:
+    """A strip never framed (no Reframe modifier, no plain crop, no punch-in, not a part of a split)."""
+    return (find_modifier(strip) is None and plain_marker(strip) is None and strip.get(rp.PUNCH) is None
+            and not _layouts.is_split_part(strip))
+
+
+def _frame_plain(scene: Any, strip: Any, spot: tuple, auto_key: bool, keyed_at: list[int], notes: list[str],
+                 edge: list[int]) -> None:
     """Pan a plain strip (or a Reframe modifier's) so the subject at picture fraction ``spot[0]`` is at the frame's middle: the
-    pan the Pan buttons make (same code, same keys rule), by the difference between the framing now and the framing wanted."""
+    pan the Pan buttons make (same code, same keys rule), by the difference between the framing now and the framing wanted.  The
+    zoom of a plain strip is never changed.  *edge* gets how many keys of a keyed framing stopped at the edge."""
     sw, sh = source_size(strip)
     fw, fh = frame_size(scene)
     mod = find_modifier(strip)
@@ -1404,12 +1422,31 @@ def _frame_plain(scene: Any, strip: Any, spot: tuple, auto_key: bool, keyed_at: 
     else:
         vals = get_inputs(mod)
         now, scale = float(vals.get("Offset X", 0.0)), rm.mode_scale("CROP", sw, sh, fw, fh, float(vals.get("Zoom", 1.0)))
-    _pan_to(scene, strip, rm.subject_to_offset(spot[0], sw, fw, scale) - now, "RIGHT", "LEFT", auto_key, keyed_at, notes)
+    amount = rm.subject_to_offset(spot[0], sw, fw, scale) - now
+    if mod is None and not auto_key and abs(amount) > _STEP_EPS:
+        for _fc, fractions in _key_fractions(scene, strip):         # a keyed framing moves as a whole: keys at their edge stay
+            edge.append(sum(1 for u in fractions if abs(rm.subject_to_offset(u, sw, fw, scale) + amount) > 1.0 + 1e-6))
+    _pan_to(scene, strip, amount, "RIGHT", "LEFT", auto_key, keyed_at, notes)
 
 
-def _frame_part(scene: Any, strip: Any, kind: str, spot: tuple, auto_key: bool, keyed_at: list[int], notes: list[str]) -> str:
-    """Frame the picture inside *strip*, a part of a split, on the subject: first a zoom out when the subject does not fit at the
-    zoom it has (the zoom is never raised), then the pans.  Returns ``" (zoomed out to fit)"`` or ``""``."""
+def part_look(scene: Any, strip: Any) -> tuple[float, float] | None:
+    """Where the picture inside *strip*, a part of a split, looks now: the middle of its window as picture fractions
+    ``(u, v)`` (``v`` from the bottom), or ``None`` when it cannot be read."""
+    from . import reframe_layouts
+    backend = reframe_layouts.BlenderBackend(scene)
+    try:
+        _layout_id, _index, rect, sw, sh = _layouts._inside_context(strip, backend, scene)         # pylint: disable=protected-access
+        now = _layouts.inside_of(scene, strip, backend)
+    except _layouts.LayoutError:
+        return None
+    framing = _ri.framing_from_inside(_ri.Inside(now["x"], now["y"], now["zoom"]), rect, sw, sh)
+    return framing.u, framing.v
+
+
+def _frame_part(scene: Any, strip: Any, kind: str, spot: tuple, auto_key: bool, keyed_at: list[int], notes: list[str],
+                edge: list[int]) -> str:
+    """Frame the picture inside *strip*, a part of a split, on the subject: a zoom out only when the subject's box does not fit
+    inside the part at the zoom it has (the zoom is never raised), then the pans.  Returns ``"zoomed out to fit"`` or ``""``."""
     from . import reframe_layouts
     from . import subject_find as sf
     backend = reframe_layouts.BlenderBackend(scene)
@@ -1420,31 +1457,50 @@ def _frame_part(scene: Any, strip: Any, kind: str, spot: tuple, auto_key: bool, 
         raise ReframeError("'{:s}' {:s}".format(strip.name, str(ex))) from None
     cx, cy, w, h = spot
     zoom_note = ""
-    fit = sf.fit_zoom(kind, w, h, rect[2] - rect[0], rect[3] - rect[1], sw, sh)
+    fit = sf.fit_zoom(kind, w, h, rect[2] - rect[0], rect[3] - rect[1], sw, sh, 1.0)         # the box itself, no composed margin
     if fit < now["zoom"] / 1.02:
         apply_reframe(scene, strip, "ZOOM_OUT", now["zoom"] / fit - 1.0, auto_key, keyed_at, notes)
-        zoom_note = " (zoomed out to fit)"
+        zoom_note = "zoomed out to fit"
         now = _layouts.inside_of(scene, strip, backend)
     want = _ri.inside_from_framing(_rl.Framing(cx, 1.0 - cy, now["zoom"]), rect, sw, sh)
-    _pan_to(scene, strip, want.x - now["x"], "RIGHT", "LEFT", auto_key, keyed_at, notes)
-    _pan_to(scene, strip, want.y - now["y"], "UP", "DOWN", auto_key, keyed_at, notes)
+    dx, dy = want.x - now["x"], want.y - now["y"]
+    anchors = backend.anchors(strip) if not auto_key else {}
+    if anchors:                                              # a keyed part moves as a whole: anchors at their edge stay
+        stopped = 0
+        for u, v, z in anchors.values():
+            was = _ri.inside_from_framing(_rl.Framing(u, v, z), rect, sw, sh)
+            stopped += int(abs(was.x + dx) > 1.0 + 1e-6 or abs(was.y + dy) > 1.0 + 1e-6)
+        edge.append(stopped)
+    _pan_to(scene, strip, dx, "RIGHT", "LEFT", auto_key, keyed_at, notes)
+    _pan_to(scene, strip, dy, "UP", "DOWN", auto_key, keyed_at, notes)
     return zoom_note
 
 
-def frame_subject(scene: Any, strip: Any, kind: str, spot: tuple, auto_key: bool = False) -> str:
+def frame_subject(scene: Any, strip: Any, kind: str, spot: tuple, auto_key: bool = False, at: int | None = None) -> str:
     """Frame *strip* (a plain strip, a Reframe modifier's, or a part of a split) once on a subject of *kind* at *spot*
-    (``subject_find.subject_spot``): the framing at the current frame lands on it, no track is written.  Auto Keying off: an
-    unkeyed framing is set, a keyed one moves as a whole (the Pan rule); on: the current frame is keyed.  Returns what happened
-    in a few words (``"moved the whole framing (3 keys)"``, ``"keyed at frame 12"``, ``"zoomed out to fit"``, ``""``);
-    ``ReframeError`` when the strip cannot take it."""
+    (``subject_find.subject_spot``): the framing at the frame *at* (the current frame when ``None``: the frame the subject was
+    looked for at) lands on it, no track is written.  Auto Keying off: an unkeyed framing is set, a keyed one moves as a whole
+    (the Pan rule); on: frame *at* is keyed.  Returns what happened in a few words (``"moved the whole framing (3 keys)"``,
+    ``"keyed at frame 12"``, ``"zoomed out to fit"``, ``"2 keys stopped at the edge"``, ``""``); ``ReframeError`` when the strip
+    cannot take it."""
     keyed_at: list[int] = []
     notes: list[str] = []
+    edge: list[int] = []
     extra = ""
-    if _layouts.is_split_part(strip):
-        extra = _frame_part(scene, strip, kind, spot, auto_key, keyed_at, notes).strip(" ()")
-    else:
-        _frame_plain(scene, strip, spot, auto_key, keyed_at, notes)
-    said = [x for x in (_moved_note(notes), "keyed at frame {:d}".format(keyed_at[0]) if keyed_at else "", extra) if x]
+    here = scene.frame_current
+    if at is not None and int(at) != int(here):
+        scene.frame_current = int(at)
+    try:
+        if _layouts.is_split_part(strip):
+            extra = _frame_part(scene, strip, kind, spot, auto_key, keyed_at, notes, edge)
+        else:
+            _frame_plain(scene, strip, spot, auto_key, keyed_at, notes, edge)
+    finally:
+        if int(scene.frame_current) != int(here):
+            scene.frame_current = here
+    stopped = max(edge) if edge else 0
+    said = [x for x in (_moved_note(notes), "keyed at frame {:d}".format(keyed_at[0]) if keyed_at else "", extra,
+                        "{:d} key{:s} stopped at the edge".format(stopped, "" if stopped == 1 else "s") if stopped else "") if x]
     return "; ".join(said)
 
 
@@ -1480,7 +1536,8 @@ def follow_made(done: dict[str, Any], follow: str = "auto", layout: str = "auto"
 
 MOTION_ITEMS = [("auto", "Automatic", "A subject that stays put is framed once with no keys; a subject that moves gets only the keys it needs"),
                 ("static", "Always Static", "One framing at the subject's usual place, no keys"),
-                ("follow", "Always Follow", "Keys that follow the subject, simplified to the ones the movement needs")]
+                ("follow", "Always Follow", "Keys that follow the subject, simplified to the ones the movement needs; small movements "
+                 "(under 2 % of the frame, up to a quarter of it on a noisy track) are not followed")]
 
 
 def _engine_notice(follow: str) -> str:
@@ -1747,10 +1804,9 @@ class BFACW_OT_reframe_frame_subject(Operator):
     bl_idname = "bfacw.reframe_frame_subject"
     bl_label = "Frame Subject"
     bl_description = model_line(
-        "Find the subject near the current frame and frame it once; no keys",
-        "Faces need a vision model: a Remote one, or Coworker started with a Local one that can see. What moves "
-        "needs none.")
-    bl_options = {'REGISTER', 'UNDO'}
+        "Find the subject near the current frame and frame it once; no keys. Asks the Local model for faces when it is running.",
+        "Faces need the Local model running and able to see; without it what moves on screen is used, which needs none.")
+    bl_options = {'REGISTER'}          # the undo step is pushed when the framing is written, and not when nothing was found
 
     follow_kind: EnumProperty(  # type: ignore[valid-type]
         name="Find", items=[("auto", "Faces and Screen", "Faces and people when a vision model is connected, and what moves"),
@@ -1770,14 +1826,11 @@ class BFACW_OT_reframe_frame_subject(Operator):
         from . import reframe_subjects
         scene = sequencer_scene(context)
         strips = [s for s in scene.sequence_editor.strips_all if s.select and s.type in STRIP_TYPES]
-        framed = frame_unframed(scene, strips)
-        first = ("Centre Crop added to {:s} first. ".format(", ".join(framed[:3]) + (", ..." if len(framed) > 3 else ""))
-                 if framed else "")
-        try:
-            self.report({'INFO'}, first + reframe_subjects.start_frame(scene, strips, self.follow_kind, auto_keying(scene)))
+        try:                                  # a strip never framed gets its Centre Crop when a subject was found, not before
+            self.report({'INFO'}, reframe_subjects.start_frame(scene, strips, self.follow_kind, auto_keying(scene)))
         except (ReframeError, reframe_follow.Unavailable) as ex:
-            self.report({'WARNING'}, first + str(ex))
-            return {'FINISHED'} if framed else {'CANCELLED'}
+            self.report({'WARNING'}, str(ex))
+            return {'CANCELLED'}
         return {'FINISHED'}
 
 

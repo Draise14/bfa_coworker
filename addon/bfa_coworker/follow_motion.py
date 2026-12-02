@@ -39,6 +39,8 @@ __all__ = (
     "STATIC_SPREAD",
     "Motion",
     "Samples",
+    "Segment",
+    "decide_segments",
     "decide",
     "jitter_of",
     "describe",
@@ -83,6 +85,7 @@ class Samples(NamedTuple):
     raw: tuple[tuple[int, float | None], ...]
     keys: tuple[tuple[int, float], ...]
     size: float | None = None
+    segments: tuple = ()      # per stretch between cuts: ``(raw, keys)`` as above; judged one by one (empty: the shot is one)
 
 
 def _percentile(sorted_values: Sequence[float], q: float) -> float:
@@ -168,32 +171,119 @@ def simplify(keys: Sequence[tuple[int, Sequence[float]]], view: Sequence[float],
     return [merged[i] for i in sorted(keep)]
 
 
-def decide(raw: Sequence[tuple[int, Sequence[float] | None]], smooth: Sequence[tuple[int, Sequence[float]]] | None,
-           view: Sequence[float], mode: str = AUTOMATIC, size: Sequence[float | None] | None = None) -> Motion:
-    """Static or keys for one subject.  *raw*: the sampled positions ``(frame, position or None)`` of the shot (``None``: not
-    found; they do not count); *smooth*: the smoothed keys ``(frame, position)`` the keys come from (``None``: the found raw
-    samples); *view*: the share of the picture the frame shows, per axis; *mode*: ``auto``, ``static`` or ``follow``; *size*: the
-    subject's box as a share of the frame, per axis (``None``: unknown, the flat :data:`STATIC_SPREAD`)."""
-    if mode not in MODES:
-        raise ValueError("motion must be one of {:s}, not {!r}".format(", ".join(MODES), mode))
-    found = [(int(f), tuple(float(v) for v in pos)) for f, pos in raw if pos is not None]
-    total = len(raw)
-    axes = len(view)
+class Segment(NamedTuple):
+    """One stretch of a shot between two cuts: the sampled positions ``(frame, position or None)`` and the smoothed keys
+    ``(frame, position)`` of that stretch alone (smoothing never crosses a cut)."""
+    raw: tuple
+    keys: tuple
+
+
+class _Judged(NamedTuple):
+    still: bool
+    median: tuple
+    spread: tuple
+    found: int
+    tolerance: list
+
+
+def _third(values: Sequence[float]) -> int:
+    return max(1, len(values) // 3)
+
+
+def _judge(seg: Segment, view: Sequence[float], size: Sequence[float | None] | None) -> _Judged | None:
+    """Does the subject stay put in this segment?  ``None`` when it was found nowhere in it.  It stays put when it was found
+    in enough of the samples, its spread (10th to 90th percentile) is within what the subject may spread, it does not drift
+    (the end to end travel, from the median of the first third to the median of the last, is under half of that) and every
+    found position, not only the middle band, keeps the subject's box inside the frame at the static position."""
+    found = [(int(f), tuple(float(v) for v in pos)) for f, pos in seg.raw if pos is not None]
     if not found:
-        return Motion("none", total=total)
+        return None
+    axes = len(view)
     columns = [[pos[a] for _f, pos in found] for a in range(axes)]
+    allowed = [allowed_spread(None if size is None else size[a]) for a in range(axes)]
     spread = tuple(spread_of(columns[a], view[a]) for a in range(axes))
     median = tuple(_clamp(_median(columns[a]), view[a]) for a in range(axes))
-    still = (len(found) >= MIN_FOUND and len(found) >= MIN_FOUND_SHARE * total
-             and all(s < allowed_spread(None if size is None else size[a]) for a, s in enumerate(spread)))
-    if mode == STATIC or (mode == AUTOMATIC and still):
-        return Motion("static", median, (), spread, len(found), total)
+    still = len(found) >= MIN_FOUND and len(found) >= MIN_FOUND_SHARE * len(seg.raw)
+    for a in range(axes):
+        if not _room(view[a]):
+            continue
+        col, n3 = columns[a], _third(columns[a])
+        travel = abs(_median([_clamp(v, view[a]) for v in col[-n3:]]) - _median([_clamp(v, view[a]) for v in col[:n3]])) / view[a]
+        reach = max(abs(_clamp(v, view[a]) - median[a]) for v in col) / view[a] + (0.0 if size is None or size[a] is None else size[a] / 2.0)
+        still = still and spread[a] < allowed[a] and travel <= allowed[a] / 2.0 and (size is None or reach <= 0.5 + 1e-9)
     # the keys stay within the larger of KEY_TOLERANCE and the track's own jitter (the model's boxes wobble by more than the
-    # tolerance: that wobble is not a movement of the subject)
-    tolerance = [max(KEY_TOLERANCE, JITTER_SHARE * jitter_of([_clamp(v, view[a]) for v in columns[a]]) / max(view[a], 1e-9))
+    # tolerance: that wobble is not a movement of the subject), but never beyond what "stays put" allows
+    tolerance = [min(allowed[a], max(KEY_TOLERANCE, JITTER_SHARE * jitter_of([_clamp(v, view[a]) for v in columns[a]]) / max(view[a], 1e-9)))
                  for a in range(axes)]
-    keys = simplify(smooth if smooth is not None else found, view, tolerance)
-    return Motion("keys", median, tuple(keys), spread, len(found), total)
+    return _Judged(still, median, spread, len(found), tolerance)
+
+
+def _near(a: Sequence[float], b: Sequence[float], tol: Sequence[float], view: Sequence[float]) -> bool:
+    return all((not _room(view[i])) or abs(a[i] - b[i]) / view[i] < tol[i] for i in range(len(view)))
+
+
+def _join(keys: list, piece: Sequence[tuple[int, tuple[float, ...]]], view: Sequence[float]) -> None:
+    """Append *piece* to *keys*.  Across a cut the framing jumps: it holds until the frame before the middle of the gap, then the
+    new place (two keys one frame apart); no jump keys when the two places are the same."""
+    if not piece:
+        return
+    if keys:
+        pf, ppos = keys[-1]
+        nf, npos = piece[0]
+        if not _near(ppos, npos, [KEY_TOLERANCE] * len(view), view):
+            mid = (pf + nf) // 2
+            if mid - 1 > pf:
+                keys.append((mid - 1, ppos))
+            if keys[-1][0] < mid < nf:
+                keys.append((mid, npos))
+    keys.extend(piece)
+
+
+def decide_segments(segments: Sequence[Segment], view: Sequence[float], mode: str = AUTOMATIC,
+                    size: Sequence[float | None] | None = None) -> Motion:
+    """Static or keys for one subject, each stretch between cuts judged on its own (#758).  A strip is framed once only when every
+    stretch is static and the places agree; else a static stretch is held (two equal keys), a moving one is simplified, and the
+    framing jumps at each cut.  *view*: the share of the picture the frame shows, per axis; *mode*: ``auto``, ``static`` or
+    ``follow``; *size*: the subject's box as a share of the frame, per axis (``None``: unknown)."""
+    if mode not in MODES:
+        raise ValueError("motion must be one of {:s}, not {!r}".format(", ".join(MODES), mode))
+    axes = len(view)
+    total = sum(len(seg.raw) for seg in segments)
+    judged = [(seg, _judge(seg, view, size)) for seg in segments]
+    judged = [(seg, j) for seg, j in judged if j is not None]
+    if not judged:
+        return Motion("none", total=total)
+    found_all = [(f, pos) for seg, _j in judged for f, pos in seg.raw if pos is not None]
+    columns = [[pos[a] for _f, pos in found_all] for a in range(axes)]
+    median = tuple(_clamp(_median(columns[a]), view[a]) for a in range(axes))
+    spread = tuple(spread_of(columns[a], view[a]) for a in range(axes))
+    nfound = len(found_all)
+    allowed = [allowed_spread(None if size is None else size[a]) for a in range(axes)]
+    if mode == STATIC:
+        return Motion("static", median, (), spread, nfound, total)
+    if mode == AUTOMATIC and all(j.still for _s, j in judged) and _near(
+            [min(j.median[a] for _s, j in judged) for a in range(axes)],
+            [max(j.median[a] for _s, j in judged) for a in range(axes)], allowed, view):
+        return Motion("static", median, (), spread, nfound, total)
+    keys: list = []
+    for seg, j in judged:
+        points = sorted(seg.keys) if seg.keys else sorted((f, pos) for f, pos in seg.raw if pos is not None)
+        if mode == AUTOMATIC and j.still:
+            first, last = points[0][0], points[-1][0]
+            piece = [(first, j.median)] + ([(last, j.median)] if last != first else [])
+        else:
+            piece = simplify(points, view, j.tolerance)
+        _join(keys, piece, view)
+    return Motion("keys", median, tuple(keys), spread, nfound, total)
+
+
+def decide(raw: Sequence[tuple[int, Sequence[float] | None]], smooth: Sequence[tuple[int, Sequence[float]]] | None,
+           view: Sequence[float], mode: str = AUTOMATIC, size: Sequence[float | None] | None = None) -> Motion:
+    """:func:`decide_segments` for a shot of one stretch.  *raw*: the sampled positions ``(frame, position or None)``; *smooth*:
+    the smoothed keys the keys come from (``None``: the found raw samples)."""
+    found = tuple((int(f), tuple(float(v) for v in pos)) for f, pos in raw if pos is not None)
+    return decide_segments([Segment(tuple((int(f), None if pos is None else tuple(pos)) for f, pos in raw),
+                                    tuple(smooth) if smooth is not None else found)], view, mode, size)
 
 
 def describe(static: bool, keys: int, subject: str) -> str:

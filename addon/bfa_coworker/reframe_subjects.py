@@ -215,6 +215,11 @@ def _work(jobs: list[_Job], follow: str, layout: str, ask: Any, state: dict[str,
         state["error"] = str(ex)
 
 
+def _words(once: Any) -> tuple[str, str]:
+    """The tool that runs, for the messages: ``("Frame subject", "framed")`` or ``("Follow subject", "keyed")``."""
+    return ("Frame subject", "framed") if once else ("Follow subject", "keyed")
+
+
 def cancel() -> bool:
     """Stop the running Follow Subject after the sample it is on; ``False`` when none runs."""
     state = _RUN.get("state")
@@ -265,9 +270,16 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
     if layout not in LAYOUTS:
         raise reframe.ReframeError("layout must be one of {:s}, not {!r}.".format(", ".join(LAYOUTS), layout))
     if _RUN.get("pending") or (_RUN.get("thread") is not None and _RUN["thread"].is_alive()):
-        raise reframe.ReframeError("Follow subject is already running.")
+        raise reframe.ReframeError("{:s} is already running.".format("Frame subject" if once else "Follow subject"))
     pairs: list[str] = []
     targets, skipped = _frame_targets(scene, strips, pairs) if once else _targets(scene, strips)
+    if once and len(targets) > 1:                 # several strips selected: only those under the playhead (#758)
+        under = [s for s in targets if shown(s, scene)[0] <= once["frame"] < shown(s, scene)[1]]
+        if under and len(under) < len(targets):
+            n = len(targets) - len(under)
+            skipped.append("{:d} strip{:s} not under the playhead: left as {:s}".format(
+                n, " is" if n == 1 else "s are", "it was" if n == 1 else "they were"))
+            targets = under
     outside = [s.name for s in targets if shown(s, scene)[1] <= shown(s, scene)[0]]
     if outside:                    # a shot the scene's range does not show is not worth a sample (#694)
         skipped.append("{:d} shot(s) outside the scene's frame range: {:s}".format(
@@ -276,10 +288,14 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
     if not targets:
         if len(skipped) == 1 and skipped[0].startswith("Select one part"):
             raise reframe.ReframeError(skipped[0] + ".")
-        raise reframe.ReframeError("Nothing to follow: " + ("; ".join(skipped) or "select strips that Make Vertical has framed"))
+        raise reframe.ReframeError("Nothing to {:s}: ".format("frame" if once else "follow") + (
+            "; ".join(skipped) or ("select a strip" if once else "select strips that Make Vertical has framed")))
     ask = None
     note = ""
-    if follow != "screen":
+    if once:                         # a button with no dialog: only a model that already runs here (reframe_follow.frame_asker)
+        ask, why = reframe_follow.frame_asker(follow)
+        note = " ({:s})".format(why) if why else ""
+    elif follow != "screen":
         try:
             ask = reframe_follow.resolve_box_asker()
         except reframe_follow.Unavailable as ex:
@@ -304,6 +320,7 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
     notice = "sampling {:d} moments of the video{:s}. The window will not respond for {:s}, then {:s}".format(
         total, " around the playhead" if once else "", about_text(total * MOMENT_S),
         "it asks the model" if ask is not None else "it works out the framing")
+    _PROGRESS.tool = "Frame Subject" if once else "Follow Subject"
     _PROGRESS.begin(notice, seconds=False)
     _PROGRESS.refresh()
     bpy.app.timers.register(_begin, first_interval=0.15)
@@ -319,8 +336,8 @@ def _begin() -> None:
         return None
     if state.get("cancel"):
         _RUN.clear()
-        _PROGRESS.finish("stopped after {elapsed}: nothing was keyed")
-        print("[Coworker] Follow subject: stopped, nothing keyed.")
+        _PROGRESS.finish("stopped after {elapsed}: nothing was " + _words(pending.get("once"))[1])
+        print("[Coworker] {:s}: stopped, nothing {:s}.".format(*_words(pending.get("once"))))
         return None
     try:
         scene = bpy.data.scenes.get(pending["scene"])
@@ -333,7 +350,7 @@ def _begin() -> None:
                 jobs.append(_moments(editor.strips_all[name], scene, pending["outdir"], n))
     except Exception as ex:  # pylint: disable=broad-exception-caught
         _RUN.clear()
-        msg = "Follow subject failed while looking at the shots: {!s}".format(ex)
+        msg = "{:s} failed while looking at the shots: {!s}".format(_words(pending.get("once"))[0], ex)
         print("[Coworker] " + msg)
         _PROGRESS.finish("stopped after {elapsed}: the pictures failed")
         reframe._tell(msg)                                       # pylint: disable=protected-access
@@ -384,12 +401,15 @@ def _targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[str]]:
 
 def _frame_targets(scene: Any, strips: Iterable[Any], pairs: list[str]) -> tuple[list[Any], list[str]]:
     """The strips Frame Subject works on (#758): as :func:`_targets`, except that both parts of a Half and Half or bias split
-    selected with neither active are one target (the top part, named in *pairs*): each part is framed on its own subject."""
+    selected with neither active are one target (the top part, named in *pairs*): each part is framed on its own subject, and a
+    strip never framed is a target too (it gets its Centre Crop when a subject is found)."""
     strips = list(strips)
     level = list(scene.sequence_editor.strips_all) if scene.sequence_editor else []
     active = getattr(getattr(scene.sequence_editor, "active_strip", None), "name", None)
     _keep, refused = ra.pick_parts(level, [s.name for s in strips], active, only_fixed=True)
-    ok, skipped = _targets(scene, [s for s in strips if (ra.tag_of(s) or {}).get("group") not in refused])
+    bare = [s for s in strips if reframe.is_unframed(s)]
+    ok, skipped = _targets(scene, [s for s in strips if (ra.tag_of(s) or {}).get("group") not in refused and s not in bare])
+    ok.extend(bare)
     for s in strips:
         tag = ra.tag_of(s)
         if tag is not None and tag["group"] in refused and tag["part"] == 0:
@@ -407,21 +427,45 @@ def _frame_targets(scene: Any, strips: Iterable[Any], pairs: list[str]) -> tuple
 _WORDS = {"face": "the face", "person": "the person", "pointer": "the pointer", "pip": "what moves", "screen": "what moves"}
 
 
-def _spot_line(scene: Any, strip: Any, track: Any, auto_key: bool, part: str = "") -> tuple[str, bool]:
-    """Frame *strip* on *track*'s subject; ``(the words for the report line, whether anything changed)``."""
+def _spot_line(scene: Any, strip: Any, track: Any, auto_key: bool, at: int | None = None) -> tuple[str, bool]:
+    """Frame *strip* on *track*'s subject at frame *at*; ``(the words for the report line, whether anything changed)``.  A strip
+    never framed gets its Centre Crop only now that there is a subject."""
     spot = sf.subject_spot(track)
     if spot is None:
         return "no subject found near this frame: left as it was", False
     try:
-        how = reframe.frame_subject(scene, strip, track.kind, spot, auto_key)
+        if reframe.is_unframed(strip):
+            reframe.frame_unframed(scene, [strip])
+        how = reframe.frame_subject(scene, strip, track.kind, spot, auto_key, at)
     except reframe.ReframeError as ex:
         return str(ex), False
     return "framed on {:s}{:s}".format(_WORDS.get(track.kind, "the subject"), "; " + how if how else ""), True
 
 
-def apply_frame(scene: Any, results: dict[str, Any], auto_key: bool, pairs: Iterable[str] = ()) -> tuple[list[str], bool]:
-    """Frame each shot once on what was found (#758); the lines for the report and whether anything changed.  A part of a Half
-    and Half / bias split is framed alone; both parts (*pairs*, or Track All's) each on its own subject."""
+def _assign(looks: list, spots: list) -> list[int | None]:
+    """Which subject goes to which part, by where each part looks now (#758, so a Swap stays): the subject nearer to what a part
+    shows goes to that part.  *looks*: ``(u, v)`` of each part (``None``: unknown), *spots*: the subjects' ``(cx, cy, ...)`` (``cy``
+    from the top).  Returns, per part, the index of its subject or ``None`` (left as it was)."""
+    def dist(look: Any, spot: Any) -> float:
+        return 0.0 if look is None else ((look[0] - spot[0]) ** 2 + (look[1] - (1.0 - spot[1])) ** 2) ** 0.5
+    parts = len(looks)
+    have = [i for i, sp in enumerate(spots) if sp is not None]
+    if len(have) >= parts:
+        straight = sum(dist(looks[i], spots[i]) for i in range(parts))
+        crossed = sum(dist(looks[i], spots[parts - 1 - i]) for i in range(parts))
+        return list(range(parts)) if straight <= crossed else list(range(parts - 1, -1, -1))
+    if not have:
+        return [None] * parts
+    near = min(range(parts), key=lambda i: dist(looks[i], spots[have[0]]))
+    return [have[0] if i == near else None for i in range(parts)]
+
+
+def apply_frame(scene: Any, results: dict[str, Any], auto_key: bool, pairs: Iterable[str] = (),
+                frame: int | None = None) -> tuple[list[str], bool]:
+    """Frame each shot once on what was found (#758); the lines for the report and whether anything changed.  The subject is the
+    one of the segment that holds the playhead's moment (*frame*, kept inside the strip: the frame it was looked at).  A part of
+    a Half and Half / bias split is framed alone; both parts (*pairs*, or Track All's) each on the subject nearer to what it
+    shows."""
     lines: list[str] = []
     changed = False
     level = list(scene.sequence_editor.strips_all) if scene.sequence_editor else []
@@ -429,29 +473,39 @@ def apply_frame(scene: Any, results: dict[str, Any], auto_key: bool, pairs: Iter
         strip = scene.sequence_editor.strips_all.get(name) if scene.sequence_editor else None
         if strip is None:
             continue
+        left, right = shown(strip, scene)
+        at = None if frame is None else min(max(int(frame), left), right - 1)
         tag = ra.tag_of(strip)
         both = tag is not None and (name in pairs or tag["layout"] == "track_all")
-        top = analysis.primary[0] if analysis.primary else None
-        text, did = _spot_line(scene, strip, top, auto_key)
-        if both:
-            other = ra.find_partner(level, strip)
-            second = analysis.secondary[0] if analysis.secondary else None
-            bottom = "its other part is missing"
-            if other is not None and second is not None:
-                bottom, did2 = _spot_line(scene, other, second, auto_key)
-                did = did or did2
-            elif other is not None:
-                bottom = "no second subject: the bottom part is left as it was"
-            lines.append("{:s}: top {:s}; bottom {:s}".format(name, text, bottom))
-        else:
+        first = (sf.track_at(analysis, at) if at is not None else (analysis.primary[0] if analysis.primary else None))
+        second = (sf.track_at(analysis, at, True) if at is not None else (analysis.secondary[0] if analysis.secondary else None))
+        if not both:
+            text, did = _spot_line(scene, strip, first, auto_key, at)
             lines.append("{:s}: {:s}".format(name, text))
-        changed = changed or did
+            changed = changed or did
+            continue
+        other = ra.find_partner(level, strip)
+        if other is None:
+            lines.append("{:s}: its other part is missing".format(name))
+            continue
+        parts = [strip, other]
+        spots = [sf.subject_spot(first), sf.subject_spot(second)]
+        looks = [reframe.part_look(scene, p) for p in parts]
+        words = []
+        for label, part, pick in zip(("top", "bottom"), parts, _assign(looks, spots)):
+            if pick is None:
+                words.append("{:s} no subject found near this frame: left as it was".format(label))
+                continue
+            text, did = _spot_line(scene, part, (first, second)[pick], auto_key, at)
+            words.append("{:s} {:s}".format(label, text))
+            changed = changed or did
+        lines.append("{:s}: {:s}".format(name, "; ".join(words)))
     return lines, changed
 
 
 def _frame_found(scene: Any, results: dict[str, Any], state: dict[str, Any]) -> tuple[list[str], bool]:
     once = state["once"]
-    return apply_frame(scene, results, once["auto_key"], state.get("pairs", ()))
+    return apply_frame(scene, results, once["auto_key"], state.get("pairs", ()), once["frame"])
 
 
 def clear_strip_keys(scene: Any, strip: Any) -> int:
@@ -649,10 +703,11 @@ def _poll() -> float | None:
     msg = state["error"]
     lines: list[str] = []
     changed = True                                              # Frame Subject: False when it found nothing (no undo step then)
+    who, did = _words(state.get("once"))
     if state.get("cancelled"):
-        msg = "Follow subject: stopped, nothing keyed."
+        msg = "{:s}: stopped, nothing {:s}.".format(who, did)
     elif not msg and scene is None:
-        msg = "Follow subject: the scene {!r} was not found (removed or undone), nothing keyed.".format(state["scene"])
+        msg = who + ": the scene {!r} was not found (removed or undone), nothing {:s}.".format(state["scene"], did)
     elif not msg and state["results"] is not None:
         try:
             if state.get("once"):
@@ -662,14 +717,14 @@ def _poll() -> float | None:
                 lines = apply_results(scene, state["results"], state["layout"], state.get("motion", fmo.AUTOMATIC))
                 msg = "Follow subject: " + ("; ".join(lines) or "nothing to key") + "."
         except Exception as ex:  # pylint: disable=broad-exception-caught
-            msg = "Follow subject failed part-way, what was keyed stays (Ctrl+Z takes it back): {!s}".format(ex)
+            msg = "{:s} failed part-way, what was changed stays (Ctrl+Z takes it back): {!s}".format(who, ex)
         try:
             if changed:
                 bpy.ops.ed.undo_push(message="Frame Subject" if state.get("once") else "Follow Subject")      # also after a failure: one step to take back
         except Exception:  # pylint: disable=broad-exception-caught
             pass
     elif msg:
-        msg = "Follow subject failed: " + msg
+        msg = who + " failed: " + msg
     if state.get("faces_lost"):
         msg += " The model gave no answer ({:s}): faces were dropped from that point, only what moves was used.".format(
             state["faces_lost"])
@@ -679,9 +734,9 @@ def _poll() -> float | None:
         msg += " Skipped: " + "; ".join(state["skipped"]) + "."
     print("[Coworker] " + msg)
     if state.get("cancelled"):
-        _PROGRESS.finish("stopped after {elapsed}: nothing was keyed")
+        _PROGRESS.finish("stopped after {elapsed}: nothing was " + did)
     elif state["error"] or state["results"] is None:
-        _PROGRESS.finish("stopped after {elapsed}: it did not finish, nothing was keyed")
+        _PROGRESS.finish("stopped after {elapsed}: it did not finish, nothing was " + did)
     else:
         _PROGRESS.finish("done in {elapsed}")
     _RUN["last"] = {"message": msg, "lines": lines}

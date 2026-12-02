@@ -14,7 +14,7 @@ larger part in strong blue, the smaller part orange, a thick dark seam between t
 * ``reframe_split_half`` / ``_top`` / ``_bottom``: two parts, 1/2 + 1/2, 2/3 + 1/3, 1/3 + 2/3, the larger
   one in strong blue;
 * ``reframe_track_all``: the half split with a target in each part;
-* ``reframe_frame_subject`` (#758): a pale frame with a blue window and viewfinder corners around an orange subject: the
+* ``reframe_frame_subject`` (#758): a pale frame with thick blue viewfinder corners and a big orange subject: the
   framing is put on the subject once (the tracked icon is a full blue frame with a target).
 
 Made to read at 16 and 32 px: thick lines, two colours, no detail.
@@ -226,29 +226,25 @@ def draw_zoom(name: str) -> Canvas:
 
 
 def draw_frame_subject() -> Canvas:
-    """The 9:16 frame in pale, the window that is put on the subject in blue (off the middle, dark edge), four white corner
-    marks around it like a viewfinder, and the subject, an orange disc with a dark edge, in it."""
+    """The 9:16 frame in pale (no blue fill, so it does not read as Blur Fill or Follow Subject), four thick blue viewfinder
+    corners at the frame's own corners, and a big orange subject with a dark rim in the middle."""
     c = Canvas(BASE)
     x0, y0, x1, y1 = frame(c)
     c.rect(x0, y0, x1, y1, PALE)
-    wx0, wy0, wx1, wy1 = x0 + 7, y0 + 17, x1 - 3, y1 - 17
-    c.rect(wx0 - 1.5, wy0 - 1.5, wx1 + 1.5, wy1 + 1.5, DARK)
-    c.rect(wx0, wy0, wx1, wy1, BIG)
-    mx, my = (wx0 + wx1) / 2, (wy0 + wy1) / 2
-    c.disc(mx, my, 7.5, DARK)
-    c.disc(mx, my, 5.5, SMALL)
-    arm, t = 8.0, 2.2
-    for sx, sy in ((wx0, wy0), (wx1, wy0), (wx0, wy1), (wx1, wy1)):
-        dx, dy = (1 if sx == wx0 else -1), (1 if sy == wy0 else -1)
-        ox, oy = sx - dx * 4.0, sy - dy * 4.0
-        for (ax, ay, bx, by) in ((ox, oy, ox + dx * arm, oy + dy * t), (ox, oy, ox + dx * t, oy + dy * arm)):
+    arm, t = 15.0, 5.0
+    for sx, sy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+        dx, dy = (1 if sx == x0 else -1), (1 if sy == y0 else -1)
+        for (ax, ay, bx, by) in ((sx, sy, sx + dx * arm, sy + dy * t), (sx, sy, sx + dx * t, sy + dy * arm)):
             lo_x, hi_x = sorted((ax, bx))
             lo_y, hi_y = sorted((ay, by))
-            c.rect(lo_x - 1.0, lo_y - 1.0, hi_x + 1.0, hi_y + 1.0, DARK)
-        for (ax, ay, bx, by) in ((ox, oy, ox + dx * arm, oy + dy * t), (ox, oy, ox + dx * t, oy + dy * arm)):
+            c.rect(lo_x, lo_y, hi_x, hi_y, DARK)
+        for (ax, ay, bx, by) in ((sx, sy, sx + dx * (arm - 1.5), sy + dy * (t - 1.5)), (sx, sy, sx + dx * (t - 1.5), sy + dy * (arm - 1.5))):
             lo_x, hi_x = sorted((ax, bx))
             lo_y, hi_y = sorted((ay, by))
-            c.rect(lo_x, lo_y, hi_x, hi_y, WHITE)
+            c.rect(lo_x, lo_y, hi_x, hi_y, BIG)
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    c.disc(mx, my, 13.0, DARK)
+    c.disc(mx, my, 10.5, SMALL)
     return c
 
 

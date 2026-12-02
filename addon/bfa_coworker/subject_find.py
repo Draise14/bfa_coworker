@@ -49,6 +49,7 @@ __all__ = (
     "merge_faces",
     "fit_zoom",
     "follow_samples",
+    "track_at",
     "part_framing",
     "part_motion",
     "smooth_segments",
@@ -58,7 +59,7 @@ __all__ = (
 )
 
 import statistics
-from typing import NamedTuple, Sequence
+from typing import Any, NamedTuple, Sequence
 
 from . import follow_motion as fmo
 from . import reframe_math as rm
@@ -558,10 +559,11 @@ def part_framing(tracks: Sequence[Track | None], rect_w: float, rect_h: float, s
     return [(f, x, 1.0 - y) for f, x, y in zip(frames, xs_f, ys_f)], round(zoom, 4)
 
 
-def fit_zoom(kind: str, w: float, h: float, rect_w: float, rect_h: float, src_w: float, src_h: float) -> float:
+def fit_zoom(kind: str, w: float, h: float, rect_w: float, rect_h: float, src_w: float, src_h: float,
+             margin: float | None = None) -> float:
     """The zoom (over the cover scale of the *rect_w* x *rect_h* window) that shows a subject of *kind* whose box is *w* x *h*
     (shares of the picture) with the kind's margin: between 1 and :data:`ZOOM_MAX`."""
-    margin = MARGIN.get(kind, 1.1)
+    margin = MARGIN.get(kind, 1.1) if margin is None else margin
     need = min(rect_w / (margin * max(w, 1e-3) * src_w), rect_h / (margin * max(h, 1e-3) * src_h))
     cover = max(rect_w / src_w, rect_h / src_h)
     return max(1.0, min(ZOOM_MAX, need / cover))
@@ -584,11 +586,21 @@ def _box_size(tracks: Sequence[Track], attr: str) -> float:
     return max(statistics.median(sizes), 1e-3) if sizes else 1e-3
 
 
+def _segment_keys(track: Track, fps: float) -> list[tuple[int, tuple[float, float]]]:
+    """The smoothed keys ``(frame, (u, v))`` of one segment's track, no dead band (``follow_motion`` simplifies them)."""
+    xs = rm.smooth_track(track_samples([track], "cx"), fps, hold=0.0)
+    ys = rm.smooth_track(track_samples([track], "cy"), fps, hold=0.0)
+    if not xs or not ys:
+        return []
+    frames = sorted({f for f, _v in xs} | {f for f, _v in ys})
+    return [(f, (x, 1.0 - y)) for f, x, y in zip(frames, _interp(xs, frames), _interp(ys, frames))]
+
+
 def part_motion(tracks: Sequence[Track | None], rect_w: float, rect_h: float, src_w: float, src_h: float, fps: float,
                 mode: str = fmo.AUTOMATIC) -> tuple[fmo.Motion, float]:
     """What one part that follows a slot gets (#758): :class:`follow_motion.Motion` with positions ``(u, v)`` (the numbers of
-    :func:`part_framing`), and the part's zoom.  A static motion is one framing; keys are the simplified :func:`part_framing`
-    keys.  *mode*: ``auto``, ``static`` or ``follow``."""
+    :func:`part_framing`), and the part's zoom.  Each segment's track is judged on its own.  A static motion is one framing;
+    keys are the simplified keys.  *mode*: ``auto``, ``static`` or ``follow``."""
     live = [t for t in tracks if t is not None]
     keys, zoom = part_framing(live, rect_w, rect_h, src_w, src_h, fps, 0.0)
     if not keys:
@@ -596,17 +608,35 @@ def part_motion(tracks: Sequence[Track | None], rect_w: float, rect_h: float, sr
     cover = max(rect_w / src_w, rect_h / src_h)
     scale = cover * zoom
     view = (min(1.0, rect_w / (scale * src_w)), min(1.0, rect_h / (scale * src_h)))
-    raw: list[tuple[int, tuple[float, float] | None]] = []
-    for tr in live:
-        raw.extend((f, None if b is None else (b.cx, 1.0 - b.cy)) for f, b in tr.points)
+    segments = [fmo.Segment(tuple((f, None if b is None else (b.cx, 1.0 - b.cy)) for f, b in tr.points),
+                            tuple(_segment_keys(tr, fps))) for tr in live]
     size = (_box_size(live, "w") / view[0], _box_size(live, "h") / view[1])
-    return fmo.decide(raw, [(f, (u, v)) for f, u, v in keys], view, mode, size), zoom
+    return fmo.decide_segments(segments, view, mode, size), zoom
 
 
 def follow_samples(tracks: Sequence[Track], fps: float) -> fmo.Samples:
     """The horizontal track of *tracks* (one per segment) for a plain strip: sampled, smoothed per segment, and the width."""
     raw = tuple((f, x) for f, x in track_samples(list(tracks), "cx"))
-    return fmo.Samples(raw, tuple(smooth_segments(list(tracks), "cx", fps, 0.0)), _box_size(tracks, "w") if tracks else None)
+    segments = tuple((tuple(track_samples([tr], "cx")), tuple(rm.smooth_track(track_samples([tr], "cx"), fps, hold=0.0)))
+                     for tr in tracks)
+    return fmo.Samples(raw, tuple(smooth_segments(list(tracks), "cx", fps, 0.0)), _box_size(tracks, "w") if tracks else None,
+                       segments)
+
+
+def track_at(analysis: Any, frame: int, secondary: bool = False) -> Track | None:
+    """The track of the segment that holds the sampled moment nearest *frame* (Frame Subject, #758), or ``None`` when the subject was
+    found nowhere in that segment.  *secondary*: the second subject of that segment."""
+    frames = list(analysis.frames)
+    if not frames:
+        return None
+    here = min(range(len(frames)), key=lambda i: abs(frames[i] - frame))
+    for i0, i1 in _segments(len(frames), analysis.cuts):
+        if i0 <= here < i1:
+            mine = set(frames[i0:i1])
+            for k, tr in enumerate(analysis.primary):
+                if tr.points and tr.points[0][0] in mine:
+                    return (analysis.secondary[k] if k < len(analysis.secondary) else None) if secondary else tr
+    return None
 
 
 def smooth_segments(tracks: Sequence[Track], attr: str, fps: float, hold: float = HOLD) -> list[tuple[int, float]]:

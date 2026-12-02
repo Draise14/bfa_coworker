@@ -457,7 +457,8 @@ class TestFillers(_Rig):
         self.assertEqual(op.invoke(types.SimpleNamespace(window_manager=wm), None), {'CANCELLED'})
         self.assertEqual(op.execute(types.SimpleNamespace(window_manager=wm)), {'CANCELLED'})
         self.assertEqual(applied, [])
-        self.assertIn("Apply or undo your text edits first", self.reports[0][1])
+        self.assertIn("has unapplied edits: apply or undo them in the Text Editor first", self.reports[0][1])
+        self.assertIn("talk transcript", self.reports[0][1])          # it names the document
         self.assertEqual(self.reports[0][0], {'ERROR'})
 
     def test_7_with_no_pending_edit_it_lists_and_applies_only_the_fillers(self):

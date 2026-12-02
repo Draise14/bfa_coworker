@@ -243,8 +243,8 @@ class TestIcons(unittest.TestCase):
             swapped = any(k.lower() in text for k in build.LIGHT_SWAP)
             self.assertEqual(renders[0] != renders[2], swapped, name)
 
-    def test_eight_icons(self):
-        self.assertEqual(len(self.icons.ICON_NAMES), 8)
+    def test_nine_icons(self):
+        self.assertEqual(len(self.icons.ICON_NAMES), 9)             # #766: Edit Captions has its own, drawn by hand
         self.assertIn("remove_silences", self.icons.ICON_NAMES)
 
     def test_theme_and_size(self):
@@ -261,6 +261,14 @@ class TestIcons(unittest.TestCase):
         self.assertIn("permission", sources)
         for name in self.icons.ICON_NAMES:
             text = (folder / (name + ".svg")).read_text(encoding="utf-8")
+            if name == "edit_captions":                    # #766: drawn by hand from scratch, said in SOURCES.md
+                self.assertIn("`edit_captions`", sources)
+                self.assertIn("drawn by hand", sources)
+                self.assertNotIn("<image", text)
+                for theme in ("dark", "light"):
+                    for size in (32, 64):
+                        self.assertTrue((folder / "edit_captions_{:s}_{:d}.png".format(theme, size)).is_file())
+                continue
             self.assertIn("composed by _misc/compose_wand_icons.py from Bforartists", text, name)
             self.assertIn("`{}`".format(name), sources, name)
             self.assertNotIn("<image", text, name)

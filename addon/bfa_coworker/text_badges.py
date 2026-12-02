@@ -13,7 +13,7 @@ fills are mid-tones, drawn with some transparency over the editor's own backgrou
 
 from __future__ import annotations
 
-__all__ = ("KINDS", "KIND_ORDER", "layout", "rounded_rect", "text_color")
+__all__ = ("BLOCKING", "KINDS", "KIND_ORDER", "layout", "place", "rounded_rect", "text_color")
 
 from typing import Any, Callable, Sequence
 
@@ -33,7 +33,15 @@ KINDS: dict[str, tuple[str, tuple[float, float, float, float]]] = {
     "end_before_start": ("end before start", (0.80, 0.27, 0.24, 0.92)),
     "overlap": ("overlaps", (0.80, 0.27, 0.24, 0.92)),
     "no_room": ("no room", (0.80, 0.27, 0.24, 0.92)),
+    "no_strip_room": ("another strip is there", (0.80, 0.27, 0.24, 0.92)),
+    "no_clip": ("no clip plays here", (0.80, 0.27, 0.24, 0.92)),
+    "many_changes": ("many changes: check", (0.88, 0.45, 0.16, 0.92)),
+    "stale": ("timeline changed", (0.88, 0.45, 0.16, 0.92)),
 }
+# The kinds that stop Apply (or nothing happens on that line): they get the red mark at the line's left edge.  New, edited,
+# time changed, split, merged and cut are only a note on what Apply will do.
+BLOCKING = frozenset({"no_audio", "ambiguous", "no_match", "bad_time", "end_before_start", "overlap", "no_room",
+                      "no_strip_room", "no_clip", "many_changes", "stale"})
 KIND_ORDER = tuple(KINDS)
 EDGE = (0.95, 0.35, 0.25, 0.85)         # the mark at the line's left edge of a flagged line
 
@@ -74,6 +82,19 @@ def layout(kinds: Sequence[str], right: float, line_height: float, scale: float,
                     "text": text_color(fill), "text_x": x0 + pad, "radius": height / 2.0})
         x1 = x0 - gap
     return out
+
+
+def place(tags: list[dict[str, Any]], text_end: float, right: float, gap: float) -> list[dict[str, Any]]:
+    """The *tags* of :func:`layout` (right-aligned at *right*) moved to sit just after the line's text, which ends at *text_end*
+    (with *gap* between), when they fit before *right*; else they stay at the right edge."""
+    if not tags:
+        return tags
+    width = tags[0]["x1"] - tags[-1]["x0"]
+    wanted = text_end + gap
+    if wanted + width > right:
+        return tags
+    shift = wanted - tags[-1]["x0"]
+    return [dict(t, x0=t["x0"] + shift, x1=t["x1"] + shift, text_x=t["text_x"] + shift) for t in tags]
 
 
 def rounded_rect(x0: float, y0: float, x1: float, y1: float, radius: float, steps: int = 4) -> list[tuple[float, float]]:

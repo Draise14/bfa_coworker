@@ -169,7 +169,10 @@ def _signature(strip: Any) -> str:
 def _edited(strip: Any) -> bool:
     """Changed since Coworker made it (text, length, channel or place); a caption made before
     #538 has no signature and counts as not edited."""
-    sig = (tag_of(strip) or {}).get("sig")
+    tag = tag_of(strip) or {}
+    if tag.get("hand"):                 # made or changed in Edit Captions (#766): kept whatever its signature says
+        return True
+    sig = tag.get("sig")
     return bool(sig) and sig != _signature(strip)
 
 
@@ -1647,6 +1650,7 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
                 s[cap.TAG] = dict(_line_tag(key, st["key"], lane["chars"], lane["lines"], scene, c["frame_start"],
                                             c.get("words"), mine),
                                   sig=_signature(s))      # what it is now: a later run tells hand edits (#538)
+                s[cap.CID] = cap.new_cid()                  # its own id, kept through refits and renames (#766)
                 made += 1
                 lane_made += 1
                 hl = []
@@ -2576,7 +2580,7 @@ def set_caption_text(scene: Any, strip: Any, text: str, names: dict[str, list[st
     tag = tag_of(strip) or {}
     key = tag.get("style") or ""
     style = cap.STYLES.get(key, cap.STYLES["CLEAN"])
-    if breaks and "\n" in text and not style["highlight"]:
+    if breaks and not style["highlight"]:
         new = "\n".join(" ".join(p.split()) for p in text.split("\n") if p.strip())
     elif style["highlight"]:      # one line: the word strips are placed along it
         new = "\n".join(cap.srt_lines(" ".join(text.split()), int(tag.get("chars") or 36)))      # a long unspaced line is broken between characters (#717)

@@ -37,6 +37,9 @@ class _Row:
         self.calls.append((idname, kw))
         return types.SimpleNamespace()
 
+    def row(self, **_kw):
+        return self
+
     def __getattr__(self, name):
         return lambda *a, **k: self.calls.append((name, k)) or types.SimpleNamespace()
 

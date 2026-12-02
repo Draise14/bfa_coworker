@@ -33,7 +33,7 @@ _ADDON = _REPO / "addon" / "bfa_coworker"
 
 # (file, the classes / functions whose body draws buttons or menus)
 _BUTTON_SCOPES = (
-    ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header", "_mode_button", "BFACW_MT_text_document")),
+    ("transcript_edit_ops.py", ("BFACW_PT_transcript", "_draw_header", "_draw_entry", "BFACW_MT_text_document")),
     ("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
     ("reframe.py", ("BFACW_MT_reframe",)),
     ("reframe_layouts.py", ("_draw_buttons", "_draw_pan_buttons", "BFACW_MT_reframe_layout")),
@@ -205,11 +205,20 @@ class Order(unittest.TestCase):
                     if getattr(f, "name", "") == "draw")
         self.assertTrue(draw.body)          # (the menu's own drawing is checked against the list in test_reframe_entries)
 
+    @staticmethod
+    def _entries() -> list:
+        """``(idname expression, label)`` of every entry of the Text Editor's one list (``_entries``), in order."""
+        func = next(n for n in _tree("transcript_edit_ops.py").body if getattr(n, "name", "") == "_entries")
+        out = []
+        for node in ast.walk(func):
+            if isinstance(node, ast.Dict):
+                got = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+                if "idname" in got and "label" in got:
+                    out.append((got["idname"], got["label"].value, node.lineno))
+        return sorted(out, key=lambda e: e[2])
+
     def test_the_document_menu_has_what_makes_before_what_removes(self) -> None:
-        menu = _scoped(_tree("transcript_edit_ops.py"), ("BFACW_MT_text_document",))[0]
-        ids = [ast.unparse(n.args[0]) for n in sorted((n for n in ast.walk(menu) if isinstance(n, ast.Call)
-                                                          and getattr(n.func, "attr", "") == "operator"),
-                                                         key=lambda n: n.lineno)]
+        ids = [ast.unparse(e[0]) for e in self._entries()]
         names = [i for i in ids if any(k in i for k in ("make_captions", "remove_silences", "remove_fillers"))]
         self.assertEqual(len(names), 3, ids)
         self.assertIn("make_captions", names[0])        # what makes comes before what removes
@@ -218,21 +227,21 @@ class Order(unittest.TestCase):
     def test_a_trailing_dots_label_means_a_dialog_always_opens(self) -> None:
         tree = _tree("transcript_edit_ops.py")
         classes = {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)}
-        menu = classes["BFACW_MT_text_document"]
         checked = 0
-        for call in ast.walk(menu):
-            if not (isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "operator"):
+        for idname, label, _line in self._entries():
+            if not isinstance(idname, ast.Attribute):
                 continue
-            arg = call.args[0]
-            label = next((k.value.value for k in call.keywords if k.arg == "text" and isinstance(k.value, ast.Constant)), "")
-            if not isinstance(arg, ast.Attribute) or not label.endswith("..."):
+            cls = classes[idname.value.id]                              # BFACW_OT_x.bl_idname
+            invoke = next((f for f in cls.body if getattr(f, "name", "") == "invoke"), None)
+            if invoke is None:
+                self.assertFalse(label.endswith("..."), label)
                 continue
-            cls = classes[arg.value.id]                              # BFACW_OT_x.bl_idname
-            invoke = next(f for f in cls.body if getattr(f, "name", "") == "invoke")
             src = ast.unparse(invoke)
-            self.assertTrue(("invoke_props_dialog" in src or "INVOKE_DEFAULT" in src), label)
+            # a dialog opens every time: no early path that runs without one
+            always = ("invoke_props_dialog" in src or "INVOKE_DEFAULT" in src) and "self.execute" not in src
+            self.assertEqual(label.endswith("..."), always, "{:s}: '...' only for an always-dialog".format(label))
             checked += 1
-        self.assertEqual(checked, 2)                                  # Make Captions... and Remove Filler Words...
+        self.assertGreaterEqual(checked, 4)
 
 
 if __name__ == "__main__":

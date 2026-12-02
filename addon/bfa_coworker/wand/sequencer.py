@@ -2024,7 +2024,7 @@ OTHERS = (
     ("bfacw.level_voice", "BFACW_OT_level_voice", "Level Voice", "level_voice", "PLAY_SOUND"),
     ("bfacw.auto_captions", "BFACW_OT_auto_captions", "Auto Captions", "captions", "FONT_DATA"),
     ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit by Transcript", "transcribe", "TEXT"),
-    ("bfacw.open_captions", "BFACW_OT_open_captions", "Edit Captions", "captions", "FONT_DATA"),
+    ("bfacw.open_captions", "BFACW_OT_open_captions", "Edit Captions", "edit_captions", "FONT_DATA"),
     ("bfacw.transcript_remove_fillers", "BFACW_OT_transcript_remove_fillers", "Remove Filler Words", "remove_silences", "X"),
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
 )

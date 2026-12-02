@@ -56,20 +56,18 @@ def _j(state: dict, key: str, default: Any) -> Any:
 
 # -- the document -----------------------------------------------------------------------------------
 
-def _signature(captions: list[dict]) -> str:
-    return tops._hash(json.dumps([[c["id"], round(c["start"], 3), round(c["end"], 3), c["text"], c["lane"]]
-                                  for c in captions]))     # pylint: disable=protected-access
-
-
 def _fill(state: dict, scene: Any, captions: list[dict], body: str) -> None:
     fps = _fps(scene)
+    tl = cea.timeline_state(scene, _j(state, "keys", []) or None)
     state["ids"] = json.dumps([c["id"] for c in captions])
     state["lanes"] = json.dumps([c["lane"] for c in captions])
     state["base"] = body
-    state["sig"] = _signature(captions)
+    state["tl"] = json.dumps(tl)
+    state["sig"] = tops._hash(state["tl"])    # pylint: disable=protected-access
     state["lines"] = json.dumps([[n, int(scene.frame_start + round(c["start"] * fps))] for n, c in enumerate(captions)])
     state["fps"] = float(fps)
     state["flags"] = "[]"
+    state["live"] = False                     # no Live in Edit Captions
     state["applied"] = tops._hash(body)       # pylint: disable=protected-access
 
 
@@ -125,10 +123,37 @@ def refresh(text: Any) -> dict[str, Any]:
 
 
 def timeline_signature(state: dict) -> str:
+    """The hash of what the timeline shows of this document's captions now (read only: no id is written)."""
     scene = _scene_of(state)
     if scene is None or scene.sequence_editor is None:
         return state.get("sig", "")
-    return _signature(cea.captions_of(scene, _j(state, "keys", []) or None))
+    return tops._hash(json.dumps(cea.timeline_state(scene, _j(state, "keys", []) or None)))   # pylint: disable=protected-access
+
+
+def stale_lines(state: dict) -> int:
+    """How many lines of the document differ from the timeline now (0 when it is as it was made)."""
+    scene = _scene_of(state)
+    if scene is None or scene.sequence_editor is None:
+        return 0
+    old = _j(state, "tl", [0, 0, []])
+    new = cea.timeline_state(scene, _j(state, "keys", []) or None)
+    if old[:2] != new[:2]:
+        return max(1, len(new[2]))
+    a = {json.dumps(r) for r in old[2]}
+    b = {json.dumps(r) for r in new[2]}
+    return len(a ^ b) // 2 + len(a ^ b) % 2 if a != b else 0
+
+
+STALE = ("The captions changed on the timeline since this text was made ({:s}): press Refresh from Timeline. "
+         "Your typed changes will be lost: copy them first.")
+
+_DIRTY = {"on": True}                         # the timeline may have changed: set by the depsgraph handler, read by the timer
+
+
+def take_dirty() -> bool:
+    on = _DIRTY["on"]
+    _DIRTY["on"] = False
+    return on
 
 
 def plan(state: dict, body: str) -> dict[str, Any]:
@@ -150,39 +175,69 @@ def summary_text(counts: dict[str, int]) -> str:
     return ", ".join("{:d} {:s}".format(counts[k], label) for k, label in names if counts.get(k))
 
 
-def apply(text: Any, keep_text: bool = False, dry_run: bool = False) -> dict[str, Any]:
-    """Apply a captions text to the strips (no undo step of its own); the text is made again from the captions after."""
+def apply(text: Any, keep_text: bool = False, dry_run: bool = False, confirm: bool = False) -> dict[str, Any]:
+    """Apply a captions text to the strips (no undo step of its own).  All or nothing: a text the timeline has moved away
+    from (``stale``), a line that is flagged (``flagged``) or one that would remove most of the captions without *confirm*
+    (``confirm``) changes nothing and the text stays exactly as typed.  Only an Apply that goes through makes the text again
+    from the captions.  (*keep_text* is for Edit by Transcript's Live: there is no Live here, it is ignored.)"""
+    del keep_text
     state = tops.state_of(text)
     scene = _scene_of(state)
+    out: dict[str, Any] = {"changed": False, "text": text.name}
     if scene is None or scene.sequence_editor is None:
-        return {"status": "error", "changed": False, "text": text.name, "message": "The scene of this text has no strips"}
+        return dict(out, status="error", message="The scene of this text has no strips")
+    if timeline_signature(state) != state.get("sig"):
+        return dict(out, status="stale", message=STALE.format(tops._plural(stale_lines(state), "line")))   # pylint: disable=protected-access
     try:
         got = plan(state, text.as_string())
     except ValueError as ex:
-        return {"status": "error", "changed": False, "text": text.name, "message": "Edit Captions: {!s}. Refresh from Timeline "
-                                                                                    "first".format(ex)}
-    lines = text.as_string().splitlines()
-    flags = [{"line": f["line"] + 1, "text": (lines[f["line"]] if f["line"] < len(lines) else "")[:60], "message": f["message"],
+        return dict(out, status="error", message="Edit Captions: {!s}. Refresh from Timeline first".format(ex))
+    rows = text.as_string().split("\n")
+    flags = [{"line": f["line"] + 1, "text": (rows[f["line"]] if f["line"] < len(rows) else "")[:60], "message": f["message"],
               "reason": f["reason"]} for f in got["edit"]["flags"]]
     ops = got["edit"]["ops"]
+    keys = _j(state, "keys", []) or None
+    if not flags and ops:
+        problems = cea.check(scene, ops, keys)
+        flags = [{"line": (p["line"] or 0) + 1, "text": "", "message": p["message"], "reason": p["reason"]} for p in problems]
+        _note_flags(text, [dict(p, line=p["line"]) for p in problems if p.get("line") is not None])
+    if flags:
+        return dict(out, status="flagged", flags=flags,
+                    message="{:s} need fixing first: nothing was applied, the text is as you typed it".format(
+                        tops._plural(len(flags), "line")))     # pylint: disable=protected-access
     if not ops:
-        return {"status": "nothing", "changed": False, "flags": flags, "text": text.name,
-                "message": "Nothing to apply: the text matches the captions" if not flags else
-                           "Nothing was applied: {:s} flagged".format(tops._plural(len(flags), "line"))}   # pylint: disable=protected-access
+        return dict(out, status="nothing", message="Nothing to apply: the text matches the captions")
+    removed = sum(1 for o in ops if o["op"] == "delete") + sum(len(o["ids"]) - 1 for o in ops if o["op"] == "merge")
+    total = len(_j(state, "ids", []))
+    big = removed >= 2 and removed * 2 > total
     if dry_run:
-        return {"status": "ok", "changed": True, "flags": flags, "text": text.name, "message": summary_text(got["summary"]["counts"])}
+        return dict(out, status="ok", changed=True, flags=[], message=summary_text(got["summary"]["counts"]),
+                    needs_confirm=big, removed=removed, total=total)
+    if big and not confirm:
+        return dict(out, status="confirm", removed=removed, total=total,
+                    message="This removes {:d} of {:d} captions".format(removed, total))
     try:
-        res = cea.apply_ops(scene, ops)
+        res = cea.apply_ops(scene, ops, keys)
     except Exception as ex:  # pylint: disable=broad-exception-caught
-        return {"status": "error", "changed": True, "text": text.name, "message":
-                "Edit Captions stopped part-way ({!s}): it is one undo step, press Ctrl+Z to get the edit back".format(ex)}
+        return dict(out, status="error", changed=True, message=
+                    "Edit Captions stopped part-way ({!s}): it is one undo step, press Ctrl+Z to get the edit back".format(ex))
+    if res.get("problems"):
+        return dict(out, status="flagged", flags=[{"line": (p["line"] or 0) + 1, "text": "", "message": p["message"],
+                                                    "reason": p["reason"]} for p in res["problems"]],
+                    message="Lines need fixing first: nothing was applied")
     refresh(text)
     msg = summary_text(res["done"])
-    if flags:
-        msg += "; {:s} flagged and left as it was".format(tops._plural(len(flags), "line"))      # pylint: disable=protected-access
     if res["skipped"]:
         msg += "; skipped: " + ", ".join(res["skipped"][:3])
-    return {"status": "ok", "changed": True, "flags": flags, "text": text.name, "message": "Captions: " + msg}
+    return dict(out, status="ok", changed=True, flags=[], message="Captions: " + msg)
+
+
+def _note_flags(text: Any, problems: list[dict]) -> None:
+    """Apply-time problems (no room, no clip) as tags on their lines, until the text changes."""
+    seen = tops._SEEN.setdefault(text.name, {})            # pylint: disable=protected-access
+    seen["apply_badges"] = (tops._hash(text.as_string()),   # pylint: disable=protected-access
+                            {int(p["line"]): [p["reason"]] for p in problems})
+    tops._redraw_text_editors()                             # pylint: disable=protected-access
 
 
 def line_frames(text: Any, state: dict) -> dict[int, int]:
@@ -281,6 +336,7 @@ class BFACW_OT_captions_insert_at_playhead(Operator):  # type: ignore[misc]
     bl_idname = "bfacw.captions_insert_at_playhead"
     bl_label = "Insert Caption at Playhead"
     bl_description = agent_line(__doc__)
+    bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
     def poll(cls, context):
@@ -305,9 +361,9 @@ class BFACW_OT_captions_insert_at_playhead(Operator):  # type: ignore[misc]
             self.report({'INFO'}, "The playhead is inside the caption on line {:d}: put the cursor where it should split and "
                         "press Enter".format(got["line"] + 1))
             return {'FINISHED'}
-        lines = body.splitlines()
+        lines = body.split("\n")
         lines.insert(got["at"], got["line"])
-        text.from_string("\n".join(lines) + "\n")
+        text.from_string("\n".join(lines))
         _cursor(text, got["at"], space)
         a, b = got["select"]
         try:
@@ -439,6 +495,7 @@ class BFACW_OT_transcript_add_as_caption(tops._TextOp, Operator):  # type: ignor
     bl_idname = "bfacw.transcript_add_as_caption"
     bl_label = "Add as Caption in Edit Captions"
     bl_description = agent_line(__doc__)
+    bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
     def poll(cls, context):
@@ -466,9 +523,9 @@ class BFACW_OT_transcript_add_as_caption(tops._TextOp, Operator):  # type: ignor
             return {'CANCELLED'}
         t = _line_time(text, state, line, scene)
         keys = cea.scope_keys(scene, tops.source_strips(scene, state["source"]))
-        if not cea.captions_of(scene, keys):
+        if keys and not cea.captions_of(scene, keys, False):
             keys = []
-        if not cea.captions_of(scene, keys):
+        if not cea.captions_of(scene, keys or None, False):
             self.report({'INFO'}, NO_CAPTIONS + ": Auto Captions makes them first")
             return {'CANCELLED'}
         # the transcript text loses what it had typed there, so it stops being flagged
@@ -484,15 +541,14 @@ class BFACW_OT_transcript_add_as_caption(tops._TextOp, Operator):  # type: ignor
         body = cap_text.as_string()
         info = ce.insert_edit(body, t)
         if info["kind"] == "inside":             # the line stands inside a caption: the new one follows that caption
-            end = ce.parse_line(body.splitlines()[info["line"]])["end"]
-            info = ce.insert_edit(body, end if end is not None else t + 0.1)
-        if info["kind"] == "inside":
-            info = {"at": info["line"] + 1, "line": ce.format_line(t, t + ce.DEFAULT_S, ce.PLACEHOLDER)}
+            end = ce.parse_line(body.split(chr(10))[info["line"]])["end"]
+            start = end if end is not None else t
+            info = {"at": info["line"] + 1, "line": ce.format_line(start, start + ce.DEFAULT_S, ce.PLACEHOLDER)}
         at = info["at"]
         row = info["line"].replace(ce.PLACEHOLDER, typed)
-        rows = body.splitlines()
+        rows = body.split(chr(10))
         rows.insert(at, row)
-        cap_text.from_string("\n".join(rows) + "\n")
+        cap_text.from_string(chr(10).join(rows))
         try:
             cap_text.cursor_set(at)
         except (AttributeError, TypeError, RuntimeError):
@@ -531,7 +587,16 @@ _KEYMAPS: list[tuple[Any, Any]] = []
 KEY = ("I", True, True)           # Ctrl+Shift+I
 
 
+@bpy.app.handlers.persistent
+def _on_depsgraph(*_args: Any) -> None:
+    """Something on the timeline may have changed: the timer looks at the captions once (not every half second)."""
+    _DIRTY["on"] = True
+
+
 def register() -> None:
+    handlers = bpy.app.handlers.depsgraph_update_post
+    if _on_depsgraph not in handlers:
+        handlers.append(_on_depsgraph)
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
         _REGISTERED.append(cls)
@@ -546,6 +611,9 @@ def register() -> None:
 
 
 def unregister() -> None:
+    handlers = bpy.app.handlers.depsgraph_update_post
+    while _on_depsgraph in handlers:
+        handlers.remove(_on_depsgraph)
     for km, kmi in _KEYMAPS:
         try:
             km.keymap_items.remove(kmi)

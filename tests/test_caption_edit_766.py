@@ -276,5 +276,230 @@ class TestInsertEdit(unittest.TestCase):
         self.assertEqual(out["ops"][0]["near"], "c2")
 
 
+# -- the review of #768 (cases and timings of its scripts) -------------------------------------------------
+
+BASE = [
+    {"id": "c1", "start": 1.0, "end": 2.0, "text": "Yeah."},
+    {"id": "c2", "start": 2.5, "end": 4.0, "text": "I went to the store"},
+    {"id": "c3", "start": 4.5, "end": 5.5, "text": "Yeah."},
+    {"id": "c4", "start": 6.0, "end": 8.0, "text": "and bought some milk"},
+    {"id": "c5", "start": 8.5, "end": 10.0, "text": "then I came home"},
+    {"id": "c6", "start": 10.5, "end": 12.0, "text": "then I came back"},
+]
+
+
+def _case(edit, caps=BASE, raw=False):
+    body, ids = ce.make_document(caps)
+    lines = body.split("\n")[:-1]
+    new = edit(body) if raw else "\n".join(edit(list(lines))) + "\n"
+    return ce.diff(body, ids, new)
+
+
+def _ops(out):
+    return [(o["op"], o.get("id") or tuple(o.get("ids", ()))) for o in out["ops"]]
+
+
+class TestDuplicatesAndOrder(unittest.TestCase):
+
+    def test_the_second_of_two_equal_lines_edited_is_that_line(self):
+        self.assertEqual(_ops(_case(lambda l: l[:2] + [l[2].replace("Yeah.", "Yes.")] + l[3:])), [("retext", "c3")])
+        self.assertEqual(_ops(_case(lambda l: [l[0].replace("Yeah.", "Yes.")] + l[1:])), [("retext", "c1")])
+
+    def test_deleting_one_of_two_equal_lines(self):
+        self.assertEqual(_ops(_case(lambda l: l[:2] + l[3:])), [("delete", "c3")])
+        self.assertEqual(_ops(_case(lambda l: l[1:])), [("delete", "c1")])
+
+    def test_a_line_edited_with_a_new_line_above_it(self):
+        out = _case(lambda l: l[:3] + ["new words here"] + [l[3].replace("milk", "bread")] + l[4:])
+        self.assertEqual(sorted(o["op"] for o in out["ops"]), ["insert", "retext"])
+        self.assertEqual([o["id"] for o in out["ops"] if o["op"] == "retext"], ["c4"])
+
+    def test_deleting_the_line_that_looks_like_its_neighbour(self):
+        self.assertEqual(_ops(_case(lambda l: l[:4] + l[5:])), [("delete", "c5")])
+        self.assertEqual(_ops(_case(lambda l: l[:5])), [("delete", "c6")])
+
+    def test_a_pure_retime_of_a_few_lines(self):
+        out = _case(lambda l: ["[0:01.4 - 0:02.4] Yeah.", "[0:02.9 - 0:04.4] I went to the store"] + l[2:])
+        self.assertEqual(_ops(out), [("retime", "c1"), ("retime", "c2")])
+
+
+class TestMarksAndTypos(unittest.TestCase):
+
+    def test_a_bracket_that_is_not_a_time_is_text(self):
+        out = _case(lambda l: l[:1] + ["[Music]"] + l[1:])
+        self.assertEqual([(o["op"], o["text"]) for o in out["ops"]], [("insert", "[Music]")])
+        self.assertEqual(out["flags"], [])
+
+    def test_an_inner_bracket_is_a_joined_mark_only_as_a_full_time_range(self):
+        base = [{"id": "c1", "start": 1.0, "end": 2.0, "text": "Chapter [1] Yeah."}, {"id": "c2", "start": 3, "end": 4, "text": "some [2] milk"}]
+        out = _case(lambda l: [l[0].replace("Yeah.", "Yes."), l[1]], caps=base)
+        self.assertEqual([(o["op"], o["text"]) for o in out["ops"]], [("retext", "Chapter [1] Yes.")])
+        out = _case(lambda l: l, caps=base)
+        self.assertEqual(out["ops"], [])
+
+    def test_a_line_that_lost_its_bracket_or_got_text_before_it_is_flagged_not_turned_into_text(self):
+        out = _case(lambda l: l[:3] + [l[3][1:]] + l[4:])
+        self.assertEqual([f["reason"] for f in out["flags"]], ["bad_time"])
+        out = _case(lambda l: l[:3] + ["oops " + l[3]] + l[4:])
+        self.assertEqual([f["reason"] for f in out["flags"]], ["bad_time"])
+
+    def test_enter_right_after_the_time_mark_is_no_operation(self):
+        for first in ("[0:06.0 - 0:08.0] ", "[0:06.0 - 0:08.0]"):
+            out = _case(lambda l: l[:3] + [first, "and bought some milk"] + l[4:])
+            self.assertEqual((out["ops"], out["flags"]), ([], []), first)
+
+    def test_texts_that_would_split_a_line_round_trip(self):
+        for text in ("a\r\nb", "a\u2028b", "x\x85y", "p \u21b5 q", "tab\x0bz"):
+            caps = [{"id": "c1", "start": 1, "end": 2, "text": text}, {"id": "c2", "start": 3, "end": 4, "text": "z"}]
+            body, ids = ce.make_document(caps)
+            self.assertEqual(len(ce.lines_of(body)), 2, repr(text))
+            out = ce.diff(body, ids, body)
+            self.assertEqual((out["ops"], out["flags"]), ([], []), repr(text))
+
+    def test_lines_are_split_at_newline_only(self):
+        self.assertEqual([n for n, _t in ce.lines_of("a\u2028b\nc\rd\n")], [0, 1])
+
+    def test_typing_before_the_mark_is_flagged_not_applied_as_text(self):
+        out = _case(lambda l: ["there " + l[0]] + l[1:])
+        self.assertEqual([f["reason"] for f in out["flags"]], ["bad_time"])
+
+
+class TestNoGuessing(unittest.TestCase):
+
+    def test_a_typo_in_a_time_of_a_line_that_absorbed_another_is_flagged_and_the_delete_is_listed_with_it(self):
+        out = _case(lambda l: [l[0], "[0:02.5 - 0:0x] I went to the store and bought some milk", l[2]] + l[4:])
+        self.assertEqual([f["reason"] for f in out["flags"]], ["bad_time"])          # the caller applies nothing at all
+
+    def test_an_overlap_caused_by_an_absorbed_line_is_flagged(self):
+        out = _case(lambda l: [l[0], "[0:02.5 - 0:06.5] I went to the store yeah", l[3]] + l[4:])
+        self.assertEqual([f["reason"] for f in out["flags"]], ["overlap"])
+
+    def test_a_block_too_big_to_pair_is_paired_in_order_and_flagged(self):
+        caps = [{"id": "c%d" % i, "start": i * 2.0, "end": i * 2.0 + 1.5, "text": "line number %d here" % i} for i in range(80)]
+        out = _case(lambda l: ["[%s - %s] totally different %d" % (ce.format_time(i * 2.0), ce.format_time(i * 2.0 + 1.5), i)
+                               for i in range(70)], caps=caps)
+        self.assertIn("many_changes", [f["reason"] for f in out["flags"]])
+
+
+def _long(n, seed=1):
+    import random
+    rnd = random.Random(seed)
+    words = "the a we to and of in it you that is was for on are with as I his they be at one have this from".split()
+    return [{"id": "c%d" % i, "start": i * 2.0, "end": i * 2.0 + 1.5, "text": " ".join(rnd.choice(words) for _ in range(7))}
+            for i in range(n)]
+
+
+class TestSpeed(unittest.TestCase):
+    """The diff runs on the timer: bounded by the number of line comparisons, not by wall time."""
+
+    def _count(self, fn):
+        ce.STATS["ratio"] = 0
+        out = fn()
+        return out, ce.STATS["ratio"]
+
+    def test_2000_lines_all_retimed_and_one_deleted(self):
+        caps = _long(2000)
+        body, ids = ce.make_document(caps)
+        new = "".join(ce.format_line(c["start"] + 0.5, c["end"] + 0.5, c["text"]) + "\n" for k, c in enumerate(caps) if k != 1000)
+        out, calls = self._count(lambda: ce.diff(body, ids, new))
+        kinds = {}
+        for o in out["ops"]:
+            kinds[o["op"]] = kinds.get(o["op"], 0) + 1
+        self.assertEqual(kinds, {"retime": 1999, "delete": 1})
+        self.assertEqual(out["flags"], [])
+        self.assertLess(calls, 100)
+
+    def test_2000_lines_with_20_scattered_edits(self):
+        caps = _long(2000)
+        body, ids = ce.make_document(caps)
+        lines = body.split("\n")[:-1]
+        for k in range(50, 2000, 100):
+            lines[k] = lines[k] + " extra"
+        out, calls = self._count(lambda: ce.diff(body, ids, "\n".join(lines) + "\n"))
+        self.assertEqual([o["op"] for o in out["ops"]], ["retext"] * 20)
+        self.assertLess(calls, 400)
+
+    def test_a_paste_of_500_new_lines(self):
+        caps = _long(200)
+        body, ids = ce.make_document(caps)
+        lines = body.split("\n")[:-1]
+        pasted = ["[%s - %s] pasted line %d" % (ce.format_time(1000 + i), ce.format_time(1000.8 + i), i) for i in range(500)]
+        out, calls = self._count(lambda: ce.diff(body, ids, "\n".join(lines[:100] + pasted + lines[100:]) + "\n"))
+        self.assertEqual(sorted({o["op"] for o in out["ops"]}), ["insert"])
+        self.assertEqual(len(out["ops"]), 500)
+        self.assertLess(calls, 50)
+
+    def test_a_paste_of_500_lines_without_times(self):
+        caps = _long(50)
+        body, ids = ce.make_document(caps)
+        lines = body.split("\n")[:-1]
+        out, calls = self._count(lambda: ce.diff(body, ids, "\n".join(lines + ["pasted line %d" % i for i in range(500)]) + "\n"))
+        self.assertEqual(len([o for o in out["ops"] if o["op"] == "insert"]), 500)
+        self.assertLess(calls, 50)
+
+    def test_everything_replaced_is_bounded(self):
+        caps = _long(400)
+        body, ids = ce.make_document(caps)
+        new = "".join("[%s - %s] something else %d\n" % (ce.format_time(i * 2.0), ce.format_time(i * 2.0 + 1.5), i) for i in range(400))
+        out, calls = self._count(lambda: ce.diff(body, ids, new))
+        self.assertLess(calls, 5000)
+        self.assertIn("many_changes", [f["reason"] for f in out["flags"]])
+
+
+class TestPlanMoves(unittest.TestCase):
+
+    def _check(self, moves, static, steps):
+        """Replays *steps* and asserts no strip is ever over another on its channel."""
+        cur = {str(m["id"]): (m["channel"], m["old"]) for m in moves}
+        fixed = [(ch, (a, b)) for ch, spans in static.items() for a, b, _n in spans]
+
+        def clash(name, ch, span):
+            others = [v for k, v in cur.items() if k != name] + [(c, sp) for c, sp in fixed]
+            return any(c == ch and sp[0] < span[1] and span[0] < sp[1] for c, sp in others)
+        new = {str(m["id"]): m["new"] for m in moves}
+        home = {str(m["id"]): m["channel"] for m in moves}
+        for kind, name in steps:
+            if kind == "lift":
+                cur[name] = (99, cur[name][1])
+            elif kind == "move":
+                self.assertFalse(clash(name, cur[name][0], new[name]), "moved over another strip: " + name)
+                cur[name] = (cur[name][0], new[name])
+            else:
+                self.assertFalse(clash(name, home[name], new[name]), "settled over another strip: " + name)
+                cur[name] = (home[name], new[name])
+        self.assertEqual({k: v[1] for k, v in cur.items()}, new)
+        self.assertEqual({k: v[0] for k, v in cur.items()}, home)
+
+    def test_a_run_shifted_earlier_by_more_than_the_gap(self):
+        moves = [{"id": "m%d" % i, "channel": 3, "old": (100 + i * 40, 130 + i * 40), "new": (100 + i * 40 - 80, 130 + i * 40 - 80)}
+                 for i in range(6)]
+        out = ce.plan_moves(moves, {3: [(0, 10, "x")]})
+        self.assertEqual(out["clashes"], [])
+        self._check(moves, {3: [(0, 10, "x")]}, out["steps"])
+        self.assertFalse([k for k, _n in out["steps"] if k == "lift"])
+
+    def test_a_run_shifted_later(self):
+        moves = [{"id": "m%d" % i, "channel": 3, "old": (100 + i * 40, 130 + i * 40), "new": (100 + i * 40 + 90, 130 + i * 40 + 90)}
+                 for i in range(6)]
+        out = ce.plan_moves(moves, {})
+        self._check(moves, {}, out["steps"])
+
+    def test_a_swap_steps_one_aside_and_back(self):
+        moves = [{"id": "a", "channel": 3, "old": (10, 30), "new": (40, 60)}, {"id": "b", "channel": 3, "old": (40, 60), "new": (10, 30)}]
+        out = ce.plan_moves(moves, {})
+        self.assertEqual([k for k, _n in out["steps"]].count("lift"), 1)
+        self._check(moves, {}, out["steps"])
+
+    def test_a_clash_with_a_foreign_strip_is_found_before_anything_moves(self):
+        moves = [{"id": "a", "channel": 3, "old": (10, 30), "new": (40, 60)}]
+        out = ce.plan_moves(moves, {3: [(50, 80, "title")]})
+        self.assertEqual(out["clashes"], [("a", "title")])
+        self.assertEqual(out["steps"], [])
+
+    def test_the_other_channels_are_not_in_the_way(self):
+        moves = [{"id": "a", "channel": 3, "old": (10, 30), "new": (40, 60)}]
+        self.assertEqual(ce.plan_moves(moves, {4: [(50, 80, "title")]})["clashes"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

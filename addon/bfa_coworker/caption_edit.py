@@ -10,24 +10,28 @@ was edited.  No ``bpy``: the Blender side (``caption_edit_apply``, ``caption_edi
 **The document**: one caption per line, ``[0:10.4 - 0:12.1] edit the transcript through`` (times from the scene's start,
 ``m:ss.s``, ``h:mm:ss.s`` from an hour on).  A line break *inside* a caption is the mark :data:`BREAK` (``↵``, U+21B5): it
 is not on a keyboard, so it is never typed by accident, and it is plain text, so it survives copy and paste.  A new line
-in the document is a new caption (Enter in the middle of a line splits it).
+in the document is a new caption (Enter in the middle of a line splits it; Enter right after the time mark moves the text
+to the next line and changes nothing).  Lines are split at ``\\n`` only; the characters a caption holds that would split a
+line (``\\r``, U+2028, U+0085 ...) and the ``↵`` itself are printed as spaces, so a document always reads back as it was.
 
 **Line identity**: when the document is made, the caption each line shows is stored by line number (``ids``) with the
-document as it was (``base``).  :func:`diff` lines the edited text up with the base by a sequence diff on
-``(start, end, text)``, so a line inserted above does not give every other line a new identity; what is left over is paired
-by position (same number of lines) or by how alike the lines are; a line of the base that became two adjacent lines whose
-texts add up to it is a split, the reverse is a merge.
+document as it was (``base``).  :func:`diff` lines the edited text up with the base by a sequence diff on the words of each
+line (times ignored, so a pure retime of many lines is one cheap pass); what is left over is looked at block by block, only
+in blocks of at most :data:`BLOCK` lines on each side: a line of the base that became two adjacent lines whose texts add up to
+it is a split, the reverse is a merge, the rest is paired by position (same number of lines) or by how alike the lines are.
+A bigger block is paired in time order without comparing and flagged ``many_changes``.
 
 **Operations** (what :func:`diff` returns, in seconds): ``retext``, ``retime``, ``insert``, ``split``, ``merge``,
-``delete``; and flags (``bad_time``, ``end_before_start``, ``overlap``, ``no_room``, ``unknown``): a flagged line applies
-nothing, the rest does.
+``delete``; and flags (``bad_time``, ``end_before_start``, ``overlap``, ``no_room``, ``many_changes``): Apply is all or
+nothing, so a flag stops the whole Apply and the document stays as typed.
 """
 
 from __future__ import annotations
 
-__all__ = ("BREAK", "FLAG_TEXT", "diff", "format_line", "format_time", "insert_edit", "lines_of", "make_document",
-           "parse_line", "parse_time", "split_words", "word_offsets")
+__all__ = ("BREAK", "FLAG_TEXT", "STATS", "diff", "format_line", "format_time", "insert_edit", "lines_of", "make_document",
+           "parse_line", "parse_time", "plan_moves", "printable", "split_words", "word_offsets")
 
+import bisect
 import difflib
 import re
 from typing import Any, Sequence
@@ -36,17 +40,27 @@ BREAK = "↵"                    # ↵
 PLACEHOLDER = "New caption"
 DEFAULT_S = 2.0                     # a caption made by Insert Caption at Playhead lasts this long (or up to the next one)
 MIN_S = 0.3                         # a gap smaller than this has no room for a caption
+BLOCK = 30                          # the most unmatched lines on each side that are looked at for splits, joins and likeness
+SIMILARITY_CELLS = 1200             # the most pairs of lines compared in one block
+STATS = {"ratio": 0}                # how many line comparisons were made (the tests bound it)
+_SEPARATORS = "\r\x0b\x0c\x1c\x1d\x1e\x85  "      # what str.splitlines() would split a line at
 
 FLAG_TEXT = {
-    "bad_time": "the time can't be read: write it as [0:10.4 - 0:12.1]",
+    "bad_time": "the time can't be read: write it as [0:10.4 - 0:12.1] at the start of the line",
     "end_before_start": "the end is before the start",
     "overlap": "it overlaps the caption next to it",
     "no_room": "there is no room for a caption between its neighbours: give it a time",
+    "no_strip_room": "another strip is on this channel there",
+    "many_changes": "many lines changed at once: check them (nothing was paired by guessing)",
+    "no_clip": "no clip plays here: the caption would belong to nothing",
+    "stale": "the captions changed on the timeline since this text was made",
     "unknown": "this line can't be matched to a caption",
 }
 
 _MARK = re.compile(r"^\s*\[([^\]]*)\]\s?(.*)$")
-_INNER_MARK = re.compile(r"\[\s*(\d[\d:.,]*)\s*(?:(?:-+>?|–|—|→)\s*(\d[\d:.,]*)\s*)?\]")
+_RANGE = r"(\d[\d:.,]*)\s*(?:-+>?|–|—|→)\s*(\d[\d:.,]*)"
+_INNER_MARK = re.compile(r"\[\s*" + _RANGE + r"\s*\]")             # only a full time range joins two lines
+_STRAY = re.compile(r"^\s*" + _RANGE + r"\s*\]")                   # a time mark that lost its [
 _SEP = re.compile(r"\s*(?:-+>?|–|—|→)\s*")
 _HMS = re.compile(r"^(?:(\d+):)?(\d{1,3}):(\d{1,2})(?:[.,](\d+))?$")
 _SECONDS = re.compile(r"^\d+(?:[.,]\d+)?$")
@@ -85,19 +99,32 @@ def _clean(text: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def printable(text: str) -> str:
+    """*text* as a document line shows it: line breaks are the mark, and the characters that would split the line (and
+    the mark itself) are spaces, so the line reads back as it is."""
+    text = str(text)
+    for ch in _SEPARATORS:
+        text = text.replace(ch, " ")
+    text = text.replace(BREAK, " ")
+    return (" " + BREAK + " ").join(text.split("\n"))
+
+
 def format_line(start: float, end: float, text: str) -> str:
-    return "[{:s} - {:s}] {:s}".format(format_time(start), format_time(end),
-                                       (" " + BREAK + " ").join(p for p in str(text).split("\n")))
+    return "[{:s} - {:s}] {:s}".format(format_time(start), format_time(end), printable(text))
 
 
 def parse_line(raw: str) -> dict[str, Any]:
-    """``{"timed", "start", "end", "text", "bad", "joined"}`` for one document line.  *timed*: it has a ``[...]`` mark;
-    *start* / *end*: seconds or None (a mark with one time has no end); *bad*: the mark can't be read; *joined*: more
-    marks were found in the text (two lines were joined: the end is the last mark's)."""
-    out: dict[str, Any] = {"timed": False, "start": None, "end": None, "text": "", "bad": False, "joined": False}
+    """``{"timed", "start", "end", "text", "bad", "joined", "stray"}`` for one document line.  *timed*: it starts with a
+    ``[...]`` mark that has a number in it (``[Music]`` is text); *start* / *end*: seconds or None (a mark with one time
+    has no end); *bad*: the mark can't be read; *joined*: a full ``[time - time]`` mark was found in the text (two lines
+    were joined: the end is the last mark's); *stray*: no mark at the start, but one where it was moved to or its ``[`` is
+    missing."""
+    out: dict[str, Any] = {"timed": False, "start": None, "end": None, "text": "", "bad": False, "joined": False,
+                           "stray": False}
     m = _MARK.match(raw)
-    if not m:
+    if not m or not re.search(r"\d", m.group(1)):
         out["text"] = _clean(raw)
+        out["stray"] = bool(_INNER_MARK.search(raw) or _STRAY.match(raw))
         return out
     out["timed"] = True
     mark, rest = m.group(1), m.group(2)
@@ -111,8 +138,7 @@ def parse_line(raw: str) -> dict[str, Any]:
     inner = list(_INNER_MARK.finditer(rest))
     if inner and not out["bad"]:
         out["joined"] = True
-        last = inner[-1]
-        end = parse_time(last.group(2) or "") if last.group(2) else None
+        end = parse_time(inner[-1].group(2))
         if end is not None:
             out["end"] = end
         rest = _INNER_MARK.sub(" ", rest)
@@ -121,8 +147,8 @@ def parse_line(raw: str) -> dict[str, Any]:
 
 
 def lines_of(body: str) -> list[tuple[int, str]]:
-    """``(line number, text)`` of every line that isn't blank."""
-    return [(n, ln) for n, ln in enumerate(str(body).splitlines()) if ln.strip()]
+    """``(line number, text)`` of every line that isn't blank; lines are split at ``\\n`` only."""
+    return [(n, ln.rstrip("\r")) for n, ln in enumerate(str(body).split("\n")) if ln.strip()]
 
 
 def make_document(captions: Sequence[dict]) -> tuple[str, list[str]]:
@@ -148,13 +174,28 @@ def _row(n: int, raw: str) -> dict[str, Any]:
     return p
 
 
-def _key(r: dict) -> tuple:
-    if r["bad"]:
-        return ("bad", r["raw"])
-    return (r["s10"], r["e10"], r["text"]) if r["timed"] else (None, None, r["text"])
+def _rows(body: str) -> list[dict[str, Any]]:
+    """The lines of *body* as rows.  Enter right after the time mark leaves a timed line with no words above the words:
+    the two are one line again (the text moved down, nothing changed)."""
+    rows = [_row(n, ln) for n, ln in lines_of(body)]
+    out: list[dict[str, Any]] = []
+    k = 0
+    while k < len(rows):
+        r = rows[k]
+        nxt = rows[k + 1] if k + 1 < len(rows) else None
+        if r["timed"] and not r["bad"] and not r["text"] and nxt is not None and not nxt["timed"] and nxt["text"] \
+                and not nxt["stray"]:
+            merged = dict(r, text=nxt["text"], words=nxt["words"], raw=r["raw"] + nxt["raw"])
+            out.append(merged)
+            k += 2
+            continue
+        out.append(r)
+        k += 1
+    return out
 
 
 def _ratio(a: Sequence[str], b: Sequence[str]) -> float:
+    STATS["ratio"] += 1
     if not a and not b:
         return 1.0
     return difflib.SequenceMatcher(None, list(a), list(b), autojunk=False).ratio()
@@ -179,16 +220,15 @@ def _runs(items: list[dict], k_max: int = 4):
 def _pair_dp(olds: list[dict], news: list[dict]) -> list[tuple[int, int]]:
     """Ordered pairs (index in olds, index in news) of the best total score; pairs under 0.5 are left out."""
     a, b = len(olds), len(news)
+    sc = [[_score(olds[i], news[j]) for j in range(b)] for i in range(a)]
     best = [[0.0] * (b + 1) for _ in range(a + 1)]
     for i in range(a - 1, -1, -1):
         for j in range(b - 1, -1, -1):
-            sc = _score(olds[i], news[j])
-            take = sc + best[i + 1][j + 1] if sc >= 0.5 else -1.0
+            take = sc[i][j] + best[i + 1][j + 1] if sc[i][j] >= 0.5 else -1.0
             best[i][j] = max(take, best[i + 1][j], best[i][j + 1])
     out, i, j = [], 0, 0
     while i < a and j < b:
-        sc = _score(olds[i], news[j])
-        if sc >= 0.5 and abs(best[i][j] - (sc + best[i + 1][j + 1])) < 1e-9:
+        if sc[i][j] >= 0.5 and abs(best[i][j] - (sc[i][j] + best[i + 1][j + 1])) < 1e-9:
             out.append((i, j))
             i, j = i + 1, j + 1
         elif best[i][j] == best[i + 1][j]:
@@ -203,113 +243,154 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
 
     ``{"ops": [...], "flags": [{"line", "reason", "message"}], "badges": {line: [kinds]}, "changed": bool}``; lines are
     0-based document lines; times are seconds."""
-    old_rows = [_row(n, ln) for n, ln in lines_of(base)]
+    old_rows = _rows(base)
     if len(old_rows) != len(ids):
         raise ValueError("the document and its captions are out of step")
     for r, i in zip(old_rows, ids):
         r["id"] = str(i)
     lane_of = {str(i): (lanes[k] if lanes else "") for k, i in enumerate(ids)}
-    new_rows = [_row(n, ln) for n, ln in lines_of(body)]
+    new_rows = _rows(body)
 
     pairs: dict[int, int] = {}                  # new index -> old index
     splits: list[tuple[int, list[int]]] = []    # (old index, new indexes)
     merges: list[tuple[list[int], int]] = []    # (old indexes, new index)
     used_o: set[int] = set()
     used_n: set[int] = set()
+    many: list[int] = []                        # first new line of each block that was paired without comparing
 
-    sm = difflib.SequenceMatcher(None, [_key(r) for r in old_rows], [_key(r) for r in new_rows], autojunk=False)
+    # 1. lines that are the same, time and words; then, inside each stretch between them, the words of each line in
+    # order with the times ignored: a pure retime of many lines is that one pass
+    def keys(rows: list[dict], lo: int, hi: int, timed: bool) -> list:
+        return [(r["s10"], r["e10"], r["text"]) if timed else r["text"] for r in rows[lo:hi]]
+
     blocks: list[tuple[list[int], list[int]]] = []
+    sm = difflib.SequenceMatcher(None, keys(old_rows, 0, len(old_rows), True), keys(new_rows, 0, len(new_rows), True),
+                                 autojunk=False)
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == "equal":
             for k in range(i2 - i1):
                 pairs[j1 + k] = i1 + k
                 used_o.add(i1 + k)
                 used_n.add(j1 + k)
-        else:
+        elif i1 == i2 or j1 == j2:
             blocks.append((list(range(i1, i2)), list(range(j1, j2))))
+        else:
+            inner = difflib.SequenceMatcher(None, keys(old_rows, i1, i2, False), keys(new_rows, j1, j2, False),
+                                            autojunk=False)
+            for tag2, a1, a2, b1, b2 in inner.get_opcodes():
+                if tag2 == "equal":
+                    for k in range(a2 - a1):
+                        pairs[j1 + b1 + k] = i1 + a1 + k
+                        used_o.add(i1 + a1 + k)
+                        used_n.add(j1 + b1 + k)
+                else:
+                    blocks.append((list(range(i1 + a1, i1 + a2)), list(range(j1 + b1, j1 + b2))))
 
+    # 2. what is left, block by block (small blocks only)
     for o_idx, n_idx in blocks:
-        free_o = lambda: [i for i in o_idx if i not in used_o]       # noqa: E731
-        free_n = lambda: [j for j in n_idx if j not in used_n]       # noqa: E731
-        # splits: an old line that became two to four adjacent new lines whose texts add up to it
-        for i in list(o_idx):
-            if i in used_o:
-                continue
-            fn = free_n()
-            best = None
-            for s, k in _runs([new_rows[j] for j in fn]):
-                run = fn[s:s + k]
-                if run != list(range(run[0], run[0] + k)):
+        if not o_idx or not n_idx:
+            continue                            # lines only deleted, or only new: nothing to pair
+        small = len(o_idx) <= BLOCK and len(n_idx) <= BLOCK
+        if small:
+            free_o = [i for i in o_idx]
+            free_n = [j for j in n_idx]
+            for i in o_idx:                     # splits: an old line that became 2 to 4 adjacent new lines
+                if i in used_o:
                     continue
-                joined = [w for j in run for w in new_rows[j]["words"]]
-                r_all = _ratio(old_rows[i]["words"], joined)
-                r_one = _ratio(old_rows[i]["words"], new_rows[run[0]]["words"])
-                o = old_rows[i]
-                head = new_rows[run[0]]
-                inside = all(not new_rows[j]["timed"] or (new_rows[j]["s10"] is not None and o["s10"] <= new_rows[j]["s10"] and (new_rows[j]["e10"] is None
-                                                                                             or new_rows[j]["e10"] <= o["e10"]))
-                             for j in run)
-                if head["timed"] and head["s10"] != o["s10"]:
-                    inside = False
-                margin = 0.03 if all(not new_rows[j]["timed"] for j in run[1:]) else 0.15      # Enter made the others: no time of their own
-                if inside and r_all >= 0.8 and r_all - r_one >= margin and (best is None or r_all > best[0]):
-                    best = (r_all, run)
-            if best:
-                splits.append((i, best[1]))
-                used_o.add(i)
-                used_n.update(best[1])
-        # merges: several adjacent old lines that became one new line
-        for j in list(n_idx):
-            if j in used_n:
-                continue
-            fo = free_o()
-            best = None
-            for s, k in _runs([old_rows[i] for i in fo]):
-                run = fo[s:s + k]
-                if run != list(range(run[0], run[0] + k)):
-                    continue
-                joined = [w for i in run for w in old_rows[i]["words"]]
-                r_all = _ratio(joined, new_rows[j]["words"])
-                r_one = max(_ratio(old_rows[i]["words"], new_rows[j]["words"]) for i in run)
-                n = new_rows[j]
-                fits = (not n["timed"] or n["s10"] == old_rows[run[0]]["s10"] or n["e10"] == old_rows[run[-1]]["e10"])
-                if fits and r_all >= 0.8 and r_all - r_one >= 0.05 and (best is None or r_all > best[0]):
-                    best = (r_all, run)
-            if best:
-                merges.append((best[1], j))
-                used_o.update(best[1])
-                used_n.add(j)
-        fo, fn = free_o(), free_n()
-        if fo and fn:
-            if len(fo) == len(fn):
-                for i, j in zip(fo, fn):
-                    pairs[j] = i
+                fn = [j for j in n_idx if j not in used_n]
+                best = None
+                for s0, k in _runs([new_rows[j] for j in fn]):
+                    run = fn[s0:s0 + k]
+                    if run != list(range(run[0], run[0] + k)) or any(not new_rows[j]["text"] for j in run):
+                        continue
+                    o = old_rows[i]
+                    head = new_rows[run[0]]
+                    inside = all(not new_rows[j]["timed"] or (new_rows[j]["s10"] is not None and o["s10"] <= new_rows[j]["s10"]
+                                                              and (new_rows[j]["e10"] is None or new_rows[j]["e10"] <= o["e10"]))
+                                 for j in run)
+                    if head["timed"] and head["s10"] != o["s10"]:
+                        inside = False
+                    if not inside:
+                        continue
+                    joined = [w for j in run for w in new_rows[j]["words"]]
+                    r_all = _ratio(o["words"], joined)
+                    if r_all < 0.8:
+                        continue
+                    r_one = _ratio(o["words"], head["words"])
+                    margin = 0.03 if all(not new_rows[j]["timed"] for j in run[1:]) else 0.15    # Enter made the others
+                    if r_all - r_one >= margin and (best is None or r_all > best[0]):
+                        best = (r_all, run)
+                if best:
+                    splits.append((i, best[1]))
                     used_o.add(i)
+                    used_n.update(best[1])
+            for j in n_idx:                     # merges: several adjacent old lines that became one new line
+                if j in used_n:
+                    continue
+                fo = [i for i in o_idx if i not in used_o]
+                best = None
+                for s0, k in _runs([old_rows[i] for i in fo]):
+                    run = fo[s0:s0 + k]
+                    if run != list(range(run[0], run[0] + k)):
+                        continue
+                    n = new_rows[j]
+                    if not (not n["timed"] or n["s10"] == old_rows[run[0]]["s10"] or n["e10"] == old_rows[run[-1]]["e10"]):
+                        continue
+                    joined = [w for i in run for w in old_rows[i]["words"]]
+                    r_all = _ratio(joined, n["words"])
+                    if r_all < 0.8:
+                        continue
+                    r_one = max(_ratio(old_rows[i]["words"], n["words"]) for i in run)
+                    if r_all - r_one >= 0.05 and (best is None or r_all > best[0]):
+                        best = (r_all, run)
+                if best:
+                    merges.append((best[1], j))
+                    used_o.update(best[1])
                     used_n.add(j)
-            else:
-                for a, b in _pair_dp([old_rows[i] for i in fo], [new_rows[j] for j in fn]):
-                    pairs[fn[b]] = fo[a]
-                    used_o.add(fo[a])
-                    used_n.add(fn[b])
-    # lines moved to another place in the document: alike enough, and not taken
-    cand = sorted(((_score(old_rows[i], new_rows[j]), i, j) for i in range(len(old_rows)) if i not in used_o
-                   for j in range(len(new_rows)) if j not in used_n and new_rows[j]["text"]), reverse=True)
-    for sc, i, j in cand:
-        if sc >= 0.75 and i not in used_o and j not in used_n:
-            pairs[j] = i
-            used_o.add(i)
-            used_n.add(j)
+            del free_o, free_n
+        fo = [i for i in o_idx if i not in used_o]
+        fn = [j for j in n_idx if j not in used_n]
+        if not fo or not fn:
+            continue
+        if len(fo) == len(fn):
+            for i, j in zip(fo, fn):
+                pairs[j] = i
+                used_o.add(i)
+                used_n.add(j)
+            if not small:
+                many.append(fn[0])
+        elif len(fo) * len(fn) <= SIMILARITY_CELLS:
+            for a, b in _pair_dp([old_rows[i] for i in fo], [new_rows[j] for j in fn]):
+                pairs[fn[b]] = fo[a]
+                used_o.add(fo[a])
+                used_n.add(fn[b])
+        else:                                   # too many to compare: in time order, and say so
+            for i, j in zip(fo, fn):
+                pairs[j] = i
+                used_o.add(i)
+                used_n.add(j)
+            many.append(fn[0])
+    # 3. lines moved to another place in the document: alike enough, and not taken (small leftovers only)
+    left_o = [i for i in range(len(old_rows)) if i not in used_o]
+    left_n = [j for j in range(len(new_rows)) if j not in used_n and new_rows[j]["text"]]
+    if left_o and left_n and len(left_o) * len(left_n) <= SIMILARITY_CELLS:
+        cand = sorted(((_score(old_rows[i], new_rows[j]), i, j) for i in left_o for j in left_n), reverse=True)
+        for sc, i, j in cand:
+            if sc >= 0.75 and i not in used_o and j not in used_n:
+                pairs[j] = i
+                used_o.add(i)
+                used_n.add(j)
 
     # -- operations and what each new line shows
-    ops: dict[int, dict] = {}            # by the first new line of the claim
+    ops: dict[Any, dict] = {}
     badges: dict[int, list[str]] = {}
     flags: list[dict] = []
     eff: dict[int, list] = {}            # new index -> [start10, end10, lane, changed]
-    owner: dict[int, int] = {}           # new index -> key of its op
-    flagged: set[int] = set()            # keys of ops (new indexes) that apply nothing
+    owner: dict[Any, int] = {}           # key of an op -> new index it belongs to
+    flagged: set[int] = set()            # new indexes whose op applies nothing
 
-    def flag(j: int, reason: str, key: int) -> None:
-        flagged.add(key)
+    def flag(j: int, reason: str, key: int | None = None) -> None:
+        flagged.add(j if key is None else key)
         flags.append({"line": new_rows[j]["line"], "reason": reason, "message": FLAG_TEXT[reason]})
         badges.setdefault(new_rows[j]["line"], []).append(reason)
 
@@ -326,6 +407,12 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
     def secs(v: int | None) -> float | None:
         return None if v is None else v / 10.0
 
+    for j in many:
+        flag(j, "many_changes")
+    for j, r in enumerate(new_rows):
+        if r["stray"] and r["text"]:
+            flag(j, "bad_time")
+
     for j, i in sorted(pairs.items()):
         o, n = old_rows[i], new_rows[j]
         owner[j] = j
@@ -333,10 +420,14 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
         if not n["text"] and not n["bad"]:
             ops[j] = {"op": "delete", "id": o["id"], "line": n["line"]}
             continue
+        if not n["timed"]:                       # it had a time and lost it: never silently turned into text
+            if j not in flagged:
+                flag(j, "bad_time")
+            continue
         if bad_time(j, j):
             continue
-        sd = n["timed"] and n["s10"] != o["s10"]
-        ed = n["timed"] and n["e10"] is not None and n["e10"] != o["e10"]
+        sd = n["s10"] != o["s10"]
+        ed = n["e10"] is not None and n["e10"] != o["e10"]
         es, ee = (n["s10"] if sd else o["s10"]), (n["e10"] if ed else o["e10"])
         if es is not None and ee is not None and ee <= es:
             flag(j, "end_before_start", j)
@@ -347,9 +438,9 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
             badges.setdefault(n["line"], []).append("edited")
             changed = True
         if sd or ed:
-            ops[-j - 1] = {"op": "retime", "id": o["id"], "start": secs(n["s10"]) if sd else None,
-                           "end": secs(n["e10"]) if ed else None, "line": n["line"]}
-            owner[-j - 1] = j
+            ops[("t", j)] = {"op": "retime", "id": o["id"], "start": secs(n["s10"]) if sd else None,
+                             "end": secs(n["e10"]) if ed else None, "line": n["line"]}
+            owner[("t", j)] = j
             badges.setdefault(n["line"], []).append("time")
             changed = True
         eff[j] = [es, ee, lane, changed]
@@ -386,15 +477,14 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
                   lane_of[first["id"]], True]
 
     # unpaired new lines: new captions
-    inserts = [j for j in range(len(new_rows)) if j not in used_n and new_rows[j]["text"]]
+    inserts = [j for j in range(len(new_rows)) if j not in used_n and new_rows[j]["text"] and not new_rows[j]["stray"]]
+    insert_set = set(inserts)
     near_of: dict[int, str | None] = {}
     prev_id = None
-    ordered_ids = {}
     for j in range(len(new_rows)):
         if j in pairs:
             prev_id = old_rows[pairs[j]]["id"]
         near_of[j] = prev_id
-        ordered_ids[j] = prev_id
     groups: list[list[int]] = []
     for j in inserts:
         r = new_rows[j]
@@ -402,18 +492,22 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
         if r["timed"] and bad_time(j, j):
             continue
         if r["timed"]:
-            end = r["e10"] if r["e10"] is not None else None
-            eff[j] = [r["s10"], end, "", True]
+            eff[j] = [r["s10"], r["e10"], "", True]
             continue
-        if groups and groups[-1][-1] == j - 1 and j - 1 in inserts and not new_rows[j - 1]["timed"]:
+        if groups and groups[-1][-1] == j - 1 and (j - 1) in insert_set and not new_rows[j - 1]["timed"]:
             groups[-1].append(j)
         else:
             groups.append([j])
     for g in groups:
-        before = [eff[k] for k in range(g[0] - 1, -1, -1) if k in eff and eff[k][1] is not None and k not in g]
-        after = [eff[k] for k in range(g[-1] + 1, len(new_rows)) if k in eff and k not in g]
-        p = before[0][1] if before else None
-        q = after[0][0] if after else None
+        p = q = None
+        for k in range(g[0] - 1, -1, -1):
+            if k in eff and eff[k][1] is not None:
+                p = eff[k][1]
+                break
+        for k in range(g[-1] + 1, len(new_rows)):
+            if k in eff and eff[k][0] is not None:
+                q = eff[k][0]
+                break
         count = len(g)
         if p is not None and q is not None:
             avail = (q - p) / 10.0
@@ -438,42 +532,49 @@ def diff(base: str, ids: Sequence[str], body: str, lanes: Sequence[str] | None =
         else:
             starts = [k * DEFAULT_S for k in range(count)]
             ends = [s + DEFAULT_S for s in starts]
-        for j, s, e in zip(g, starts, ends):
-            eff[j] = [_tenths(s), _tenths(e), "", True]
-            new_rows[j]["gap"] = (s, e)
+        for j, s0, e0 in zip(g, starts, ends):
+            eff[j] = [_tenths(s0), _tenths(e0), "", True]
+            new_rows[j]["gap"] = (s0, e0)
     for j in inserts:
         r = new_rows[j]
         if j not in eff or j in flagged:
             continue
-        s, e = r.get("gap") or (secs(r["s10"]), secs(r["e10"]))
-        if e is None:                       # a start only: up to the next caption, or the default length
-            nxt = [eff[k][0] for k in range(j + 1, len(new_rows)) if k in eff and eff[k][0] is not None and eff[k][0] > r["s10"]]
-            e = min(secs(nxt[0]), s + DEFAULT_S) if nxt else s + DEFAULT_S
-            eff[j][1] = _tenths(e)
-        lane_near = lane_of.get(near_of[j] or "", "")
-        eff[j][2] = lane_near
-        ops[j] = {"op": "insert", "near": near_of[j], "start": s, "end": e, "text": r["text"], "line": r["line"]}
+        s0, e0 = r.get("gap") or (secs(r["s10"]), secs(r["e10"]))
+        if e0 is None:                       # a start only: up to the next caption, or the default length
+            nxt = None
+            for k in range(j + 1, len(new_rows)):
+                if k in eff and eff[k][0] is not None and eff[k][0] > r["s10"]:
+                    nxt = eff[k][0]
+                    break
+            e0 = min(secs(nxt), s0 + DEFAULT_S) if nxt is not None else s0 + DEFAULT_S
+            eff[j][1] = _tenths(e0)
+        eff[j][2] = lane_of.get(near_of[j] or "", "")
+        ops[j] = {"op": "insert", "near": near_of[j], "start": s0, "end": e0, "text": r["text"], "line": r["line"]}
         badges.setdefault(r["line"], []).append("new")
 
     # unpaired old lines: deleted
     for i, o in enumerate(old_rows):
         if i not in used_o:
-            ops[-10_000 - i] = {"op": "delete", "id": o["id"], "line": None}
+            ops[("d", i)] = {"op": "delete", "id": o["id"], "line": None}
 
     # overlaps between lines that changed, in the same lane
     timed = sorted(((v[0], v[1], v[2], v[3], j) for j, v in eff.items() if v[0] is not None and v[1] is not None))
     for a, b in zip(timed, timed[1:]):
         if a[2] == b[2] and b[0] < a[1] and (a[3] or b[3]):
             for item in (a, b):
-                if item[3] and owner.get(item[4]) not in flagged:
-                    flag(item[4], "overlap", owner.get(item[4], item[4]))
+                if item[3] and item[4] not in flagged:
+                    flag(item[4], "overlap", item[4])
 
-    final = [op for key, op in sorted(ops.items()) if owner.get(key, key) not in flagged or op["op"] == "delete"
-             and key < -9_999]
-    # a flagged paired line keeps its caption: no delete came for it (it is paired), nothing to add
+    final = [op for key, op in sorted(ops.items(), key=lambda kv: _sort_key(kv[0], kv[1]))
+             if owner.get(key, -1) not in flagged]
     return {"ops": final, "flags": sorted(flags, key=lambda f: f["line"]),
             "badges": {k: list(dict.fromkeys(v)) for k, v in badges.items()},
             "changed": bool(final)}
+
+
+def _sort_key(key: Any, op: dict) -> tuple:
+    line = op.get("line")
+    return (1, 0) if line is None else (0, line)
 
 
 # -- Insert Caption at Playhead ------------------------------------------------------------------
@@ -482,7 +583,7 @@ def insert_edit(body: str, playhead: float) -> dict[str, Any]:
     """Where and what Insert Caption at Playhead puts into *body*: ``{"kind": "insert", "at": line index to insert before,
     "line": the new line, "select": (first column, end column) of the placeholder}``, or ``{"kind": "inside", "line": n}``
     when the playhead is inside a caption (the cursor goes there; split it with Enter)."""
-    rows = [_row(n, ln) for n, ln in lines_of(body)]
+    rows = _rows(body)
     t10 = _tenths(playhead) or 0
     timed = [r for r in rows if r["timed"] and not r["bad"] and r["s10"] is not None]
     for r in timed:
@@ -540,3 +641,74 @@ def word_offsets(old_words: Sequence[str], old_offsets: Sequence[int], new_words
         v = int(round(v or 0.0))
         res.append(min(top, max(res[-1] if res else 0, v)))
     return res
+
+
+# -- moving strips without overlapping on the way --------------------------------------------------
+
+def plan_moves(moves: Sequence[dict], static: dict[int, list[tuple[int, int, str]]]) -> dict[str, Any]:
+    """Order for moving caption strips to their final frames.
+
+    *moves*: ``{"id", "channel", "old": (left, right), "new": (left, right)}``; *static*: ``{channel: [(left, right, name)]}``
+    of every other strip that stays where it is.  Returns ``{"clashes": [(id, name)], "steps": [("move", id) |
+    ("lift", id) | ("settle", id)]}``: *clashes* are final layouts where a moving strip overlaps another strip (nothing
+    should be moved then); the *steps* move each strip when its final frames are free, lift one off its channel when
+    two wait for each other (a swap) and settle it back at the end, so no strip is ever put over another on the way."""
+    final: dict[int, list[tuple[int, int, str]]] = {}
+    for ch, spans in static.items():
+        final.setdefault(ch, []).extend(spans)
+    for m in moves:
+        final.setdefault(m["channel"], []).append((m["new"][0], m["new"][1], str(m["id"])))
+    clashes: list[tuple[str, str]] = []
+    moving = {str(m["id"]) for m in moves}
+    for ch in {m["channel"] for m in moves}:
+        spans = sorted(final.get(ch, []))
+        for a, b in zip(spans, spans[1:]):
+            if b[0] < a[1] and (a[2] in moving or b[2] in moving):
+                mover, other = (a, b) if a[2] in moving else (b, a)
+                clashes.append((mover[2], other[2]))
+    if clashes:
+        return {"clashes": clashes, "steps": []}
+    # current layout per channel: sorted lists of (left, right, name)
+    cur: dict[int, list[tuple[int, int, str]]] = {}
+    for ch, spans in static.items():
+        cur.setdefault(ch, []).extend(spans)
+    for m in moves:
+        cur.setdefault(m["channel"], []).append((m["old"][0], m["old"][1], str(m["id"])))
+    for ch in cur:
+        cur[ch].sort()
+
+    def free(ch: int, left: int, right: int, name: str) -> bool:
+        spans = cur[ch]
+        k = bisect.bisect_left(spans, (right, -1, ""))
+        for a in spans[max(0, k - 8):k]:
+            if a[2] != name and a[0] < right and left < a[1]:
+                return False
+        return True
+
+    def drop(ch: int, name: str) -> None:
+        cur[ch] = [a for a in cur[ch] if a[2] != name]
+
+    pending = [m for m in moves if tuple(m["old"]) != tuple(m["new"])]
+    steps: list[tuple[str, str]] = []
+    lifted: list[dict] = []
+    forward = True
+    while pending:
+        progress = False
+        order = sorted(pending, key=lambda m: m["new"][0], reverse=not forward)
+        for m in order:
+            ch, name = m["channel"], str(m["id"])
+            if free(ch, m["new"][0], m["new"][1], name):
+                drop(ch, name)
+                bisect.insort(cur[ch], (m["new"][0], m["new"][1], name))
+                steps.append(("move", name))
+                pending.remove(m)
+                progress = True
+        forward = not forward
+        if not progress:
+            m = pending.pop(0)                  # a swap: this one steps aside
+            drop(m["channel"], str(m["id"]))
+            steps.append(("lift", str(m["id"])))
+            lifted.append(m)
+    for m in lifted:
+        steps.append(("settle", str(m["id"])))
+    return {"clashes": [], "steps": steps}

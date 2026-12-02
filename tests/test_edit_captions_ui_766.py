@@ -79,19 +79,30 @@ class TestBadgeLayout(unittest.TestCase):
         self.assertIn("Edit Captions", B.KINDS["no_audio"][0])
 
 
-class _Layout:
-    def __init__(self):
-        self.calls = []
+class _Rec:
+    """A row or the layout: records the operators and menus drawn in it, each row with its own ``enabled``."""
+
+    def __init__(self, log=None):
+        self.enabled = True
+        self.log = log if log is not None else []
 
     def operator(self, idname, text="", **kw):
-        self.calls.append(("operator", idname, kw))
+        self.log.append(("operator", idname, dict(kw, text=text), self.enabled))
         return types.SimpleNamespace()
 
     def menu(self, idname, **kw):
-        self.calls.append(("menu", idname, kw))
+        self.log.append(("menu", idname, kw, self.enabled))
+
+    def row(self, **_kw):
+        return _Rec(self.log)
+
+    column = box = row
+
+    def separator(self):
+        self.log.append(("separator",))
 
     def __getattr__(self, name):
-        return lambda *a, **k: self
+        return lambda *a, **k: _Rec(self.log)
 
 
 class TestHeaderByMode(unittest.TestCase):
@@ -100,55 +111,122 @@ class TestHeaderByMode(unittest.TestCase):
         self.ops = FB._load(FB._fake_bpy())
         self.text = types.SimpleNamespace(name="t")
         self.ops._context_text = lambda ctx: self.text
-        self.ctx = types.SimpleNamespace(region=None, screen=types.SimpleNamespace(is_animation_playing=False))
+        self.ctx = types.SimpleNamespace(region=None, screen=types.SimpleNamespace(is_animation_playing=False),
+                                         preferences=types.SimpleNamespace(system=types.SimpleNamespace(ui_scale=1.0)))
 
-    def _header(self, mode):
+    def _header(self, mode, width=None):
         self.ops.state_of = lambda text: {"scene": "S", "source": "x", "mode": mode}
-        layout = _Layout()
+        self.ctx.region = None if width is None else types.SimpleNamespace(width=width)
+        layout = _Rec()
         self.ops._draw_header(types.SimpleNamespace(layout=layout), self.ctx)
-        return [c[1] for c in layout.calls if c[0] == "operator"], layout
+        return [c for c in layout.log if c[0] == "operator"], layout.log
 
     def test_captions_mode_has_insert_caption_and_transcript_mode_not(self):
-        ids, _ = self._header("captions")
+        ids = [c[1] for c in self._header("captions")[0]]
         self.assertIn("bfacw.captions_insert_at_playhead", ids)
-        ids, _ = self._header(None)
+        ids = [c[1] for c in self._header(None)[0]]
         self.assertNotIn("bfacw.captions_insert_at_playhead", ids)
 
-    def test_each_operator_once_in_the_row_and_the_mode_switch_marks_the_active_mode(self):
-        ids, layout = self._header("captions")
-        rest = [i for i in ids if i != "bfacw.text_mode"]
-        self.assertEqual(len(rest), len(set(rest)))
-        modes = [c for c in layout.calls if c[0] == "operator" and c[1] == "bfacw.text_mode"]
-        self.assertEqual([c[2]["depress"] for c in modes], [False, True])
-        ids, layout = self._header(None)
-        modes = [c for c in layout.calls if c[0] == "operator" and c[1] == "bfacw.text_mode"]
-        self.assertEqual([c[2]["depress"] for c in modes], [True, False])
+    def test_the_mode_switch_is_first_at_every_width_and_the_active_mode_is_pressed(self):
+        for width in (None, 500, 1000, 2000):
+            for mode, pressed in ((None, [True, False]), ("captions", [False, True])):
+                ops, log = self._header(mode, width)
+                self.assertEqual([c[1] for c in ops[:2]], ["bfacw.text_mode", "bfacw.text_mode"], (width, mode))
+                self.assertEqual([c[2]["depress"] for c in ops[:2]], pressed)
+                self.assertEqual(ops[2][1], "bfacw.transcript_apply")
+                self.assertEqual(log[-1][0], "menu")
 
-    def test_the_menu_is_labelled_by_mode_and_holds_the_insert_entry_in_captions_mode(self):
-        _ids, layout = self._header("captions")
-        self.assertEqual([c[2]["text"] for c in layout.calls if c[0] == "menu"], ["Captions"])
-        _ids, layout = self._header(None)
-        self.assertEqual([c[2]["text"] for c in layout.calls if c[0] == "menu"], ["Transcript"])
+    def test_the_row_drops_out_by_width_but_never_the_switch_apply_and_the_menu(self):
+        narrow = [c[1] for c in self._header("captions", 500)[0]]
+        self.assertEqual(narrow, ["bfacw.text_mode", "bfacw.text_mode", "bfacw.transcript_apply"])
+        medium = [c[1] for c in self._header("captions", 1000)[0]]
+        self.assertGreater(len(medium), len(narrow))
+        self.assertTrue(set(narrow) <= set(medium))
+        labels = [c[2]["text"] for c in self._header(None, 2000)[0][:2]]
+        self.assertEqual(labels, ["Edit by Transcript", "Edit Captions"])
+        self.assertEqual([c[2]["text"] for c in self._header(None, 500)[0][:2]], ["", ""])
+
+    def test_every_operator_is_in_the_row_at_most_once(self):
+        for mode in (None, "captions"):
+            ids = [c[1] for c in self._header(mode, 2000)[0] if c[1] != "bfacw.text_mode"]
+            toggles = [c[2] for c in self._header(mode, 2000)[0] if c[1] == "bfacw.transcript_toggle"]
+            self.assertEqual(len(ids), len(set(ids)) + len(toggles) - (1 if toggles else 0))
+
+    def test_the_two_modes_have_their_own_icons(self):
+        entries = [e for e in self.ops._entries(False) if e["kind"] == "mode"]
+        self.assertEqual({e["wand"] for e in entries}, {"transcribe", "edit_captions"})
+        self.assertEqual(len({e["icon"] for e in entries}), 2)
+
+    def test_the_menu_is_labelled_by_mode(self):
+        self.assertEqual([c[2]["text"] for c in self._header("captions")[1] if c[0] == "menu"], ["Captions"])
+        self.assertEqual([c[2]["text"] for c in self._header(None)[1] if c[0] == "menu"], ["Transcript"])
+
+    def test_live_is_greyed_in_captions_mode_in_the_header_the_menu_and_the_sidebar(self):
+        ops, _ = self._header("captions", 2000)
+        live = [c for c in ops if c[1] == "bfacw.transcript_toggle" and c[2].get("depress") is False]
+        self.assertTrue(live and not live[0][3])                       # the row it is in is disabled
+        ops, _ = self._header(None, 2000)
+        self.assertTrue([c for c in ops if c[1] == "bfacw.transcript_toggle"][0][3])
         self.ops.state_of = lambda text: {"scene": "S", "source": "x", "mode": "captions"}
-        menu = _Layout()
+        menu = _Rec()
         self.ops.BFACW_MT_text_document.draw(types.SimpleNamespace(layout=menu), self.ctx)
-        named = [c[1] for c in menu.calls if c[0] == "operator"]
-        self.assertIn("bfacw.captions_insert_at_playhead", named)
-        self.assertNotIn("bfacw.transcript_make_captions", named)
+        live = [c for c in menu.log if c[0] == "operator" and c[1] == "bfacw.transcript_toggle"]
+        self.assertEqual([c[3] for c in live], [False, True])          # Live greyed, Follow not
+        self.assertIn(LIVE, live[0][2]["text"])                         # ... and the menu line says why
+        self.ops._is_pending = lambda text, state=None: False
+        side = _Rec()
+        self.ops.BFACW_PT_transcript.draw(types.SimpleNamespace(layout=side), self.ctx)
+        toggles = [c for c in side.log if c[0] == "operator"]
+        self.assertEqual({c[1] for c in toggles}, {"bfacw.transcript_toggle"})
+        self.assertEqual([c[3] for c in toggles], [False, True])
 
-    def test_a_narrow_header_keeps_apply_and_the_menu_only(self):
-        self.ctx.region = types.SimpleNamespace(width=500)
-        self.ctx.preferences = types.SimpleNamespace(system=types.SimpleNamespace(ui_scale=1.0))
-        ids, layout = self._header("captions")
-        self.assertEqual(ids, ["bfacw.transcript_apply"])
-        self.assertEqual(len([c for c in layout.calls if c[0] == "menu"]), 1)
+    def test_the_menu_holds_every_entry_of_the_row_and_starts_with_the_two_modes_checked(self):
+        for mode in (None, "captions"):
+            self.ops.state_of = lambda text, m=mode: {"scene": "S", "source": "x", "mode": m}
+            menu = _Rec()
+            self.ops.BFACW_MT_text_document.draw(types.SimpleNamespace(layout=menu), self.ctx)
+            ops = [c for c in menu.log if c[0] == "operator"]
+            self.assertEqual([c[1] for c in ops[:2]], ["bfacw.text_mode", "bfacw.text_mode"])
+            row = {c[1] for c in self._header(mode, 2000)[0]}
+            self.assertTrue(row <= {c[1] for c in ops}, row - {c[1] for c in ops})
+            entries = self.ops._entries(mode == "captions")
+            self.assertEqual(len([c for c in ops]), len(entries))
+            active = ops[1][2]["icon"] if mode == "captions" else ops[0][2]["icon"]
+            other = ops[0][2]["icon"] if mode == "captions" else ops[1][2]["icon"]
+            self.assertNotEqual(active, other)                          # the active one shows a checked box
 
     def test_the_sidebar_in_captions_mode_draws_no_operator_but_the_toggles(self):
         self.ops.state_of = lambda text: {"scene": "S", "source": "x", "mode": "captions", "path": "S"}
         self.ops._is_pending = lambda text, state=None: False
-        layout = _Layout()
-        self.ops.BFACW_PT_transcript.draw(types.SimpleNamespace(layout=layout), self.ctx)
-        self.assertEqual({c[1] for c in layout.calls if c[0] == "operator"}, {"bfacw.transcript_toggle"})
+        side = _Rec()
+        self.ops.BFACW_PT_transcript.draw(types.SimpleNamespace(layout=side), self.ctx)
+        self.assertEqual({c[1] for c in side.log if c[0] == "operator"}, {"bfacw.transcript_toggle"})
+
+
+LIVE = "Live is for Edit by Transcript; in Edit Captions press Apply"
+
+
+class TestBadgePlacement(unittest.TestCase):
+
+    def test_tags_sit_after_the_text_when_there_is_room_else_at_the_right_edge(self):
+        tags = B.layout(["edited", "time"], 1000.0, 20.0, 1.0, lambda s: 6.0 * len(s))
+        right = tags[0]["x1"]
+        near = B.place(tags, 300.0, 1000.0, 8.0)
+        self.assertAlmostEqual(near[-1]["x0"], 308.0)
+        self.assertGreater(near[0]["x0"], near[-1]["x1"] - 1)           # still side by side, first kind rightmost
+        far = B.place(tags, 990.0, 1000.0, 8.0)
+        self.assertEqual([t["x1"] for t in far], [t["x1"] for t in tags])
+        self.assertEqual(far[0]["x1"], right)
+        self.assertEqual(B.place([], 10, 100, 5), [])
+
+    def test_only_what_stops_apply_gets_the_red_edge_mark(self):
+        for kind in ("bad_time", "end_before_start", "overlap", "no_room", "no_strip_room", "no_clip", "stale", "many_changes",
+                     "no_audio"):
+            self.assertIn(kind, B.BLOCKING, kind)
+        for kind in ("new", "edited", "time", "split", "merged", "cut"):
+            self.assertNotIn(kind, B.BLOCKING, kind)
+        for kind in B.BLOCKING:
+            self.assertIn(kind, B.KINDS)
 
 
 class TestTextToolsInTheSequencer(unittest.TestCase):

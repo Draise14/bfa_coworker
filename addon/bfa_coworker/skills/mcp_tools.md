@@ -114,9 +114,8 @@ For long jobs, start them and check with `get_job_status`; don't loop faster tha
   strips, so it waits while a render or bake runs. `zoom_to` (`centre`, `top_left`, `top_right`, `bottom_left`,
   `bottom_right`; after the layout) zooms each strip into that region with its own crop and
   transform, the shot still covering the frame (no black edges). With `zoom_to`, `zoom` is how close (1.5 or 2 are the presets,
-  up to 4, 2 when not given); without it `zoom` is Frame Inside's. `zoom_to` cannot be combined with `pan_x`, `pan_y` or `key`: refused. `punch_in=true` keys it over the strip instead (eases
-  in, holds, eases out; for tutorials). Reset Framing undoes either. The same from a script:
-  `bpy.ops.bfacw.reframe_zoom_to(region='TOP_LEFT', zoom='2.0', punch_in=False)` on the selected strips.
+  up to 4, 2 when not given); without it `zoom` is Frame Inside's. `zoom_to` cannot be combined with `pan_x` or `pan_y`: refused. Sets a strip without keys; one with keys is skipped unless `key=true`, which keys it at this frame (a punch-in: two calls at two frames; `punch_in` ignored). Reset Framing undoes it. Script:
+  `bpy.ops.bfacw.reframe_zoom_to(region='TOP_LEFT', zoom='2.0')`.
 - Chapters for a video's description: the user's Make Chapters wand (Marker > Make Chapters..., the Marker tab, the Transcript
   panel) asks the model for sentence numbers and titles and makes timeline markers `CH1: Title` ... and a text
   "Chapters" with `0:00 Title` lines. It needs Local or Remote (an External Agent or Harness runs its own model); from

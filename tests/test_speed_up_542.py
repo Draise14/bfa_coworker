@@ -347,26 +347,6 @@ class TestSpeedUpTheEdit(_Speed):
         self.assertIn("undo that first", reason)
         self.assertNotIn("reset its retiming", reason)
 
-    def test_later_pieces_do_not_keep_the_punch_in_tag(self):
-        ed, snd, cam, *_ = self.two()
-        cam.props[self.seq.PUNCH_TAG] = {"region": "CENTER"}
-        out = self.seq.remove_silences(T._scene(ed, 360), SETTINGS, ["Voice"], True, True, None, False)
-        pieces = sorted((s for s in ed.items if s.filepath == "cam.mp4"), key=lambda s: s._left)
-        self.assertEqual(out["status"], "ok")
-        self.assertGreater(len(pieces), 2)
-        self.assertIsNotNone(pieces[0].get(self.seq.PUNCH_TAG))
-        self.assertEqual([p.get(self.seq.PUNCH_TAG) for p in pieces[1:]], [None] * (len(pieces) - 1))
-        # and the same when Speed Up splits it
-        ed2, _s, cam2, *_ = self.two()
-        cam2.props[self.seq.PUNCH_TAG] = {"region": "CENTER"}
-        self.run_speed(T._scene(ed2, 360), ["Voice"])
-        later = sorted((s for s in ed2.items if s.filepath == "cam.mp4"), key=lambda s: s._left)[1:]
-        self.assertTrue(all(p.get(self.seq.PUNCH_TAG) is None for p in later))
-
-    def test_the_punch_tag_name_is_the_one_zoom_to_uses(self):
-        text = (T._ROOT / "addon" / "bfa_coworker" / "reframe_plain.py").read_text(encoding="utf-8")
-        self.assertIn('PUNCH = "{:s}"'.format(self.seq.PUNCH_TAG), text)
-
     def test_the_scene_end_stays_when_asked(self):
         ed, *_ = self.two()
         sc = T._scene(ed, 360)

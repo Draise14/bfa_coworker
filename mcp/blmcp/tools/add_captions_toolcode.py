@@ -41,6 +41,7 @@ class Params(NamedTuple):
     line_easing: str | None = None
     word_easing: str | None = None
     speed: str | None = None
+    scope: str = ""
 
 
 class Result(NamedTuple):
@@ -86,5 +87,5 @@ def main(params: Params) -> Result:
                                 params.speakers, params.speaker_labels, list(params.speaker_settings or ()),
                                 params.case, params.font, params.bold, params.italic, params.size,
                                 params.text_color, params.highlight_color, params.animate, params.line_animation,
-                                params.word_animation, params.line_easing, params.word_easing, params.speed)
+                                params.word_animation, params.line_easing, params.word_easing, params.speed, params.scope or None)
     return Result(**{k: v for k, v in out.items() if k in Result._fields})

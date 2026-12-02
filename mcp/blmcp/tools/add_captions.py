@@ -55,6 +55,7 @@ def register(mcp: FastMCP) -> None:
         line_easing: str | None = None,
         word_easing: str | None = None,
         speed: str | None = None,
+        scope: str = "",
     ) -> dict[str, object]:
         """
         Caption sound or movie strips in the Video Sequencer: their speech becomes styled
@@ -116,6 +117,7 @@ def register(mcp: FastMCP) -> None:
             word_easing: The same for each word's motion (word_animation POP, SCALE, RISE, FADE_IN).
             speed: How long the ways in and out take: FAST, NORMAL (the default) or SLOW; never more
                 than a third of a caption in, a quarter out.
+            scope: selected | scene_range | whole_edit (left out: the named or selected strips).
 
         Returns:
             ``lines_created``, ``channel``, ``first_frame`` / ``last_frame``, the style,
@@ -153,6 +155,7 @@ def register(mcp: FastMCP) -> None:
                     line_easing=line_easing,
                     word_easing=word_easing,
                     speed=speed,
+                    scope=scope,
                 ),
             ),
             strict_json=True,

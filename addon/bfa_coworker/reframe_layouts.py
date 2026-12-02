@@ -163,6 +163,7 @@ class BlenderBackend(ra.Backend):
 
     def __init__(self, scene: Any = None) -> None:
         self.scene = scene
+        self.removed_keys = 0              # framing keys a plain crop took with it (#745): the report says so
 
     def source_size(self, strip: Any) -> tuple[int, int]:
         try:
@@ -256,7 +257,7 @@ class BlenderBackend(ra.Backend):
             reframe.clear_keys(scene, mod)
             strip.modifiers.remove(mod)
         if reframe.plain_marker(strip) is not None:
-            reframe.clear_plain(scene, strip)
+            self.removed_keys += reframe.clear_plain(scene, strip)
 
     def make_full(self, scene: Any, strip: Any, mode: str) -> None:
         try:
@@ -369,7 +370,11 @@ def build(scene: Any, layout_id: str, names: list[str]) -> dict[str, Any]:
     """Give *names* the layout *layout_id* in *scene* (the operator's and the tool's code)."""
     backend = BlenderBackend(scene)
     try:
-        return ra.apply_layout(scene, _level_strips(scene), layout_id, names, backend)
+        out = ra.apply_layout(scene, _level_strips(scene), layout_id, names, backend)
+        removed = getattr(backend, "removed_keys", 0)
+        if removed and isinstance(out, dict) and out.get("message"):
+            out["message"] += "; removed {:d} framing key{:s}".format(removed, "" if removed == 1 else "s")
+        return out
     except (ra.LayoutError, reframe.ReframeError) as ex:
         return {"status": "error", "message": str(ex)}
 

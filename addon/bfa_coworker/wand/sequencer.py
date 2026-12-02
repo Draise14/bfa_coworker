@@ -2060,9 +2060,9 @@ def _rows() -> list:
     rest = [row for row in OTHERS[1:] if row[0] not in TEXT_GROUP and _registered(row[1])]
     out: list = [None] + grouped if grouped else []
     if text:
-        out += [None] + text
+        out += ([None] if grouped else []) + text
     if rest:
-        out += [None] + rest
+        out += ([None] if (grouped or text) else []) + rest
     return out
 
 

@@ -454,7 +454,7 @@ class TestPlacement(unittest.TestCase):
         menu = types.SimpleNamespace(layout=_Layout())
         context = types.SimpleNamespace(space_data=types.SimpleNamespace(view_type="SEQUENCER"))
         seq._draw_strip_menu(menu, context)
-        self.assertEqual(calls, [("separator",), ("operator", seq.SPEC.bl_idname), ("separator",),
+        self.assertEqual(calls, [("separator",), ("operator", seq.SPEC.bl_idname),
                                  ("operator", "bfacw.auto_captions"), ("separator",), ("operator", "bfacw.make_vertical"),
                                  ("menu", "BFACW_MT_captions"), ("menu", "BFACW_MT_reframe")])
 

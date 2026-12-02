@@ -1644,8 +1644,8 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
                 continue
             if self.operating_mode == "REMOTE_API" and tab_id == "LOCAL_LLM":
                 continue
-            if self.operating_mode in ("EXTERNAL_HARNESS", "EXTERNAL_AGENT") and                     tab_id in ("LOCAL_LLM", "REMOTE_API"):
-                continue
+            if self.operating_mode in ("EXTERNAL_HARNESS", "EXTERNAL_AGENT") and tab_id == "REMOTE_API":
+                continue            # the Local tab stays: the video tools start that model for a job (#757)
             is_active = (self.pref_tab == tab_id)
             op = row.operator(
                 "bfacw.pref_tab_select",
@@ -1659,7 +1659,11 @@ class _BFACW_Preferences(bpy.types.AddonPreferences):  # type: ignore[misc]
 
         # -- Draw the active tab -----------------------------------------
         if self.pref_tab == 'LOCAL_LLM':
-            if self.operating_mode == "LOCAL_LLM":
+            if self.operating_mode in ("LOCAL_LLM", "EXTERNAL_AGENT", "EXTERNAL_HARNESS"):
+                if self.operating_mode != "LOCAL_LLM":
+                    note = layout.box()
+                    note.label(text="The chat is on an external engine. The video tools (Follow Subject, Find Highlights,", icon='INFO')
+                    note.label(text="Make Chapters, Translate Captions) start this Local model for a job and stop it after 5 minutes.")
                 self._draw_tab_local_llm(context)
             else:
                 self.pref_tab = "ADVANCED"

@@ -48,6 +48,7 @@ from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty  #
 from bpy.types import Operator, Panel  # pylint: disable=import-error
 
 from . import coworker_api
+from . import helper_llm
 from . import highlight_picks as hp
 from . import scene_reader_ops
 from .shared import icon as safe_icon
@@ -232,7 +233,7 @@ def _engine() -> tuple[str, str]:
         cfg = llm_manager.get_config()
     except Exception:  # pylint: disable=broad-exception-caught
         cfg = None
-    kind = ask_json.engine_kind(mode, cfg)
+    kind = helper_llm.privacy_kind(ask_json.engine_kind(mode, cfg))     # #757: an External Agent's job goes to the Local model
     host = ""
     if kind == "remote":
         from urllib.parse import urlparse
@@ -290,6 +291,7 @@ def _work(finder: Any, box: dict[str, Any], asker: Any, opts: dict[str, Any], st
         if _JOB["id"] == job_id:           # a worker from a job that was reset must not write into the next one
             _JOB["progress"] = str(text)
             _PROGRESS.step(str(text))
+    helper_llm.bind_job(stop.is_set, progress)      # #757: Stop ends the start of the helper model; its line is shown
     try:
         box["result"] = finder.find_highlights(
             box["sentences"], opts["fps"], asker, kind=opts["kind"], max_seconds=opts["seconds"],
@@ -682,8 +684,9 @@ def _draw_dialog(layout: Any, op: Any) -> None:
     box.prop(op, "kind", text="")
     text, kind = _engine()
     box = layout.box()
-    box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind == "local" else "WORLD"))
+    box.label(text="Privacy: who reads the transcript", icon=safe_icon("LOCKED" if kind in ("local", "none") else "WORLD"))
     _wrapped(box, text, 56)
+    helper_llm.draw_line(box)                         # #757: what will happen with the Local model
 
 
 def _note_untranscribed(layout: Any, width: int, scene: Any = None) -> None:

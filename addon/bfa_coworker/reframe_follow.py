@@ -43,8 +43,6 @@ __all__ = (
 import base64
 import json
 import re
-import threading
-import types
 from typing import Any, Callable, Iterable
 
 from . import ask_json
@@ -218,22 +216,8 @@ def make_box_asker(target: tuple[str, str, str], transport: Callable[..., Any]) 
 
 
 def _engine() -> tuple[tuple[str, str, str], Callable[..., Any]]:
-    import bpy  # pylint: disable=import-error
-    from . import llm_manager, llm_transport
-    try:
-        prefs = bpy.context.preferences.addons[__package__].preferences
-        mode = str(prefs.operating_mode)
-    except (KeyError, AttributeError):
-        mode = ""
-    target = vision_target(mode, llm_manager.get_config(), bool(llm_manager.get_state().is_running))
-    # Errors go to a throwaway state, so a failed frame never shows as the chat's error.
-    scratch = types.SimpleNamespace(error="", error_full="", error_kind="", is_thinking=False)
-
-    def transport(*args: Any, **kwargs: Any) -> Any:
-        with llm_transport.using(scratch, threading.Event()):
-            return llm_transport.openai_chat_completions(*args, **kwargs)
-    transport.error_kind = lambda: str(getattr(scratch, "error_kind", "") or "")    # type: ignore[attr-defined]
-    return target, transport
+    """``(target, transport)`` for the faces questions: the chat's Local server or Remote API, else the helper model."""
+    return ask_json.resolve_engine("Follow subject", True)
 
 
 def resolve_asker() -> Callable[[str, str, int], float | None]:
@@ -257,6 +241,12 @@ def engine_notice(operating_mode: str) -> str:
     if operating_mode == "REMOTE_API":
         return "Remote engine: a few small pictures of each shot are sent to it to find faces."
     if operating_mode in ("EXTERNAL_AGENT", "EXTERNAL_HARNESS"):
+        try:
+            from . import helper_llm
+            if helper_llm.privacy_kind("external", True) == "local":      # #757: a Local model Coworker starts for it
+                return "Local engine: the pictures stay on this machine."
+        except Exception:  # pylint: disable=broad-exception-caught  # no Blender (tests), or the preferences not ready
+            pass
         return "No face finding here (an agent runs its own model); screen activity only."
     return "Local engine: the pictures stay on this machine."
 

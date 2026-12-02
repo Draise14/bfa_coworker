@@ -513,6 +513,11 @@ def unregister() -> None:
         whisper_manager.cleanup()       # speech server (#375)
     except Exception:
         pass
+    try:
+        from . import helper_llm
+        helper_llm.cleanup()            # the Local model the video tools started (#757)
+    except Exception:
+        pass
 
     # Clean up generative controller (Tier 5).
     try:

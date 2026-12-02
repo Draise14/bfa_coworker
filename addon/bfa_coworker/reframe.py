@@ -64,6 +64,7 @@ import bpy  # pylint: disable=import-error
 from bpy.props import BoolProperty, EnumProperty, FloatProperty  # pylint: disable=import-error
 from bpy.types import Menu, Operator  # pylint: disable=import-error
 
+from . import helper_llm
 from . import reframe_follow
 from . import reframe_math as rm
 from . import reframe_plain as rp
@@ -1095,6 +1096,8 @@ class BFACW_OT_make_vertical(Operator):
             layout.prop(self, "follow_kind")
             layout.prop(self, "subject_layout")
             layout.label(text=_engine_notice(self.follow_kind), icon='INFO')
+            if self.follow_kind != "screen":
+                helper_llm.draw_line(layout, True)           # #757: what will happen with the Local model
 
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
@@ -1258,6 +1261,8 @@ class BFACW_OT_reframe_follow_subject(Operator):
         layout.prop(self, "follow_kind")
         layout.prop(self, "subject_layout")
         layout.label(text=_engine_notice(self.follow_kind), icon='INFO')
+        if self.follow_kind != "screen":
+            helper_llm.draw_line(layout, True)               # #757: what will happen with the Local model
 
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)

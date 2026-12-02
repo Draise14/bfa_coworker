@@ -364,8 +364,10 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
         if not chat_ready():
-            cls.poll_message_set("Start Coworker first (its own chat: not in External Harness)")
-            return False
+            from . import helper_llm
+            if not helper_llm.can_serve():       # #757: many captions go to a Local model Coworker starts itself
+                cls.poll_message_set("Start Coworker first (its own chat: not in External Harness), or set up a Local model")
+                return False
         return True
 
     def invoke(self, context: bpy.types.Context, _event) -> set[str]:
@@ -395,12 +397,14 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
         if _is_captions_path(self.path):            # #694: who reads the captions (as Highlights and Make Chapters say)
             text, kind = _privacy_line()
             box = layout.box()
-            box.label(text="Privacy: who reads the captions", icon='LOCKED' if kind == "local" else 'WORLD')
+            box.label(text="Privacy: who reads the captions", icon='LOCKED' if kind in ("local", "none") else 'WORLD')
             import textwrap
             col = box.column(align=True)
             col.scale_y = 0.85
             for row in textwrap.wrap(text, 48):
                 col.label(text=row)
+            from . import helper_llm
+            helper_llm.draw_line(box, width=46)         # #757: what will happen with the Local model
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         if not self.path:
@@ -436,6 +440,9 @@ class BFACW_OT_translate(Operator):  # type: ignore[misc]
             if status != "chat":          # "chat": an External Agent and a small job: the chat takes it, as before
                 self.report({'WARNING'} if status == "busy" else {'ERROR'}, why)
                 return {'CANCELLED'}
+        if not chat_ready():
+            self.report({'ERROR'}, "This text goes through Coworker's chat: start Coworker first (not in External Harness)")
+            return {'CANCELLED'}
         editor = _editor_kind(context)
         history = agent_controller_history(editor)
         question = translate_text(self.path, self.current, name, self.what, source)

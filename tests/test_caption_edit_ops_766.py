@@ -102,6 +102,7 @@ class _Env(_OpsCase):
         super().setUp()
         bpy = self.ops.bpy
         self.bpy = bpy
+        self._restore(bpy)
         bpy.data.texts = _Texts()
         bpy.data.filepath = ""
         bpy.types.Operator = type("Operator", (), {"poll_message_set": classmethod(lambda cls, msg: None)})
@@ -131,6 +132,23 @@ class _Env(_OpsCase):
         self.A = importlib.import_module(TC._PKG + ".caption_edit_apply")
         self.reports = []
         self.addCleanup(self.cops.unregister)
+
+    def _restore(self, bpy):
+        """The stand-in bpy is shared with the other caption tests: put back what this one changes."""
+        missing = object()
+        places = [(bpy.data, "texts"), (bpy.data, "filepath"), (bpy.types, "Operator"), (bpy.types, "Panel"),
+                  (bpy.types, "Menu"), (bpy.app.handlers, "depsgraph_update_post"), (bpy.app.handlers, "frame_change_post"),
+                  (bpy.app.handlers, "load_post"), (bpy, "context")]
+        saved = [(obj, name, getattr(obj, name, missing)) for obj, name in places]
+
+        def back():
+            for obj, name, value in saved:
+                if value is missing:
+                    if hasattr(obj, name):
+                        delattr(obj, name)
+                else:
+                    setattr(obj, name, value)
+        self.addCleanup(back)
 
     def made(self, style="CLEAN"):
         self.clip = _clip(self.scene)

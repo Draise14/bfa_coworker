@@ -398,7 +398,8 @@ class TestNothingChangesForLatin(_Case):
     @staticmethod
     def snapshot(strips):
         return [{k: (v.__dict__ if isinstance(v, SimpleNamespace) else v) for k, v in vars(s).items() if k != "_props"}
-                | {"props": {k: dict(v) if hasattr(v, "keys") else v for k, v in s._props.items()}} for s in strips]
+                | {"props": {k: dict(v) if hasattr(v, "keys") else v for k, v in s._props.items() if k != "bfacw_cid"}}   # the id is random (#766)
+                for s in strips]
 
     def both(self, make):
         """The strips ``make`` leaves with the rule on, and with every text counted as covered (what main did)."""

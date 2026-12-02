@@ -16,7 +16,8 @@ off            yes         no key is added: every key moves by the same step (a 
                            zooms every key)
 =============  ==========  =========================================================================
 
-With Auto Keying off a nudge never adds a key.
+With Auto Keying off a nudge never adds a key.  Zoom To (``SET_FRAMING``, #769) sets an absolute framing: on keys the preset at the
+current frame, off sets an unkeyed framing and refuses a keyed one (``REFUSE``: :func:`refusal` says what to do).
 
 *keyed* means the strip (or part) already carries framing keys: Follow Subject's, Key Framing's, or the ones this rule wrote.
 
@@ -33,8 +34,12 @@ __all__ = (
     "STATIC",
     "PAN_ACTIONS",
     "ZOOM_ACTIONS",
+    "SET_FRAMING",
+    "REFUSE",
+    "refusal",
     "Rule",
     "KEY_NOTE",
+    "ZOOM_TO_NOTE",
     "STEP_NOTE",
     "ZOOM_LIMIT",
     "edge_note",
@@ -52,6 +57,8 @@ from typing import NamedTuple
 PAN_ACTIONS = frozenset({"LEFT", "RIGHT", "UP", "DOWN"})
 ZOOM_ACTIONS = frozenset({"ZOOM_IN", "ZOOM_OUT"})
 
+SET_FRAMING = "SET_FRAMING"      # Zoom To (#769): the framing is set to a preset's, by the same rule as a pan or zoom
+REFUSE = "refuse"    # Zoom To with Auto Keying off on a keyed framing: nothing changes
 FRAME = "frame"      # the change is keyed at the current frame only
 ALL = "all"          # the change is applied to every key, none is added (Auto Keying off on a keyed framing)
 STATIC = "static"    # no keys: the framing's one value changes
@@ -72,16 +79,24 @@ def is_zoom(action: str) -> bool:
 def rule(action: str, auto_key: bool, keyed: bool) -> Rule:
     """The rule for one pan or zoom *action* with Auto Keying *auto_key* on a strip or part that is *keyed* or not.
     ``ValueError`` for another action."""
-    if action not in PAN_ACTIONS and action not in ZOOM_ACTIONS:
-        raise ValueError("not a pan or zoom action: {!r}".format(action))
+    if action not in PAN_ACTIONS and action not in ZOOM_ACTIONS and action != SET_FRAMING:
+        raise ValueError("not a pan, zoom or Zoom To action: {!r}".format(action))
     if auto_key:
         return Rule(True, FRAME)
     if not keyed:
         return Rule(False, STATIC)
+    if action == SET_FRAMING:
+        return Rule(False, REFUSE)
     return Rule(True, ALL)
 
 
+def refusal(name: str) -> str:
+    """Zoom To on a keyed framing with Auto Keying off (one text for the operator, the dialog and the chat tool)."""
+    return "'{:s}' has framing keys: turn Auto Keying on to key this framing at the current frame, or Reset Framing first.".format(name)
+
+
 KEY_NOTE = "Auto Keying on: keys this frame; off: moves the whole keyed framing."
+ZOOM_TO_NOTE = "With Auto Keying on, keys this framing at the current frame; a keyed framing needs Auto Keying on."
 
 
 def key_note(action: str) -> str:

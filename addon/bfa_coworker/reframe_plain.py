@@ -44,7 +44,8 @@ from .wand import reframe_layout as rl
 # The strip's custom property that says "this strip's framing is crop + transform made by Make Vertical",
 # holding the frame size it was made for.
 MARKER = "coworker_plain_crop"
-# The strip's custom property that says "this strip's zoom is keyed by Zoom To (a punch-in)": its region, zoom and ease.
+# The marker an earlier version's Zoom To Punch In wrote on a strip (its region, zoom, ease); nothing writes it now (#769): a framing
+# tool that meets it drops it and treats the keys as ordinary framing keys (``reframe.release_punch``).
 PUNCH = "coworker_punch_in"
 
 

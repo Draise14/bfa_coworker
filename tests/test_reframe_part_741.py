@@ -238,14 +238,18 @@ class TestResetAndZoomTo(unittest.TestCase):
         self.assertAlmostEqual(now["y"], 1.0, 3)
         self.assertAlmostEqual(_now(strips, "clip (bottom)", backend)["zoom"], 1.0, 3)
 
-    def test_zoom_to_replaces_the_keys_the_part_had(self):
+    def test_zoom_to_follows_the_keys_rule_on_a_part_that_has_keys(self):
+        # #769: a keyed part is refused with Auto Keying off (nothing moves); on, the preset is keyed at the current frame
         strips, top, _b, backend = _split("split_half")
         backend.frame = 1
         ra.set_inside(None, strips, ["clip"], backend, x=-0.5, zoom=1.0, key=True)
-        ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 1.5)
-        self.assertEqual(backend.anchors(top), {})
-        self.assertFalse(_now(strips, "clip", backend)["keyed"])
-        self.assertAlmostEqual(_now(strips, "clip", backend)["zoom"], 1.5, 3)
+        before = dict(backend.anchors(top))
+        out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 1.5)
+        self.assertEqual((out["status"], dict(backend.anchors(top))), ("nothing", before))
+        self.assertIn("turn Auto Keying on", out["skipped"][0]["reason"])
+        backend.frame = 40
+        out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 2.0, True)
+        self.assertEqual((sorted(backend.anchors(top)), out["keyed"]), ([1, 40], ["clip"]))
 
     def test_zoom_to_on_a_plain_strip_is_named_not_done(self):
         strips = _edit()
@@ -513,13 +517,13 @@ class TestFollowedParts(unittest.TestCase):
         self.assertEqual(top.keys, {1: "a", 20: "b"})
         self.assertNotIn("Zoomed", out["message"])
 
-    def test_zoom_inside_reports_a_skip_from_set_inside_as_a_skip(self):
-        strips, _top, _b, backend = _split("split_half")
-        with mock.patch.object(ra, "set_inside", return_value={"status": "nothing", "changed": [], "message": "no",
-                                                               "skipped": [{"strip": "clip", "reason": "because"}]}):
-            out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 2.0)
-        self.assertEqual(out["status"], "nothing")
-        self.assertEqual(out["skipped"], [{"strip": "clip", "reason": "because"}])
+    def test_zoom_inside_skips_a_part_that_follows_a_subject_and_says_why(self):
+        strips, top, _b, backend = _split("split_half")
+        top.keys = {1: "a"}
+        for auto in (False, True):
+            out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 2.0, auto)
+            self.assertEqual(out["status"], "nothing")
+            self.assertEqual(out["skipped"], [{"strip": "clip", "reason": ra.FOLLOW_KEYED}])
 
     def test_set_inside_says_the_same_as_pan(self):
         strips, top, _b, backend = _split("split_half")
@@ -681,6 +685,34 @@ class TestMargin(unittest.TestCase):
                         cases += 1
         self.assertGreater(cases, 150)
         self.assertLess(worst, 1e-6)
+
+
+class TestRandomZoomTo(unittest.TestCase):
+    """Random Zoom To on a part, Auto Keying on and off (#769): on keys an anchor at the frame; off sets a part without keys and
+    refuses one with keys, changing nothing; no traceback ever."""
+
+    def test_random_sequences(self):
+        import random
+        rng = random.Random(769)
+        for _seq in range(60):
+            strips, top, _b, backend = _split("split_half")
+            for _step in range(rng.randint(2, 10)):
+                backend.frame = rng.randint(1, 200)
+                auto = rng.random() < 0.6
+                x, y, zoom = rng.choice([-1.0, 0.0, 1.0]), rng.choice([-1.0, 0.0, 1.0]), rng.choice([1.5, 2.0])
+                before = dict(backend.anchors(top))
+                out = ra.zoom_inside(None, strips, ["clip"], backend, x, y, zoom, auto)
+                if before and not auto:
+                    self.assertEqual((out["status"], dict(backend.anchors(top))), ("nothing", before))
+                    self.assertIn("turn Auto Keying on", out["skipped"][0]["reason"])
+                elif auto:
+                    self.assertEqual(out["keyed"], ["clip"])
+                    self.assertEqual(sorted(backend.anchors(top)), sorted(set(before) | {backend.frame}))
+                    now = ra.inside_of(None, top, backend)
+                    for got, want in zip((now["x"], now["y"], now["zoom"]), (x, y, zoom)):
+                        self.assertAlmostEqual(got, want, delta=0.03)
+                else:
+                    self.assertEqual((out["status"], out["keyed"], backend.anchors(top)), ("ok", [], {}))
 
 
 class TestKeyCount(unittest.TestCase):

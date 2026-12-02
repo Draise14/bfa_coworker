@@ -6,7 +6,7 @@
 """
 The Reframe entries, once (#622, #742), bpy-free.
 
-One list, ``ENTRIES``, says what Reframe offers: pan and zoom, Centre Crop, Blur Fill, Zoom To, Follow Subject (and
+One list, ``ENTRIES``, says what Reframe offers: pan and zoom (a panel of their own, #759), Centre Crop, Blur Fill, Zoom To, Follow Subject (and
 Stop while it runs), the split layouts with Swap, and Reset Framing.  Each entry has an id, an operator with its
 properties, one label, one icon (Coworker's own PNG, else a Blender icon) and a group.  The Strip > Reframe menu, the
 Reframe Layout menu, Bforartists' toolshelf panel and the Blender sidebar box are all drawn from it, so they cannot drift
@@ -29,6 +29,7 @@ __all__ = (
     "PREVIEW_VIEWS",
     "ReframeButton",
     "SECTIONS",
+    "PAN_PANEL",
     "SEPARATOR",
     "draw_entry",
     "draw_menu",
@@ -53,6 +54,8 @@ SEPARATOR = object()
 
 ZOOM_TO_MENU = "BFACW_MT_reframe_zoom_to"
 
+PAN_PANEL = "pan"          # the place of the Pan and Zoom panel (toolshelf Strip tab, sidebar Tool tab): its own panel (#759)
+
 # The operators the entries run (a table the wand tests read: each must be a registered wand with a tooltip).
 OPERATORS = ("bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject", "bfacw.reframe_frame_subject", "bfacw.reframe_follow_stop",
              "bfacw.reframe_swap", "bfacw.reframe_reset")
@@ -63,7 +66,7 @@ class Entry:
     """One Reframe action.  *icon* names Coworker's own PNG (``wand/icons.py``, ``""`` for none), *fallback* the Blender
     icon used without it.  *layout* is the layout id the button shows pressed for.  *menu*: a submenu instead of an operator.  *where*:
     the places that draw it (``"reframe"`` the Strip > Reframe menu, ``"layout"`` the Reframe Layout menu, ``"panel"``
-    the toolshelf panel and the Blender sidebar box).  *running*: only while Follow Subject runs."""
+    the Reframe toolshelf panel and the Blender sidebar box, ``"pan"`` the Pan and Zoom panel of both).  *running*: only while Follow Subject runs."""
 
     id: str
     label: str
@@ -80,7 +83,8 @@ class Entry:
 
 
 def _move(ident: str, label: str, icon: str) -> Entry:
-    return Entry("move_" + ident.lower(), label, "move", "bfacw.reframe", (("action", ident),), "", icon)
+    return Entry("move_" + ident.lower(), label, "move", "bfacw.reframe", (("action", ident),), "", icon,
+                 where=("reframe", PAN_PANEL))
 
 
 def _layouts() -> tuple[Entry, ...]:
@@ -117,8 +121,9 @@ def _build() -> tuple[Entry, ...]:
 
 ENTRIES: tuple[Entry, ...] = _build()
 
-# The Blender sidebar box: (title, groups).  The toolshelf has no titles (its grid is icons and names).
-SECTIONS = (("Pan and Zoom", ("move",)), ("One picture", ("frame", "follow")), ("Split in two", ("layout",)),
+# The Blender sidebar box of Reframe: (title, groups).  The toolshelf has no titles (its grid is icons and names).  Pan and
+# Zoom is a panel of its own (``PAN_PANEL``).
+SECTIONS = (("One picture", ("frame", "follow")), ("Split in two", ("layout",)),
             ("", ("reset",)))
 
 
@@ -191,11 +196,12 @@ class ReframeButton:
                        current=self.current, running=self.running, previews=self.previews)
 
 
-def entries(current: str = "", separator: Any = SEPARATOR, running: str = "", previews: bool = True) -> list[Any]:
-    """The toolshelf's entries (everything of the panel, in order), buttons for ``draw_entries``; *separator* between the
-    groups (Bforartists' own ``Separator``)."""
+def entries(current: str = "", separator: Any = SEPARATOR, running: str = "", previews: bool = True,
+            where: str = "panel") -> list[Any]:
+    """The toolshelf's entries (everything of the panel *where*, in order), buttons for ``draw_entries``; *separator*
+    between the groups (Bforartists' own ``Separator``)."""
     out: list[Any] = []
-    for row in rows("panel", running):
+    for row in rows(where, running):
         out.append(separator if row is SEPARATOR else ReframeButton(row, current, running, previews))
     return out
 
@@ -209,7 +215,8 @@ def draw_menu(layout: Any, where: str, current: str = "", running: str = "") -> 
             draw_entry(layout, row, current=current, running=running)
 
 
-def draw_toolshelf(layout: Any, context: Any, current: str, tools: Any = None, running: str = "") -> None:
+def draw_toolshelf(layout: Any, context: Any, current: str, tools: Any = None, running: str = "",
+                   where: str = "panel") -> None:
     """The toolshelf panel's drawing: Bforartists' own grid (icon buttons by the region's width, names at four
     columns, as the Video panel), else a plain column.  *tools* is ``bl_ui.space_toolsystem_common`` (found
     when ``None``).  An exception from the helper (Bforartists changed it) falls back to the column too."""
@@ -222,11 +229,11 @@ def draw_toolshelf(layout: Any, context: Any, current: str, tools: Any = None, r
     separator = getattr(tools, "Separator", None)
     if draw is not None and separator is not None:
         try:
-            draw(layout, context, entries(current, separator, running))
+            draw(layout, context, entries(current, separator, running, where=where))
             return
         except Exception:  # pylint: disable=broad-exception-caught
             pass                      # a half-drawn grid may be in the layout; the column follows it
     col = layout.column(align=True)
-    for entry in entries(current, SEPARATOR, running):
+    for entry in entries(current, SEPARATOR, running, where=where):
         if entry is not SEPARATOR:
             entry.draw(col, as_icon=False)

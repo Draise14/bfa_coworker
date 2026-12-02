@@ -769,11 +769,19 @@ def _keyed(keyed_at: list[int] | None, scene: Any, keyed: bool) -> None:
 
 
 def _nudge_input(scene: Any, mod: Any, name: str, change: Any, auto_key: bool, keyed_at: list[int] | None,
-                 notes: list[str] | None, strip: Any) -> None:
+                 notes: list[str] | None, strip: Any, raw: Any = None, zoom_action: str = "") -> None:
     """One pan or zoom step of a Blur Fill / modifier input, by :func:`reframe_rule`'s rule per input: Auto Keying on keys the
     current frame; off, an input with a curve moves every key of it by the step (no key is added), one without changes its value."""
     now = float(get_inputs(mod)[name])
     fc = fcurve_for(scene, mod, name)
+    if notes is not None:                                   # the limits said out loud (#759)
+        seen = [now] if fc is None or auto_key else [float(kp.co[1]) for kp in fc.keyframe_points] + [now]
+        if zoom_action and all(abs(change(v) - v) < 1e-9 for v in seen):
+            notes.append(rr.ZOOM_LIMIT[zoom_action])
+        if raw is not None and fc is not None and not auto_key:
+            stopped = sum(1 for kp in fc.keyframe_points if abs(raw(float(kp.co[1])) - change(float(kp.co[1]))) > 1e-9)
+            if stopped:
+                notes.append(rr.edge_note(stopped))
     if auto_key:
         _keyed(keyed_at, scene, _set_animated(scene, mod, name, change(now), True))
     elif fc is None:
@@ -1051,6 +1059,19 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
             del parts[frame]
         if notes is not None:
             notes.append("every key of '{:s}' moved ({:d} keys)".format(strip.name, len(frames)))
+            if action in rr.PAN_ACTIONS:
+                name, d = _PAN_STEPS[action]
+                stopped = 0
+                for fr in frames:
+                    v = old[fr]
+                    at = rp.plain_framing(sw, sh, mw, mh, v["scale_x"], (v["offset_x"], v["offset_y"]))
+                    if abs(at[name] + d * step) > 1.0 + 1e-9:
+                        stopped += 1
+                if stopped:
+                    notes.append(rr.edge_note(stopped))
+            elif all(abs(min(10.0, max(1.0, read.framing(fr).zoom / rm.BLEED * factor)) - read.framing(fr).zoom / rm.BLEED)
+                     < 1e-9 for fr in frames):
+                notes.append(rr.ZOOM_LIMIT[action])
         props = _FRAME_PROPS if action in rr.ZOOM_ACTIONS else ("offset_x" if action in ("LEFT", "RIGHT") else "offset_y",)
         if _shift_in_place(curves, parts, props):
             _show_part(scene, strip, shown)                # the keys are where they were, only their values moved
@@ -1064,6 +1085,8 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
             now[name] = rm.clamp(now[name] + d * step)
         else:
             z = now["Zoom"] * ((1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step))
+            if notes is not None and abs(min(10.0, max(1.0, z)) - now["Zoom"]) < 1e-9:
+                notes.append(rr.ZOOM_LIMIT[action])
             now["Zoom"] = min(10.0, max(1.0, z))
         shown = rp.plain_part(sw, sh, fw, fh, now["Offset X"], now["Offset Y"], now["Zoom"], free=True)
         if action in rr.PAN_ACTIONS and (mw, mh) == (fw, fh):      # a pan keeps the zoom the strip has: its scale as it is
@@ -1097,6 +1120,8 @@ def _nudge_plain(scene: Any, strip: Any, action: str, step: float, auto_key: boo
         f[name] = rm.clamp(f[name] + d)
     else:
         z = f["Zoom"] * ((1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step))
+        if notes is not None and abs(min(10.0, max(1.0, z)) - f["Zoom"]) < 1e-9:
+            notes.append(rr.ZOOM_LIMIT[action])
         f["Zoom"] = min(10.0, max(1.0, z))
     build_plain(scene, strip, f)
     return result
@@ -1134,6 +1159,7 @@ def _reframe_part(scene: Any, strip: Any, action: str, step: float, auto_key: bo
     if notes is not None:
         for name, count in (out.get("every") or {}).items():
             notes.append("every key of '{:s}' moved ({:d} keys)".format(name, count))
+        notes.extend(out.get("notes") or [])
     return "reset" if action == "RESET_FRAMING" else "nudged" if action in {"LEFT", "RIGHT", "UP", "DOWN"} else "zoomed"
 
 
@@ -1176,11 +1202,13 @@ def apply_reframe(scene: Any, strip: Any, action: str, step: float = 0.1, auto_k
         return "mode"
     if action in _PAN_STEPS:
         name, d = _PAN_STEPS[action]
-        _nudge_input(scene, mod, name, lambda v: rm.clamp(v + d * step), auto_key, keyed_at, notes, strip)
+        _nudge_input(scene, mod, name, lambda v: rm.clamp(v + d * step), auto_key, keyed_at, notes, strip,
+                     raw=lambda v: v + d * step)
         return "nudged"
     if action in {"ZOOM_IN", "ZOOM_OUT"}:
         factor = (1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step)
-        _nudge_input(scene, mod, "Zoom", lambda v: min(10.0, max(0.1, v * factor)), auto_key, keyed_at, notes, strip)
+        _nudge_input(scene, mod, "Zoom", lambda v: min(10.0, max(0.1, v * factor)), auto_key, keyed_at, notes, strip,
+                     zoom_action=action)
         return "zoomed"
     raise ReframeError("Unknown Reframe action {!r}.".format(action))
 
@@ -1663,7 +1691,10 @@ class BFACW_OT_reframe(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     action: EnumProperty(name="Action", items=_enum_items(_ACTIONS), default="RIGHT")  # type: ignore[valid-type]
-    step: FloatProperty(name="Step", default=0.1, min=0.01, max=1.0)  # type: ignore[valid-type]
+    # SKIP_SAVE (#759): without it the step of the last click is the base of the next one (measured in Bforartists 5.2.3, the
+    # property still reported not set: after a Shift click (0.025) the next plain click moved by 0.025, a Ctrl click after it
+    # by 0.1).  So a Step set in the redo panel is not remembered for the next click either.
+    step: FloatProperty(name="Step", default=0.1, min=0.01, max=1.0, options={"SKIP_SAVE"})  # type: ignore[valid-type]
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -1679,8 +1710,21 @@ class BFACW_OT_reframe(Operator):
         if row[0] in ("CROP", "BLUR_FILL"):
             text += ". On a part of a split the strip becomes one picture again with this framing"
         elif row[0] in rr.PAN_ACTIONS or row[0] in rr.ZOOM_ACTIONS:
-            text += ". " + rr.key_note(row[0])
+            text += ". " + rr.key_note(row[0]) + " " + rr.STEP_NOTE
         return agent_line(text)
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        """Shift: a small step, Ctrl: a large one (#759), from the toolshelf, the sidebar and the menus alike; only for a pan
+        or zoom, and not when the caller set ``step`` itself."""
+        self._held = ""
+        self._held_step = None
+        if self.action in rr.PAN_ACTIONS or self.action in rr.ZOOM_ACTIONS:
+            shift, ctrl = bool(getattr(event, "shift", False)), bool(getattr(event, "ctrl", False))
+            if not self.properties.is_property_set("step"):
+                self.step = rr.modified_step(self.step, shift, ctrl)
+                self._held = rr.step_label(shift, ctrl)
+                self._held_step = self.step              # (as the property stores it: the redo panel changes it)
+        return self.execute(context)
 
     def execute(self, context: Any) -> set[str]:
         scene = sequencer_scene(context)
@@ -1731,6 +1775,10 @@ class BFACW_OT_reframe(Operator):
             self.report({'ERROR'}, refused[0] if len(refused) == 1 else "{:s} (and {:d} more)".format(refused[0], len(refused) - 1))
             return {'CANCELLED'}
         label = next((a[1] for a in _ACTIONS if a[0] == self.action), self.action)
+        held, held_step = getattr(self, "_held", ""), getattr(self, "_held_step", None)
+        # the word belongs to the click: not once the redo panel changed the Step or the action
+        if held and held_step is not None and self.action in (rr.PAN_ACTIONS | rr.ZOOM_ACTIONS)                 and abs(self.step - held_step) < 1e-9:
+            label += " ({:s})".format(held)
         pieces = []
         if plain:
             pieces.append("{:s}: {:d} strip{:s}".format(label, len(plain), "" if len(plain) == 1 else "s"))

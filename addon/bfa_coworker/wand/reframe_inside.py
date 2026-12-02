@@ -132,23 +132,6 @@ def pan_anchors(anchors: dict[int, tuple[float, float, float]], action: str, ste
     return out
 
 
-def moved_to(anchors: dict[int, tuple[float, float, float]], now: Inside, target: Inside, rect: rl.Rect, sw: int,
-             sh: int) -> tuple[dict[int, tuple[float, float, float]], int]:
-    """The keyed *anchors* after Zoom To with Auto Keying off (#769): every key moves and zooms by what the framing *now* needs
-    to become *target*, none is added, each stopping at its own edge.  Returns the anchors and how many were stopped."""
-    out: dict[int, tuple[float, float, float]] = {}
-    stopped = 0
-    by = target.zoom / now.zoom if now.zoom else 1.0
-    for frame, (u, v, zoom) in anchors.items():
-        was = inside_from_framing(rl.Framing(float(u), float(v), float(zoom)), rect, sw, sh)
-        x, y, z = was.x + target.x - now.x, was.y + target.y - now.y, was.zoom * by
-        if abs(x) > 1.0 + 1e-6 or abs(y) > 1.0 + 1e-6 or not 1.0 - 1e-6 <= z <= MAX_ZOOM + 1e-6:
-            stopped += 1
-        framing = framing_from_inside(Inside(_clamp(x, -1.0, 1.0), _clamp(y, -1.0, 1.0), _clamp(z, 1.0, MAX_ZOOM)), rect, sw, sh)
-        out[frame] = (framing.u, framing.v, framing.zoom)
-    return out, stopped
-
-
 def edge_count(anchors: dict[int, tuple[float, float, float]], action: str, step: float, rect: rl.Rect, sw: int,
                sh: int) -> int:
     """How many of the *anchors* a pan of *step* (Auto Keying off) stops at the edge of the room: the keys whose pan would

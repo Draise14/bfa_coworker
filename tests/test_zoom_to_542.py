@@ -305,12 +305,13 @@ class TestAutoKeyingOn(ZoomCase):
 
 
 class TestAutoKeyingOff(ZoomCase):
+    """A preset is an absolute framing: Auto Keying off sets a strip without keys and refuses one with keys (#769)."""
 
     def test_an_unkeyed_strip_is_set_and_gets_no_key(self):
         self.zoom("BOTTOM_RIGHT", 1.5, 40, auto=False)
         self.assertEqual(self.scene.fcurves, [])
         self.assertEqual(self.keyed, [])
-        self.assert_framing(40, "BOTTOM_RIGHT", 1.5, places=4)
+        self.assert_framing(40, "BOTTOM_RIGHT", 1.5, places=2)
         self.assertEqual(self.notes, [])
 
     def _punched(self):
@@ -319,49 +320,54 @@ class TestAutoKeyingOff(ZoomCase):
         self.keyed.clear()
         self.notes.clear()
 
-    def test_a_keyed_strip_moves_as_a_whole_and_the_key_count_stays(self):
+    def _snapshot(self):
+        return ({p: [(f, v) for f, v in pts] for p, pts in self.props().items()},
+                {p: getattr(self.strip.transform, p) for p in PROPS})
+
+    def test_a_keyed_strip_is_refused_and_nothing_changes(self):
         self._punched()
-        before = self.frames()
-        n = rf.framing_key_count(self.scene, self.strip)
-        self.zoom("BOTTOM_RIGHT", 2.0, 100, auto=False)
-        self.assertEqual(self.frames(), before)
-        self.assertEqual(rf.framing_key_count(self.scene, self.strip), n)
-        self.assertEqual(self.keyed, [])
-        self.assert_framing(100, "BOTTOM_RIGHT", 2.0)                  # on a key: the framing there is the preset's
-        self.assertIn("every key of 'Shot' moved (2 keys)", self.notes)
-        for frame in range(1, 201):
-            self.assertGreaterEqual(_slack(self.scene, self.strip, frame), -1e-6, frame)
+        _goto(self.scene, self.strip, 50)
+        before = self._snapshot()
+        with self.assertRaises(rf.ReframeError) as cm:
+            self.zoom("BOTTOM_RIGHT", 2.0, 50, auto=False)
+        self.assertEqual(str(cm.exception), "'Shot' has framing keys: turn Auto Keying on to key this framing at the current "
+                                            "frame, or Reset Framing first.")
+        self.assertEqual(self._snapshot(), before)
 
-    def test_between_keys_the_framing_there_is_close_to_the_preset(self):
-        self.zoom("TOP_LEFT", 2.0, 1)
-        self.zoom("TOP_RIGHT", 2.0, 100)
-        self.zoom("CENTER", 2.0, 50, auto=False)                        # the framing between the keys is about the centre
-        got, want = _framing_at(self.scene, self.strip, 50), self.preset("CENTER", 2.0)
-        for k in want:
-            self.assertAlmostEqual(got[k], want[k], places=1, msg=k)
-
-    def test_keys_that_hit_the_edge_stop_there_and_the_report_counts_them(self):
-        self._punched()                                                # TOP_LEFT 2x at 1, CENTER 1.5x at 100
-        self.zoom("TOP_RIGHT", 2.0, 1, auto=False)                     # the whole framing moves right: the key at 100 cannot
-        stopped = [n for n in self.notes if n.endswith("stopped at the edge")]
-        self.assertEqual(stopped, ["1 key stopped at the edge"])
-        self.assert_framing(1, "TOP_RIGHT", 2.0)
-        for frame in range(1, 201):
-            self.assertGreaterEqual(_slack(self.scene, self.strip, frame), -1e-6, frame)
-
-    def test_a_followed_strip_is_zoomed_not_refused(self):
+    def test_a_followed_strip_is_refused_the_same_way_and_keeps_its_follow(self):
         rf.reframe_strip(self.scene, self.strip, "CROP")
         rf.apply_follow(self.scene, {"Shot": [(1, 0.3), (50, 0.5), (100, 0.8)]})
-        keys = self.frames()["offset_x"]
-        self.zoom("CENTER", 2.0, 50, auto=False)
-        self.assertEqual(self.frames()["offset_x"], keys)                  # no key added
-        self.assert_framing(50, "CENTER", 2.0, places=1)
+        _goto(self.scene, self.strip, 50)
+        before = self._snapshot()
+        with self.assertRaises(rf.ReframeError):
+            self.zoom("CENTER", 2.0, 50, auto=False)
+        self.assertEqual(self._snapshot(), before)
 
-    def test_the_report_line_says_keyed_at_a_frame_or_every_key_moved(self):
+    def test_the_report_line_says_keyed_at_a_frame_or_why_it_left_the_strip_alone(self):
         out = rz.zoom_strips(self.scene, [self.strip], "TOP_LEFT", 2.0, True)
         self.assertEqual(out["message"], "Zoomed 1 strip to Top Left at 2x, keyed at frame 1")
         out = rz.zoom_strips(self.scene, [self.strip], "CENTER", 1.5, False)
-        self.assertEqual(out["message"], "Zoomed 1 strip to Centre at 1.5x; every key of 'Shot' moved (1 keys)")
+        self.assertEqual(out["done"], [])
+        self.assertEqual(out["message"], "left alone: " + rr.refusal("Shot"))
+        out = rz.zoom_strips(self.scene, [self.strip], "CENTER", 1.5, False, tool=True)
+        self.assertIn("call zoom_to with key=true", out["message"])
+        self.assertNotIn("turn Auto Keying on", out["message"])
+
+    def test_with_auto_keying_on_the_preset_is_exact_at_the_frame_also_after_a_frame_change(self):
+        self.zoom("TOP_LEFT", 2.0, 1)
+        self.zoom("CENTER", 1.5, 100)
+        for region, zoom, frame in (("BOTTOM_RIGHT", 2.0, 50), ("TOP_RIGHT", 1.5, 50), ("CENTER", 2.0, 77)):
+            self.zoom(region, zoom, frame, auto=True)
+            sh = self.strip.transform
+            here = {p: getattr(sh, p) for p in PROPS}
+            want = rp.plain_part(1920, 1080, 1080, 1920, *rz.zoom_offsets(region), zoom, free=True)
+            self.assertAlmostEqual(here["scale_x"], want.scale, 6)
+            self.assertAlmostEqual(here["offset_x"], want.offset[0], 6)
+            self.assertAlmostEqual(here["offset_y"], want.offset[1], 6)
+            _goto(self.scene, self.strip, 150)
+            _goto(self.scene, self.strip, frame)
+            self.assertEqual({p: getattr(sh, p) for p in PROPS}, here)
+            self.assert_framing(frame, region, zoom, places=1)
 
 
 class TestPart(unittest.TestCase):
@@ -389,22 +395,44 @@ class TestPart(unittest.TestCase):
     def test_auto_keying_off_an_unkeyed_part_is_set(self):
         strips, top, _b, backend = _split("split_half")
         out = self.zoom(backend, strips, "BOTTOM_RIGHT", 2.0, False)
-        self.assertEqual((out["status"], out["keyed"], out["every"]), ("ok", [], {}))
+        self.assertEqual((out["status"], out["keyed"]), ("ok", []))
         self.assertFalse(backend.has_keys(None, top))
         got = ra.inside_of(None, top, backend)
         self.assertEqual([got["x"], got["y"], got["zoom"]], [1.0, -1.0, 2.0])
 
-    def test_auto_keying_off_a_keyed_part_moves_every_anchor_and_adds_none(self):
+    def test_auto_keying_off_a_keyed_part_is_refused_and_nothing_changes(self):
         strips, top, _b, backend = _split("split_half")
         backend.frame = 1
         self.zoom(backend, strips, "TOP_LEFT", 2.0, True)
         backend.frame = 60
         self.zoom(backend, strips, "CENTER", 1.5, True)
+        before = dict(backend.anchors(top))
         out = self.zoom(backend, strips, "BOTTOM_RIGHT", 2.0, False)
-        self.assertEqual((out["keyed"], out["every"]), ([], {"clip": 2}))
-        self.assertEqual(sorted(backend.anchors(top)), [1, 60])
-        now = self.inside(top, backend, 60)
-        self.assertEqual([round(now.x, 2), round(now.y, 2), round(now.zoom, 2)], [1.0, -1.0, 2.0])
+        self.assertEqual((out["status"], out["keyed"], dict(backend.anchors(top))), ("nothing", [], before))
+        self.assertEqual(out["skipped"], [{"strip": "clip", "reason": rr.refusal("clip")[7:]}])
+
+    def test_a_failure_inside_is_a_skip_with_its_reason_and_no_traceback(self):
+        strips, top, _b, backend = _split("split_half")
+        with mock.patch.object(backend, "key_part", side_effect=ra.LayoutError("could not key")):
+            out = self.zoom(backend, strips, "CENTER", 2.0, True)
+        self.assertEqual((out["status"], out["skipped"]), ("nothing", [{"strip": "clip", "reason": "could not key"}]))
+        with mock.patch.object(ra, "_keyed_parts", side_effect=ValueError("bad anchors")):
+            out = self.zoom(backend, strips, "CENTER", 2.0, True)
+        self.assertEqual(out["skipped"], [{"strip": "clip", "reason": "bad anchors"}])
+        with mock.patch.object(ra, "_show", side_effect=ra.LayoutError("cannot show")):
+            out = self.zoom(backend, strips, "CENTER", 2.0, False)
+        self.assertEqual(out["skipped"], [{"strip": "clip", "reason": "cannot show"}])
+
+    def test_zoom_strips_never_lets_it_escape(self):
+        strip = _strip(R._Scene((1080, 1920)))
+        strip["is_split"] = True
+        fake = {R._PKG + ".reframe_layouts": types.SimpleNamespace(BlenderBackend=lambda scene: None)}
+        with mock.patch.dict(sys.modules, fake), \
+                mock.patch.object(rz._layouts, "zoom_inside", return_value={"status": "nothing", "skipped": [
+                    {"strip": "Shot", "reason": "could not key"}], "message": "no"}), \
+                mock.patch.object(rz._layouts, "is_split_part", lambda s: True):
+            out = rz.zoom_strips(R._Scene((1080, 1920)), [strip], "CENTER", 2.0, True)
+        self.assertEqual((out["done"], out["skipped"]), ([], [{"strip": "Shot", "reason": "'Shot' could not key"}]))
 
     def test_the_other_part_is_untouched(self):
         strips, _top, bottom, backend = _split("split_half")
@@ -520,6 +548,42 @@ class TestOldPunchIns(ZoomCase):
         self.assertEqual(self.scene.fcurves, [])
         self.assertIsNone(self.strip.get(rp.PUNCH))
 
+    def test_frame_subject_really_runs_on_it(self):
+        _goto(self.scene, self.strip, 60)
+        said = rf.frame_subject(self.scene, self.strip, "face", (0.3, 0.3, 0.1, 0.2), True)
+        self.assertIsNone(self.strip.get(rp.PUNCH))
+        self.assertTrue(rf.frames_shared(self.scene, self.strip))
+        self.assertIn("keyed at frame 60", said)
+        self.assertIn(60, self.frames()["offset_x"])
+        for frame in range(1, 201):
+            self.assertGreaterEqual(_slack(self.scene, self.strip, frame), -1e-6, frame)
+
+    def _make_vertical(self, **kw):
+        self.scene.name = "Scene"
+        captions = types.SimpleNamespace(relayout_captions=lambda scene, old: {})
+        with mock.patch.dict(sys.modules, {R._PKG + ".captions_ops": captions}):
+            return rf.make_vertical(self.scene, "CROP", False, kw.pop("resolution", "1080x1080"), names=kw.pop("names", ["Shot"]))
+
+    def test_make_vertical_run_again_keeps_the_keys_covered_and_reports_the_linear_note(self):
+        out = self._make_vertical()
+        self.assertEqual((out["kept"], out["skipped"]), (["Shot"], []))
+        self.assertIn(rf.LINEAR_NOTE, out["notes"])
+        self.assertIsNone(self.strip.get(rp.PUNCH))
+        self.assertEqual(dict(self.strip[rp.MARKER]), {"w": 1080, "h": 1080})
+        self.assertEqual(self.frames(), {p: [1, 13, 188, 200] for p in PROPS})
+        for frame in range(1, 201, 7):
+            self.assertGreaterEqual(_slack(self.scene, self.strip, frame), -1e-6, frame)
+
+    def test_make_vertical_leaves_a_strip_with_a_locked_curve_alone_and_goes_on(self):
+        other = _strip(self.scene, name="Other")
+        self.scene.fcurves[0].lock = True
+        out = self._make_vertical(names=["Shot", "Other"])
+        self.assertEqual([x["strip"] for x in out["skipped"]], ["Shot"])
+        self.assertIn("locked", out["skipped"][0]["reason"])
+        self.assertEqual(out["added"], ["Other"])
+        self.assertIsNotNone(self.strip.get(rp.PUNCH))                 # untouched, with its message
+        self.assertIsNotNone(rf.plain_marker(other))
+
     def test_a_locked_curve_keeps_the_marker_and_says_so(self):
         self.scene.fcurves[0].lock = True
         with self.assertRaises(rf.ReframeError):
@@ -594,15 +658,16 @@ class TestOtherKeys(ZoomCase):
         rf.clear_plain(self.scene, self.strip)                              # Reset Framing: every framing key goes (#745)
         self.assertEqual(self.scene.fcurves, [])
 
-    def test_zoom_to_on_a_hand_keyed_zoom_follows_the_rule_and_is_not_refused(self):
+    def test_zoom_to_on_a_hand_keyed_zoom_follows_the_rule(self):
         rf.reframe_strip(self.scene, self.strip, "CROP")
         self.strip.transform.keyframe_insert("scale_x", frame=11)
         self.zoom("CENTER", 2.0, 11)                                        # Auto Keying on: one framing key at 11
         self.assertTrue(rf.frames_shared(self.scene, self.strip))
         self.assert_framing(11, "CENTER", 2.0)
-        self.zoom("TOP_LEFT", 1.5, 11, auto=False)                          # off: the key moves, none is added
+        with self.assertRaises(rf.ReframeError):                            # off: a keyed framing is refused, nothing moves
+            self.zoom("TOP_LEFT", 1.5, 11, auto=False)
         self.assertEqual(self.frames(), {p: [11] for p in PROPS})
-        self.assert_framing(11, "TOP_LEFT", 1.5)
+        self.assert_framing(11, "CENTER", 2.0)
 
 
 class TestToolArguments(unittest.TestCase):
@@ -621,14 +686,15 @@ class TestToolArguments(unittest.TestCase):
     def tearDownClass(cls):
         cls._patch.stop()
 
-    def _run(self, **kw):
+    def _run(self, auto=False, **kw):
         mod, F = self.mod, self.F
-        scene = types.SimpleNamespace(name="Scene", sequence_editor=object())
+        scene = types.SimpleNamespace(name="Scene", sequence_editor=object(),
+                                      tool_settings=types.SimpleNamespace(use_keyframe_insert_auto=auto))
         strips = F._edit()
         calls = []
         done = {"done": ["clip"], "skipped": [], "message": "Zoomed 1 strip"}
 
-        def zoom_strips(scene_, found, region, factor, auto_key=False):
+        def zoom_strips(scene_, found, region, factor, auto_key=False, tool=False):
             calls.append((region, factor, auto_key, [s.name for s in found]))
             return done
         with mock.patch.object(mod._wand, "_tool_scene", return_value=scene), \
@@ -659,19 +725,30 @@ class TestToolArguments(unittest.TestCase):
             self.assertEqual(calls, [])
             undo.assert_not_called()
 
-    def test_zoom_to_with_pan_or_key_is_refused_with_the_reason(self):
-        for kw in ({"pan_x": 0.5}, {"pan_y": -1}, {"key": True}):
+    def test_zoom_to_with_pan_is_refused_with_the_reason(self):
+        for kw in ({"pan_x": 0.5}, {"pan_y": -1}):
             out, calls, undo = self._run(zoom_to="centre", **kw)
             self.assertEqual(out["status"], "error", kw)
             self.assertIn("cannot be combined", out["message"])
             self.assertEqual(calls, [])
             undo.assert_not_called()
 
+    def test_key_with_zoom_to_keys_whatever_the_scenes_auto_keying_says(self):
+        for scene_auto in (False, True):
+            for key in (False, True):
+                _out, calls, _undo = self._run(zoom_to="centre", key=key, auto=scene_auto)
+                self.assertEqual(calls, [("CENTER", 2.0, key or scene_auto, ["clip"])], (scene_auto, key))
+
+    def test_key_with_zoom_to_does_not_also_key_frame_inside(self):
+        out, calls, _undo = self._run(zoom_to="centre", key=True)
+        self.assertNotIn("framed", out)
+        self.assertEqual(len(calls), 1)
+
     def test_the_old_punch_in_argument_is_ignored_with_a_note_and_never_fails(self):
         out, calls, _undo = self._run(zoom_to="centre", zoom=1.5, punch_in=True)
         self.assertEqual((out["status"], out["zoomed"]), ("ok", ["clip"]))
         self.assertEqual(calls, [("CENTER", 1.5, False, ["clip"])])         # zoomed like any other call
-        self.assertIn("punch_in is ignored", out["message"])
+        self.assertIn("punch_in is ignored: call zoom_to with key=true at two frames", out["message"])
         out, calls, _undo = self._run(punch_in=True)
         self.assertEqual(out["status"], "ok")
         self.assertIn("punch_in is ignored", out["message"])
@@ -726,14 +803,17 @@ class _Rec:
         return op
 
 
-rr_KEY_NOTE = "Auto Keying on: keys this frame; off: moves the whole keyed framing."
+rr = _import("wand.reframe_rule")
 
 
 class TestNoPunchIn(unittest.TestCase):
 
     def test_the_dialog_has_no_punch_in_or_ease_and_the_code_is_gone(self):
         src = (_ADDON / "reframe_zoom.py").read_text(encoding="utf-8")
-        for word in ("punch_in", "ease_s", "ease:", "redo_punch", "punch_frames", "Punch In"):
+        self.assertEqual(src.count("punch_in"), 1)              # only the hidden, ignored property of old scripts
+        line = next(x for x in src.splitlines() if "punch_in" in x)
+        self.assertTrue("HIDDEN" in line and "SKIP_SAVE" in line and "BoolProperty" in line)
+        for word in ("ease_s", "ease:", "redo_punch", "punch_frames", "Punch In"):
             self.assertNotIn(word, src, word)
         self.assertNotIn("ease_framing_keys", (_ADDON / "reframe.py").read_text(encoding="utf-8"))
         self.assertFalse(hasattr(rz, "punch_frames") or hasattr(rz, "redo_punch"))
@@ -776,7 +856,7 @@ class TestPresetsAreOneList(unittest.TestCase):
         self.assertEqual(len(rows), 11)
         self.assertEqual([r[2] for r in rows[:5]], list(rz.PANEL_ORDER))
         self.assertEqual(menu.log[5][0], "--")                    # a separator after each zoom block
-        self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
+        self.assertEqual(rows[-1], ("Zoom To...", "ZOOM_IN", None, None, True))
 
     def test_a_sub_panel_has_the_five_regions_of_its_zoom_as_toolshelf_entries(self):
         for z_id, z_label, *_a in rz.ZOOMS:
@@ -824,7 +904,7 @@ class TestPresetsAreOneList(unittest.TestCase):
         rows = self._rows(panel.log)
         self.assertEqual({(r[2], r[3]) for r in rows[:-1]},
                          {(r_id, z_id) for z_id, *_a in rz.ZOOMS for r_id, *_b in rz.REGIONS})
-        self.assertEqual(rows[-1], ("Zoom To...", "KEYFRAME_HLT", None, None, True))
+        self.assertEqual(rows[-1], ("Zoom To...", "ZOOM_IN", None, None, True))
 
     def test_each_button_has_its_own_tooltip(self):
         tips = set()
@@ -837,9 +917,9 @@ class TestPresetsAreOneList(unittest.TestCase):
         self.assertTrue(any(t.startswith("Zoom to the top left corner of the picture, 2x") for t in tips))
         self.assertTrue(any(t.startswith("Zoom to the centre of the picture, 1.5x") for t in tips))
         dialog = rz.BFACW_OT_reframe_zoom_to.description(None, types.SimpleNamespace(region="", zoom="", dialog=True))
-        self.assertIn("region you choose", dialog)
+        self.assertIn("zoom you choose", dialog)
         self.assertNotIn("punch", dialog.lower())
-        self.assertTrue(all(rr_KEY_NOTE in t for t in tips))                 # the sentence the Zoom buttons share
+        self.assertTrue(all(rr.ZOOM_TO_NOTE in t for t in tips))                 # the sentence the Zoom buttons share
 
     def test_the_icon_script_draws_the_five_icons(self):
         text = (_ROOT / "_misc" / "build_reframe_icons.py").read_text(encoding="utf-8")

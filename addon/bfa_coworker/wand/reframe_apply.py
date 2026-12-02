@@ -821,11 +821,10 @@ def nudge_inside(scene: Any, strips: Any, names: list[str], backend: Backend, ac
 def zoom_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: float, y: float,
                 zoom: float, auto_key: bool = False) -> dict[str, Any]:
     """Zoom To on split parts: the region (*x*, *y* as Frame Inside's: -1 .. 1, a corner is +-1 +-1) at *zoom* inside each
-    part named, by the keys rule of Pan and Zoom (:func:`reframe_rule.rule`, #769): with *auto_key* (Auto Keying on) the
-    framing is keyed as an anchor at the current frame, on a part with or without keys; without it a part that has no keys is
-    set, and a keyed one moves as a whole so the framing now becomes the preset's (``every``: part -> anchors moved).  A part
-    keyed by Follow Subject or Track All is refused (its keys stay), as by Pan and Zoom.  ``keyed`` in the answer: the parts
-    keyed at the current frame."""
+    part named, an absolute framing, by :func:`reframe_rule.rule` (#769): with *auto_key* (Auto Keying on) it is keyed as an
+    anchor at the current frame, on a part with or without keys; without it a part that has no keys is set and a keyed one is
+    refused (:func:`reframe_rule.refusal`).  A part keyed by Follow Subject or Track All is refused (its keys stay), as by Pan
+    and Zoom.  ``keyed`` in the answer: the parts keyed at the current frame."""
     found = _by_name(strips)
     done: list[str] = []
     keyed: list[str] = []
@@ -848,27 +847,24 @@ def zoom_inside(scene: Any, strips: Any, names: list[str], backend: Backend, x: 
         if why:
             skipped.append({"strip": name, "reason": why})
             continue
-        wanted = ri.Inside(float(x), float(y), float(zoom))
-        framing = ri.framing_from_inside(wanted, rect, sw, sh)
-        how = rr.rule(rr.SET_FRAMING, bool(auto_key), bool(anchors))
-        if not how.key:
-            _show(strip, layout_id, index, framing, sw, sh, fw, fh)
-        else:
-            if how.scope == rr.ALL:
-                now = ri.inside_from_framing(_framing(strip, layout_id, index, sw, sh, fw, fh), rect, sw, sh)
-                anchors, stopped = ri.moved_to(anchors, now, wanted, rect, sw, sh)
-                every[name] = len(anchors)
-                if stopped:
-                    notes.append(rr.edge_note(stopped))
+        try:
+            wanted = ri.Inside(float(x), float(y), float(zoom))
+            framing = ri.framing_from_inside(wanted, rect, sw, sh)
+            how = rr.rule(rr.SET_FRAMING, bool(auto_key), bool(anchors))
+            if how.scope == rr.REFUSE:
+                raise LayoutError(rr.refusal(name)[len(name) + 3:])
+            if not how.key:
+                _show(strip, layout_id, index, framing, sw, sh, fw, fh)
             else:
                 anchors[frame] = (framing.u, framing.v, framing.zoom)
+                backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
                 keyed.append(name)
-            backend.key_part(scene, strip, anchors, _keyed_parts(strip, layout_id, index, anchors, sw, sh, fw, fh))
+        except (LayoutError, ValueError) as ex:
+            skipped.append({"strip": name, "reason": str(ex)})
+            continue
         done.append(name)
     out = _inside_result("Zoomed", done, skipped)
     out["keyed"] = keyed
-    out["every"] = every
-    out["notes"] = list(dict.fromkeys(notes))
     return out
 
 

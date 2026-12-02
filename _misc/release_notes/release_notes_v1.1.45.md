@@ -48,7 +48,7 @@
 - **Files from 1.1.44 keep working.** An unkeyed Centre Crop modifier turns into the plain crop the next time you run Make Vertical or choose Centre Crop on that strip. A strip with keys, or Blur Fill, keeps its modifier. Zoom below 1 counts as 1, so the frame is always covered.
 
 ### 🔍 **Zoom To a Region** (#542)
-- **Strip → Reframe → Zoom To** zooms the selected shot into the centre or a corner (the entries are named like "Top Left 2x"; 1.5x and 2x). **Zoom To...** opens a dialog for a region and zoom of your own. It keys like the Zoom buttons: with Auto Keying on it keys the framing at the current frame, so Zoom To at one frame and again at another makes a punch-in that the Graph Editor shapes. It uses the strip's own Crop and Transform, so there are no black edges and playback stays fast.
+- **Strip → Reframe → Zoom To** zooms the selected shot into the centre or a corner (the entries are named like "Top Left 2x"; 1.5x and 2x). **Zoom To...** opens a dialog for a region and zoom of your own. It keys like the Zoom buttons: with Auto Keying on it keys the framing at the current frame, so Zoom To at one frame and again at another makes a punch-in (straight-line keys, so the picture always covers the frame). With Auto Keying off it sets a strip without keys and leaves a keyed one alone, saying so. It uses the strip's own Crop and Transform, so there are no black edges and playback stays fast.
 - **Reset Framing** brings back the plain crop and leaves no keys. The agent has the same through `reframe_strips` (`zoom_to`).
 
 ### 🪟 **Frame Inside: Pan and Zoom Inside Each Part of a Split** (#625)

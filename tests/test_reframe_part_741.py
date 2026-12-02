@@ -239,14 +239,14 @@ class TestResetAndZoomTo(unittest.TestCase):
         self.assertAlmostEqual(_now(strips, "clip (bottom)", backend)["zoom"], 1.0, 3)
 
     def test_zoom_to_follows_the_keys_rule_on_a_part_that_has_keys(self):
-        # #769: it no longer replaces the keys: Auto Keying off moves the whole framing, on keys the current frame
+        # #769: a keyed part is refused with Auto Keying off (nothing moves); on, the preset is keyed at the current frame
         strips, top, _b, backend = _split("split_half")
         backend.frame = 1
         ra.set_inside(None, strips, ["clip"], backend, x=-0.5, zoom=1.0, key=True)
+        before = dict(backend.anchors(top))
         out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 1.5)
-        self.assertEqual((sorted(backend.anchors(top)), out["every"]), ([1], {"clip": 1}))
-        self.assertTrue(_now(strips, "clip", backend)["keyed"])
-        self.assertAlmostEqual(_now(strips, "clip", backend)["zoom"], 1.5, 3)
+        self.assertEqual((out["status"], dict(backend.anchors(top))), ("nothing", before))
+        self.assertIn("turn Auto Keying on", out["skipped"][0]["reason"])
         backend.frame = 40
         out = ra.zoom_inside(None, strips, ["clip"], backend, 0.0, 0.0, 2.0, True)
         self.assertEqual((sorted(backend.anchors(top)), out["keyed"]), ([1, 40], ["clip"]))
@@ -685,6 +685,34 @@ class TestMargin(unittest.TestCase):
                         cases += 1
         self.assertGreater(cases, 150)
         self.assertLess(worst, 1e-6)
+
+
+class TestRandomZoomTo(unittest.TestCase):
+    """Random Zoom To on a part, Auto Keying on and off (#769): on keys an anchor at the frame; off sets a part without keys and
+    refuses one with keys, changing nothing; no traceback ever."""
+
+    def test_random_sequences(self):
+        import random
+        rng = random.Random(769)
+        for _seq in range(60):
+            strips, top, _b, backend = _split("split_half")
+            for _step in range(rng.randint(2, 10)):
+                backend.frame = rng.randint(1, 200)
+                auto = rng.random() < 0.6
+                x, y, zoom = rng.choice([-1.0, 0.0, 1.0]), rng.choice([-1.0, 0.0, 1.0]), rng.choice([1.5, 2.0])
+                before = dict(backend.anchors(top))
+                out = ra.zoom_inside(None, strips, ["clip"], backend, x, y, zoom, auto)
+                if before and not auto:
+                    self.assertEqual((out["status"], dict(backend.anchors(top))), ("nothing", before))
+                    self.assertIn("turn Auto Keying on", out["skipped"][0]["reason"])
+                elif auto:
+                    self.assertEqual(out["keyed"], ["clip"])
+                    self.assertEqual(sorted(backend.anchors(top)), sorted(set(before) | {backend.frame}))
+                    now = ra.inside_of(None, top, backend)
+                    for got, want in zip((now["x"], now["y"], now["zoom"]), (x, y, zoom)):
+                        self.assertAlmostEqual(got, want, delta=0.03)
+                else:
+                    self.assertEqual((out["status"], out["keyed"], backend.anchors(top)), ("ok", [], {}))
 
 
 class TestKeyCount(unittest.TestCase):

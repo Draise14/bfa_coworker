@@ -734,10 +734,15 @@ def make_vertical(scene: Any, mode: str = "CROP", in_copy: bool = True, resoluti
     target.render.resolution_x, target.render.resolution_y = w, h
     ed = target.sequence_editor
     done: dict[str, list[str]] = {"added": [], "kept": [], "reset": [], "converted": []}
+    notes: list[str] = []
+    skipped: list[dict[str, str]] = []
     for name in names:
         strip = ed.strips_all.get(name)
         if strip is not None:
-            done[reframe_strip(target, strip, mode, reset)].append(name)
+            try:
+                done[reframe_strip(target, strip, mode, reset, notes)].append(name)
+            except ReframeError as ex:                  # e.g. a locked framing curve: this strip stays, the others go on
+                skipped.append({"strip": name, "reason": str(ex)})
     # Coworker captions laid out again for the new frame (#497); text strips get no Reframe.
     from .captions_ops import relayout_captions
     captions = relayout_captions(target, old_res)
@@ -755,7 +760,8 @@ def make_vertical(scene: Any, mode: str = "CROP", in_copy: bool = True, resoluti
     return {"scene": target.name, "source_scene": scene.name, "copied": copied, "mode": mode,
             "resolution": [w, h], "added": done["added"], "kept": done["kept"], "reset": done["reset"],
             "converted": done["converted"], "captions": captions, "left_alone": left_alone,
-            "scope": SCOPE_NOTE, "hint": CROP_HINT if mode == "CROP" else ""}
+            "scope": SCOPE_NOTE, "hint": CROP_HINT if mode == "CROP" else "", "notes": list(dict.fromkeys(notes)),
+            "skipped": skipped}
 
 
 # -- Nudge / mode / reset ------------------------------------------------------------------
@@ -767,6 +773,11 @@ def auto_keying(context_or_scene: Any) -> bool:
         return bool(context_or_scene.tool_settings.use_keyframe_insert_auto)
     except AttributeError:
         return False
+
+
+def moved_note(name: str, count: int) -> str:
+    """``every key of 'x' moved (3 keys)`` for the report line."""
+    return "every key of '{:s}' moved ({:d} key{:s})".format(name, count, "" if count == 1 else "s")
 
 
 def _keyed(keyed_at: list[int] | None, scene: Any, keyed: bool) -> None:
@@ -798,7 +809,7 @@ def _nudge_input(scene: Any, mod: Any, name: str, change: Any, auto_key: bool, k
         fc.update()
         set_inputs(mod, {name: change(now)})
         if notes is not None:
-            notes.append("every key of '{:s}' moved ({:d} keys)".format(strip.name, len(fc.keyframe_points)))
+            notes.append(moved_note(strip.name, len(fc.keyframe_points)))
 
 
 def _set_animated(scene: Any, mod: Any, name: str, value: Any, auto_key: bool = False) -> bool:
@@ -1030,9 +1041,9 @@ def _rekey_for_frame(scene: Any, strip: Any, notes: list[str] | None = None) -> 
 
 def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes: list[str] | None = None,
                target: dict[str, float] | None = None) -> None:
-    """Pan or zoom a plain strip with keys (#745).  *action* ``rr.SET_FRAMING`` (Zoom To, #769): the same rule for the *target*
-    framing (``Offset X``, ``Offset Y``, ``Zoom``): ``FRAME`` keys it at the current frame, ``ALL`` moves and zooms every key by
-    the difference between the framing now and the target, so the framing now becomes the target.  A framing key always carries all four channels.  ``how.scope`` ``FRAME``: the
+    """Pan or zoom a plain strip with keys (#745).  *action* ``rr.SET_FRAMING`` (Zoom To, #769): the *target* framing (``Offset X``,
+    ``Offset Y``, ``Zoom``) is keyed at the current frame (``FRAME`` only: an absolute framing never moves a keyed one as a
+    whole).  A framing key always carries all four channels.  ``how.scope`` ``FRAME``: the
     change is keyed on the current frame (the four values there), every other key stays as it is; ``ALL`` (a zoom with Auto
     Keying off on a keyed strip): every key pans by the step (each clamped to its own limit) or zooms and keeps its own subject,
     none is added.  The strip has no crop while it is
@@ -1051,21 +1062,8 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
     if how.scope == rr.ALL:                                # Auto Keying off: every key moves by the step, none is added
         factor = (1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step)
         parts = {}
-        stopped_at = 0
-        if action == rr.SET_FRAMING:
-            here = old[frame]
-            at_now = rp.plain_framing(sw, sh, mw, mh, here["scale_x"], (here["offset_x"], here["offset_y"]))
-            dx, dy = target["Offset X"] - at_now["Offset X"], target["Offset Y"] - at_now["Offset Y"]
-            zoom_by = target["Zoom"] / at_now["Zoom"]
         for fr in sorted(set(frames) | {frame}):
-            if action == rr.SET_FRAMING:                   # every key moves and zooms by what the framing now needs
-                v = old[fr]
-                at = rp.plain_framing(sw, sh, mw, mh, v["scale_x"], (v["offset_x"], v["offset_y"]))
-                ox, oy, z = at["Offset X"] + dx, at["Offset Y"] + dy, at["Zoom"] * zoom_by
-                if fr in frames and (abs(ox) > 1.0 + 1e-6 or abs(oy) > 1.0 + 1e-6 or not 1.0 - 1e-6 <= z <= 10.0 + 1e-6):
-                    stopped_at += 1
-                parts[fr] = rp.plain_part(sw, sh, fw, fh, rm.clamp(ox), rm.clamp(oy), min(10.0, max(1.0, z)), free=True)
-            elif action in rr.ZOOM_ACTIONS:                # every key zooms and keeps what it looks at
+            if action in rr.ZOOM_ACTIONS:                  # every key zooms and keeps what it looks at
                 fm = read.framing(fr)
                 zoom = min(10.0, max(1.0, fm.zoom / rm.BLEED * factor)) * rm.BLEED
                 parts[fr] = rp.free_framing_part(sw, sh, fw, fh, _rl.Framing(fm.u, fm.v, zoom))
@@ -1080,11 +1078,8 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
         if frame not in frames:
             del parts[frame]
         if notes is not None:
-            notes.append("every key of '{:s}' moved ({:d} keys)".format(strip.name, len(frames)))
-            if action == rr.SET_FRAMING:
-                if stopped_at:
-                    notes.append(rr.edge_note(stopped_at))
-            elif action in rr.PAN_ACTIONS:
+            notes.append(moved_note(strip.name, len(frames)))
+            if action in rr.PAN_ACTIONS:
                 name, d = _PAN_STEPS[action]
                 stopped = 0
                 for fr in frames:
@@ -1097,7 +1092,7 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
             elif all(abs(min(10.0, max(1.0, read.framing(fr).zoom / rm.BLEED * factor)) - read.framing(fr).zoom / rm.BLEED)
                      < 1e-9 for fr in frames):
                 notes.append(rr.ZOOM_LIMIT[action])
-        props = _FRAME_PROPS if action in rr.ZOOM_ACTIONS or action == rr.SET_FRAMING else ("offset_x" if action in ("LEFT", "RIGHT") else "offset_y",)
+        props = _FRAME_PROPS if action in rr.ZOOM_ACTIONS else ("offset_x" if action in ("LEFT", "RIGHT") else "offset_y",)
         if _shift_in_place(curves, parts, props):
             _show_part(scene, strip, shown)                # the keys are where they were, only their values moved
             return
@@ -1155,17 +1150,18 @@ def _nudge_plain(scene: Any, strip: Any, action: str, step: float, auto_key: boo
 
 def zoom_plain(scene: Any, strip: Any, framing: dict[str, float], auto_key: bool = False,
                keyed_at: list[int] | None = None, notes: list[str] | None = None) -> str:
-    """Set a plain strip's framing (Zoom To, #769: *framing* is ``Offset X``, ``Offset Y``, ``Zoom``) by the keys rule of the Pan
-    and Zoom buttons (:func:`reframe_rule.rule`): Auto Keying on keys it at the current frame (all four channels), off sets an
-    unkeyed strip and moves a keyed one as a whole so the framing now becomes *framing*.  *keyed_at* / *notes* as in
-    :func:`apply_reframe`."""
+    """Set a plain strip's framing (Zoom To, #769: *framing* is ``Offset X``, ``Offset Y``, ``Zoom``), an absolute framing, by
+    :func:`reframe_rule.rule`: Auto Keying on keys it at the current frame (all four channels), off sets an unkeyed strip and
+    refuses a keyed one (``ReframeError``, :func:`reframe_rule.refusal`).  *keyed_at* / *notes* as in :func:`apply_reframe`."""
     release_punch(scene, strip, notes)              # an old Zoom To punch-in is ordinary framing keys now
     how = rr.rule(rr.SET_FRAMING, auto_key, framing_keyed(scene, strip))
+    if how.scope == rr.REFUSE:
+        raise ReframeError(rr.refusal(strip.name))
     if not how.key:
         build_plain(scene, strip, framing)
         return "zoomed"
     _key_plain(scene, strip, rr.SET_FRAMING, 0.0, how, notes, framing)
-    if keyed_at is not None and how.scope == rr.FRAME:
+    if keyed_at is not None:
         keyed_at.append(int(scene.frame_current))
     return "zoomed"
 
@@ -1201,7 +1197,7 @@ def _reframe_part(scene: Any, strip: Any, action: str, step: float, auto_key: bo
         keyed_at.append(int(scene.frame_current))
     if notes is not None:
         for name, count in (out.get("every") or {}).items():
-            notes.append("every key of '{:s}' moved ({:d} keys)".format(name, count))
+            notes.append(moved_note(name, count))
         notes.extend(out.get("notes") or [])
     return "reset" if action == "RESET_FRAMING" else "nudged" if action in {"LEFT", "RIGHT", "UP", "DOWN"} else "zoomed"
 
@@ -1463,7 +1459,7 @@ def _moved_note(notes: list[str]) -> str:
     """``moved the whole framing (N keys)`` from the pans' ``every key of 'x' moved (N keys)`` sentences ('' when none)."""
     import re
     counts = [int(m.group(1)) for n in notes for m in [re.search(r"\((\d+) keys?\)", n)] if m]
-    return "moved the whole framing ({:d} keys)".format(max(counts)) if counts else ""
+    return "moved the whole framing ({:d} key{:s})".format(max(counts), "" if max(counts) == 1 else "s") if counts else ""
 
 
 def _pan_to(scene: Any, strip: Any, amount: float, plus: str, minus: str, auto_key: bool, keyed_at: list[int],
@@ -1698,6 +1694,9 @@ class BFACW_OT_make_vertical(Operator):
             parts.append("{:d} part(s) of a split left alone".format(len(done["left_alone"])))
         if done.get("captions", {}).get("message"):
             parts.append(done["captions"]["message"])
+        parts.extend(done.get("notes") or [])
+        if done.get("skipped"):
+            parts.append("left alone: " + "; ".join(x["reason"] for x in done["skipped"][:2]))
         # the scope and (Centre Crop, no Follow Subject) the pan hint go in the same status line (#541)
         extra = [done.get("scope", "")] + ([done["hint"]] if done.get("hint") and not self.follow else [])
         self.report({'INFO'}, "Make Vertical: " + ", ".join(parts) + ". " + " ".join(x for x in extra if x))

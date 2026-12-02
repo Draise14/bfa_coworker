@@ -777,6 +777,9 @@ class TestReviewScenarios(PlainCase):
         del real
 
 
+FRAME_PROPS = ("offset_x", "offset_y", "scale_x", "scale_y")
+
+
 class TestRandomSequences(unittest.TestCase):
     """Random pan / zoom at random frames, Auto Keying on and off: the picture covers the frame at every frame from the first to
     the last key, and the four curves share their key frames after every step."""
@@ -791,12 +794,29 @@ class TestRandomSequences(unittest.TestCase):
                 strip = scene.add(size=size)
                 rf.reframe_strip(scene, strip, "CROP")
                 for _step in range(rng.randint(3, 14)):
-                    action = rng.choice(PAN + ZOOM)
+                    action = rng.choice(PAN + ZOOM + ("ZOOM_TO",))
                     frame = rng.randint(1, 250)
                     auto = rng.random() < 0.6
                     _goto(scene, strip, frame)
                     for _ in range(rng.randint(1, 8)):
-                        rf.apply_reframe(scene, strip, action, STEP, auto)
+                        if action == "ZOOM_TO":                     # Zoom To (#769): an absolute framing, by the same rule
+                            want = {"Offset X": rng.choice([-1.0, 0.0, 1.0]), "Offset Y": rng.choice([-1.0, 0.0, 1.0]),
+                                    "Zoom": rng.choice([1.5, 2.0])}
+                            keyed, before = rf.framing_keyed(scene, strip), {p: _pts(scene, strip, p) for p in FRAME_PROPS}
+                            if keyed and not auto:
+                                with self.assertRaises(rf.ReframeError):
+                                    rf.zoom_plain(scene, strip, want, auto)
+                                self.assertEqual({p: _pts(scene, strip, p) for p in FRAME_PROPS}, before)   # nothing changed
+                            else:
+                                rf.zoom_plain(scene, strip, want, auto)
+                                if auto:                            # exact at this frame, also after a frame change and back
+                                    here = _framing_at(scene, strip, frame)
+                                    _goto(scene, strip, frame + 7)
+                                    self.assertEqual(_framing_at(scene, strip, frame), here)
+                                    for k, v in want.items():
+                                        self.assertAlmostEqual(here[k], v, 1, (size, _seq, _step, k))
+                        else:
+                            rf.apply_reframe(scene, strip, action, STEP, auto)
                         _goto(scene, strip, frame)
                     self.assertTrue(rf.frames_shared(scene, strip), (size, _seq, _step))
                     frames = [f for f, _v in _pts(scene, strip, "offset_x")]

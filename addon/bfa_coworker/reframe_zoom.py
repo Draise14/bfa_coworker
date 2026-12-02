@@ -14,9 +14,9 @@ zoom is 1.5 or 2 over what just covers the frame.
 It sets the framing by the same keys rule as Reframe's Pan and Zoom buttons (:mod:`wand.reframe_rule`, #769):
 
 * Auto Keying on: the preset's framing is keyed at the current frame (all four channels), so a punch-in is Zoom To at one
-  frame and Zoom To again at another; the Graph Editor shapes the move.
-* Auto Keying off: a strip with no keys is set; a keyed one moves as a whole, so that the framing at the current frame becomes
-  the preset's (keys at their edge stop there).
+  frame and Zoom To again at another.  The keys are straight lines, which keep the picture covering the frame between them.
+* Auto Keying off: a strip with no keys is set; a keyed one is refused (a preset is an absolute framing: it would not stay
+  the preset between keys), and the message says to turn Auto Keying on or Reset Framing.
 
 On a part of a split (#741) the same preset is applied inside that part, in Frame Inside's terms, with anchors for the keys.
 """
@@ -116,9 +116,6 @@ def _zoom_part(scene: Any, strip: Any, region: str, zoom: float, auto_key: bool,
         raise _error("'{:s}' {:s}".format(strip.name, reason))
     if out.get("keyed"):
         keyed_at.append(int(scene.frame_current))
-    for name, count in (out.get("every") or {}).items():
-        notes.append("every key of '{:s}' moved ({:d} keys)".format(name, count))
-    notes.extend(out.get("notes") or [])
     return "zoomed"
 
 
@@ -142,8 +139,10 @@ def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, auto_key: bo
     return reframe.zoom_plain(scene, strip, {"Offset X": ox, "Offset Y": oy, "Zoom": zoom}, auto_key, keyed_at, notes)
 
 
-def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.0, auto_key: bool = False) -> dict[str, Any]:
-    """:func:`zoom_to` for each of *strips*: ``{"done": [names], "skipped": [{strip, reason}], "message": text}``."""
+def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.0, auto_key: bool = False,
+                tool: bool = False) -> dict[str, Any]:
+    """:func:`zoom_to` for each of *strips*: ``{"done": [names], "skipped": [{strip, reason}], "message": text}``.  *tool*: the
+    refusal of a keyed framing names the chat tool's ``key=true`` instead of Auto Keying."""
     from .reframe import ReframeError
     done, skipped, parts, keyed, notes = [], [], [], [], []
     for strip in strips:
@@ -153,7 +152,10 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
             if _layouts.is_split_part(strip):
                 parts.append(_layouts.part_label(strip))
         except ReframeError as ex:
-            skipped.append({"strip": strip.name, "reason": str(ex)})
+            reason = str(ex)
+            if tool:
+                reason = reason.replace("turn Auto Keying on", "call zoom_to with key=true")
+            skipped.append({"strip": strip.name, "reason": reason})
     label = next((r[1] for r in REGIONS if r[0] == region), region)
     message = ""
     if done:
@@ -186,17 +188,18 @@ class BFACW_OT_reframe_zoom_to(Operator):
     def description(cls, _context: Any, properties: Any) -> str:
         """The tooltip names the region and the zoom of the button (#742): "Zoom to the top left corner of the picture, 2x"."""
         if getattr(properties, "dialog", False):
-            return agent_line("Zoom To a region you choose, at a zoom you choose. " + rr.KEY_NOTE)
+            return agent_line("Zoom To a region and zoom you choose. " + rr.ZOOM_TO_NOTE)
         region = next((r for r in REGIONS if r[0] == getattr(properties, "region", "")), None)
         zoom = next((z for z in ZOOMS if z[0] == getattr(properties, "zoom", "")), None)
         if region is None or zoom is None:
             return cls.__doc__ or ""
         where = "the centre" if region[0] == "CENTER" else "the {:s} corner".format(region[1].lower())
-        return agent_line("Zoom to {:s} of the picture, {:s}. {:s}".format(where, zoom[1], rr.KEY_NOTE))
+        return agent_line("Zoom to {:s} of the picture, {:s}. {:s}".format(where, zoom[1], rr.ZOOM_TO_NOTE))
 
     region: EnumProperty(name="Region", items=_items(REGIONS), default="CENTER")  # type: ignore[valid-type]
     zoom: EnumProperty(name="Zoom", items=_items(ZOOMS), default="2.0")  # type: ignore[valid-type]
     dialog: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})  # type: ignore[valid-type]
+    punch_in: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})  # type: ignore[valid-type]  # removed (#769), ignored: old scripts
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -232,7 +235,7 @@ class BFACW_OT_reframe_zoom_to(Operator):
         return {'FINISHED'} if out["done"] else {'CANCELLED'}
 
 
-DIALOG_LABEL, DIALOG_ICON = "Zoom To...", "KEYFRAME_HLT"
+DIALOG_LABEL, DIALOG_ICON = "Zoom To...", "ZOOM_IN"
 # The regions in the order of the frame (top row, middle, bottom row), the same in the submenu and the panels; each has
 # its own full-colour icon (Coworker's, ``_misc/build_reframe_icons.py``), so the narrow, icons-only toolshelf can be read.
 PANEL_ORDER = ("TOP_LEFT", "TOP_RIGHT", "CENTER", "BOTTOM_LEFT", "BOTTOM_RIGHT")

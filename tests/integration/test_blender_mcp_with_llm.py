@@ -48,6 +48,8 @@ _REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if _REPO_DIR not in sys.path:
     sys.path.insert(0, _REPO_DIR)
 
+from tests.utils.blender_profile import isolate_blender_profile  # noqa: E402
+
 # Fixed ports (avoid existing 9876-9878).
 _PORT_BLENDER = 9879
 _PORT_MOCK_LLM = 9880
@@ -109,6 +111,8 @@ def _blender_env(tmpdir: str) -> dict[str, str]:
     """
     env = os.environ.copy()
     env["HOME"] = tmpdir
+    # HOME is not what Blender reads on Windows: move the user files too (#752).
+    isolate_blender_profile(env, tmpdir)
     env["ASAN_OPTIONS"] = ":".join(filter(None, [
         env.get("ASAN_OPTIONS", ""),
         "alloc_dealloc_mismatch=0",

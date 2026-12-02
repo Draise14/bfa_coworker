@@ -63,6 +63,7 @@ if _REPO_DIR not in sys.path:
 os.environ.setdefault("GLOBAL_TIMEOUT_SCALE", "6")
 
 from tests.mcp_client import MCPClient  # noqa: E402
+from tests.utils.blender_profile import isolate_blender_profile  # noqa: E402
 
 # Fixed port for this test class (avoids 9876-9881 used by other suites).
 _PORT = 9882
@@ -75,6 +76,8 @@ def _blender_env(tmpdir: str) -> dict[str, str]:
     """Return an environment for Blender sub-processes with an isolated HOME."""
     env = os.environ.copy()
     env["HOME"] = tmpdir
+    # HOME is not what Blender reads on Windows: move the user files too (#752).
+    isolate_blender_profile(env, tmpdir)
     env["ASAN_OPTIONS"] = ":".join(filter(None, [
         env.get("ASAN_OPTIONS", ""),
         "alloc_dealloc_mismatch=0",

@@ -45,6 +45,9 @@ class _Op:
         self.action = action
         self.step = 0.1 if step is None else step
         self._set = step is not None
+        # Blender: an operator's own properties are asked through ``self.properties`` (the operator itself has no
+        # ``is_property_set``: "is_property_set('step') not found", seen in Bforartists 5.2.3)
+        self.properties = SimpleNamespace(is_property_set=self.is_property_set)
         self.ran = []
         self.reports = []
 
@@ -98,6 +101,16 @@ class TestInvoke(unittest.TestCase):
                 self.assertEqual(result, {'FINISHED'}, action)
                 self.assertEqual(len(op.ran), 1, action)
                 self.assertAlmostEqual(op.ran[0], want, msg=(action, shift, ctrl))
+
+    def test_invoke_asks_the_operators_properties_not_the_operator(self):
+        text = (R._ADDON / "reframe.py").read_text(encoding="utf-8") if hasattr(R, "_ADDON") else             (__import__("pathlib").Path(rf.__file__)).read_text(encoding="utf-8")
+        body = text[text.index("class BFACW_OT_reframe(Operator)"):text.index("class BFACW_OT_reframe_follow_subject")]
+        self.assertIn("self.properties.is_property_set(", body)
+        self.assertNotIn("self.is_property_set(", body)
+        # Blender keeps the last value of a property and reports it as set on the next click (seen in Bforartists 5.2.3:
+        # the first plain click made Shift and Ctrl do nothing): the step must not be remembered
+        step_line = next(line for line in body.splitlines() if line.strip().startswith("step: FloatProperty"))
+        self.assertIn("SKIP_SAVE", step_line)
 
     def test_an_explicit_step_is_left_alone(self):
         for event in (_event(), _event(shift=True), _event(ctrl=True)):

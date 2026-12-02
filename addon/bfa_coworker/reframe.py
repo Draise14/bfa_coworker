@@ -1490,7 +1490,9 @@ class BFACW_OT_reframe(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     action: EnumProperty(name="Action", items=_enum_items(_ACTIONS), default="RIGHT")  # type: ignore[valid-type]
-    step: FloatProperty(name="Step", default=0.1, min=0.01, max=1.0)  # type: ignore[valid-type]
+    # SKIP_SAVE: Blender would keep the last step used and report it as set on the next click, so Shift and Ctrl (#759) could
+    # not tell a step the caller gave from the one the last click left; the default is used unless the caller names a step
+    step: FloatProperty(name="Step", default=0.1, min=0.01, max=1.0, options={"SKIP_SAVE"})  # type: ignore[valid-type]
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -1515,7 +1517,7 @@ class BFACW_OT_reframe(Operator):
         self._held = ""
         if self.action in rr.PAN_ACTIONS or self.action in rr.ZOOM_ACTIONS:
             shift, ctrl = bool(getattr(event, "shift", False)), bool(getattr(event, "ctrl", False))
-            if not self.is_property_set("step"):
+            if not self.properties.is_property_set("step"):
                 self.step = rr.modified_step(self.step, shift, ctrl)
                 self._held = rr.step_label(shift, ctrl)
         return self.execute(context)

@@ -1635,8 +1635,9 @@ class BFACW_PT_transcript(Panel):  # type: ignore[misc]
             what = caption_edit_ops.summary_text(preview.get("counts", {}))
             box.label(text=("To apply: " + what) if what else "Nothing to apply", icon=safe_icon('MODIFIER' if what else 'INFO'))
             if preview.get("flagged"):
-                box.label(text="{:s} need fixing first: Apply does nothing until then".format(
-                    _plural(preview["flagged"], "line")), icon=safe_icon('ERROR'))
+                box.label(text="{:s} fixing first: Apply does nothing until then".format(
+                    "1 line needs" if preview["flagged"] == 1 else "{:d} lines need".format(preview["flagged"])),
+                    icon=safe_icon('ERROR'))
         elif edit["changed"]:
             bits = []
             if preview["cut_words"]:
@@ -1753,7 +1754,7 @@ def _draw_entry(layout: Any, entry: dict[str, Any], state: dict | None, context:
         on = bool(state.get(option, option == "follow")) if state else False
         locked = option == "live" and captions
         if in_menu:
-            text = "{:s}: {:s}".format(entry["label"], LIVE_CAPTIONS if locked else ("on" if on else "off"))
+            text = LIVE_CAPTIONS if locked else "{:s}: {:s}".format(entry["label"], "on" if on else "off")
             sub = layout.row()
             sub.enabled = not locked
             sub.operator(BFACW_OT_transcript_toggle.bl_idname, text=text, icon=safe_icon(entry["icon"])).option = option

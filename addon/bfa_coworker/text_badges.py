@@ -85,16 +85,17 @@ def layout(kinds: Sequence[str], right: float, line_height: float, scale: float,
 
 
 def place(tags: list[dict[str, Any]], text_end: float, right: float, gap: float) -> list[dict[str, Any]]:
-    """The *tags* of :func:`layout` (right-aligned at *right*) moved to sit just after the line's text, which ends at *text_end*
-    (with *gap* between), when they fit before *right*; else they stay at the right edge."""
-    if not tags:
-        return tags
-    width = tags[0]["x1"] - tags[-1]["x0"]
-    wanted = text_end + gap
-    if wanted + width > right:
-        return tags
-    shift = wanted - tags[-1]["x0"]
-    return [dict(t, x0=t["x0"] + shift, x1=t["x1"] + shift, text_x=t["text_x"] + shift) for t in tags]
+    """The *tags* of :func:`layout` moved to sit just after the line's text, which ends at *text_end* (*gap* between), as
+    many of them (the first kinds first) as fit before *right*.  A tag never covers the words: with no room (a narrow
+    editor, a long line) fewer tags are drawn, or none."""
+    keep = list(tags)
+    while keep:
+        width = keep[0]["x1"] - keep[-1]["x0"]
+        if text_end + gap + width <= right:
+            shift = text_end + gap - keep[-1]["x0"]
+            return [dict(t, x0=t["x0"] + shift, x1=t["x1"] + shift, text_x=t["text_x"] + shift) for t in keep]
+        keep.pop()                              # the last kind goes first
+    return []
 
 
 def rounded_rect(x0: float, y0: float, x1: float, y1: float, radius: float, steps: int = 4) -> list[tuple[float, float]]:

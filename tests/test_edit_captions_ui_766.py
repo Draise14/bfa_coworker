@@ -208,15 +208,17 @@ LIVE = "Live is for Edit by Transcript; in Edit Captions press Apply"
 
 class TestBadgePlacement(unittest.TestCase):
 
-    def test_tags_sit_after_the_text_when_there_is_room_else_at_the_right_edge(self):
+    def test_tags_sit_after_the_text_and_never_cover_it(self):
         tags = B.layout(["edited", "time"], 1000.0, 20.0, 1.0, lambda s: 6.0 * len(s))
-        right = tags[0]["x1"]
         near = B.place(tags, 300.0, 1000.0, 8.0)
         self.assertAlmostEqual(near[-1]["x0"], 308.0)
+        self.assertEqual([t["kind"] for t in near], ["edited", "time"])
         self.assertGreater(near[0]["x0"], near[-1]["x1"] - 1)           # still side by side, first kind rightmost
-        far = B.place(tags, 990.0, 1000.0, 8.0)
-        self.assertEqual([t["x1"] for t in far], [t["x1"] for t in tags])
-        self.assertEqual(far[0]["x1"], right)
+        width_one = tags[0]["x1"] - tags[0]["x0"]
+        some = B.place(tags, 1000.0 - width_one - 8.0 - 1, 1000.0, 8.0)       # room for the first kind only
+        self.assertEqual([t["kind"] for t in some], ["edited"])
+        self.assertLessEqual(some[0]["x1"], 1000.0)
+        self.assertEqual(B.place(tags, 990.0, 1000.0, 8.0), [])         # no room: none, rather than over the words
         self.assertEqual(B.place([], 10, 100, 5), [])
 
     def test_only_what_stops_apply_gets_the_red_edge_mark(self):

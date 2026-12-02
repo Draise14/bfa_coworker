@@ -203,8 +203,8 @@ def apply(text: Any, keep_text: bool = False, dry_run: bool = False, confirm: bo
         _note_flags(text, [dict(p, line=p["line"]) for p in problems if p.get("line") is not None])
     if flags:
         return dict(out, status="flagged", flags=flags,
-                    message="{:s} need fixing first: nothing was applied, the text is as you typed it".format(
-                        tops._plural(len(flags), "line")))     # pylint: disable=protected-access
+                    message="{:s} fixing first: nothing was applied, the text is as you typed it".format(
+                        "1 line needs" if len(flags) == 1 else "{:d} lines need".format(len(flags))))
     if not ops:
         return dict(out, status="nothing", message="Nothing to apply: the text matches the captions")
     removed = sum(1 for o in ops if o["op"] == "delete") + sum(len(o["ids"]) - 1 for o in ops if o["op"] == "merge")

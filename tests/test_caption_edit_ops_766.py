@@ -240,7 +240,7 @@ class TestApply(_Env):
         out = self.cops.apply(text)
         self.assertEqual(out["status"], "flagged")
         self.assertFalse(out["changed"])
-        self.assertIn("need fixing first", out["message"])
+        self.assertIn("fixing first", out["message"])
         self.assertEqual([f["reason"] for f in out["flags"]], ["bad_time"])
         self.assertEqual(text.body, typed)                      # exactly as typed
         self.assertEqual(before, [(s.name, s.text, s.left_handle) for s in self.lines()])

@@ -31,7 +31,7 @@ Highlights, and a smarter Make Vertical:
 
 - **Highlights.** Find short pieces in a long talking edit, **Preview** them, and **Make Short** builds each as its own vertical scene, with its strips cut to the pick plus 2 s on each side, with captions and a hook title. Also from the chat. Tried by agents on Local models and one real 2-hour video; not yet judged by hand.
 - **Follow Subject** finds faces, people and the mouse pointer, **Track All** is no longer greyed out, **Frame Inside** pans and zooms inside each part of a split, and a plain **Centre Crop** no longer needs a compositor modifier.
-- **For tutorials and talks:** **Make Chapters** writes a chapter list, **Remove Silences** can speed the quiet parts up, **Zoom To** punches in on a corner, and **Level Voice** evens out how loud each sentence is (not listened to yet).
+- **For tutorials and talks:** **Make Chapters** writes a chapter list, **Remove Silences** can speed the quiet parts up, **Zoom To** zooms into a corner, and **Level Voice** evens out how loud each sentence is (not listened to yet).
 - **Long videos:** Make Short cuts its strips to the pick, the sound is read in short slices with progress and Esc, a failed transcription keeps its work, Translate Captions works on thousands of captions in batches (one undo step), and Find Highlights, Make Chapters and Translate show a moving status line.
 - **A quieter chat:** tools that only look no longer ask for a card, and a plan step that ran says so.
 - **Local on small cards:** skills and tools load on demand, so the first message is lighter.
@@ -112,6 +112,21 @@ You chat in the Coworker editor or any editor's sidebar
 ```
 
 Everything starts from inside Bforartists / Blender: no external processes to manage, and the ports are found for you.
+
+---
+
+## Build From Source
+
+`python build_addon.py` builds the zip into `releases/`; `--install` installs it into your Blender / Bforartists and `--enable` also switches it on. Set `BLENDER_BIN` (or pass `--blender <path>`) to the binary to use.
+
+What it does to your profile:
+
+- **The build** runs with factory settings and a throwaway profile folder (removed afterwards): it reads and writes nothing of yours.
+- **`--install`** runs `extension install-file` with **your own preferences loaded** (no factory settings), so what is saved is your preferences plus Coworker. `--enable` saves the preferences so Coworker is listed as enabled; without it nothing is saved. A broken add-on of yours may print a traceback during that step; the install goes on.
+- **A copy first:** before the install the script copies `userpref.blend` to `userpref.blend.before-coworker-install.<date>-<time>` in the same `config` folder (a new copy every install; the newest 5 are kept, older ones with exactly that name are deleted, nothing else) and prints where. If the file is less than half the size of that copy afterwards it prints a warning with the command that puts the copy back. If no copy can be made the install does not run (exit code 4) unless you add `--install-without-copy`.
+- The stale installed Coworker is removed only in the version folder being installed into; if it cannot be removed (a link, Bforartists open) the install stops.
+
+Tests that start Blender run with `BLENDER_USER_RESOURCES` pointed at a temporary folder (`tests/utils/blender_profile.py`), so no test can write your preferences.
 
 ---
 

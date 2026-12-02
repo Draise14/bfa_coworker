@@ -669,7 +669,7 @@ def reframe_strips(layout: str = "", strips: list[str] | None = None, swap: bool
                    pan_x: float | None = None, pan_y: float | None = None, zoom: float | None = None,
                    key: bool = False, zoom_to: str = "", punch_in: bool = False) -> dict[str, Any]:
     """Reframe's layouts for *strips* (the selected ones when empty) in the Sequencer's scene (#606), Frame Inside
-    (*pan_x*, *pan_y*, *zoom*, *key*, #625) and, with *zoom_to*, a zoom into a region (#542), one
+    (*pan_x*, *pan_y*, *zoom*, *key*, #625) and, with *zoom_to*, a zoom into a region (#542; *punch_in* is ignored), one
     undo step (``reframe_layouts.tool_reframe_strips``).  Main thread only."""
     from . import reframe_layouts
     return reframe_layouts.tool_reframe_strips(layout, strips, swap, pan_x, pan_y, zoom, key, zoom_to, punch_in)

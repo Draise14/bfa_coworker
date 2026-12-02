@@ -161,24 +161,44 @@ class TestHeaderByMode(unittest.TestCase):
         self.assertEqual([c[2]["text"] for c in self._header("captions")[1] if c[0] == "menu"], ["Captions"])
         self.assertEqual([c[2]["text"] for c in self._header(None)[1] if c[0] == "menu"], ["Transcript"])
 
-    def test_live_is_greyed_in_captions_mode_in_the_header_the_menu_and_the_sidebar(self):
-        ops, _ = self._header("captions", 2000)
-        live = [c for c in ops if c[1] == "bfacw.transcript_toggle" and c[2].get("depress") is False]
-        self.assertTrue(live and not live[0][3])                       # the row it is in is disabled
-        ops, _ = self._header(None, 2000)
-        self.assertTrue([c for c in ops if c[1] == "bfacw.transcript_toggle"][0][3])
-        self.ops.state_of = lambda text: {"scene": "S", "source": "x", "mode": "captions"}
-        menu = _Rec()
-        self.ops.BFACW_MT_text_document.draw(types.SimpleNamespace(layout=menu), self.ctx)
-        live = [c for c in menu.log if c[0] == "operator" and c[1] == "bfacw.transcript_toggle"]
-        self.assertEqual([c[3] for c in live], [False, True])          # Live greyed, Follow not
-        self.assertIn(LIVE, live[0][2]["text"])                         # ... and the menu line says why
-        self.ops._is_pending = lambda text, state=None: False
-        side = _Rec()
-        self.ops.BFACW_PT_transcript.draw(types.SimpleNamespace(layout=side), self.ctx)
-        toggles = [c for c in side.log if c[0] == "operator"]
-        self.assertEqual({c[1] for c in toggles}, {"bfacw.transcript_toggle"})
-        self.assertEqual([c[3] for c in toggles], [False, True])
+    def _toggles(self, log):
+        return [c[2].get("text") for c in log if c[0] == "operator" and c[1] == "bfacw.transcript_toggle"]
+
+    def test_live_is_not_drawn_in_captions_mode_at_all_and_not_in_the_row_in_transcript_mode(self):
+        """#770: Edit Captions has no Live (not greyed: hidden) in the header, the menu and the sidebar; in Edit by Transcript
+        it is in the menu and the sidebar, not in the header's row."""
+        for width in (2000, 1200, 700):
+            ops, _ = self._header("captions", width)
+            self.assertEqual([c for c in ops if c[1] == "bfacw.transcript_toggle"], [], width)
+            ops, _ = self._header(None, width)
+            self.assertEqual([c for c in ops if c[1] == "bfacw.transcript_toggle"], [], "no toggle button in the row")
+        self.assertEqual([e["label"] for e in self.ops._entries(True) if e["kind"] == "toggle"], ["Follow"])
+        self.assertEqual([e["label"] for e in self.ops._entries(False) if e["kind"] == "toggle"], ["Live", "Follow"])
+        self.assertTrue(all(e["tier"] is None for e in self.ops._entries(False) if e["kind"] == "toggle"))
+        for mode, expect in (("captions", ["Follow: on"]), (None, ["Live: off", "Follow: on"])):
+            self.ops.state_of = lambda text, m=mode: {"scene": "S", "source": "x", "mode": m}
+            menu = _Rec()
+            self.ops.BFACW_MT_text_document.draw(types.SimpleNamespace(layout=menu), self.ctx)
+            self.assertEqual(self._toggles(menu.log), expect, mode)
+            self.assertFalse([c for c in menu.log if LIVE in str(c)], mode)
+        for mode, expect in (("captions", ["Follow"]), (None, ["Live", "Follow"])):
+            self.ops.state_of = lambda text, m=mode: {"scene": "S", "source": "x", "mode": m, "path": "S"}
+            self.ops._is_pending = lambda text, state=None: False
+            side = _Rec()
+            self.ops.BFACW_PT_transcript.draw(types.SimpleNamespace(layout=side), self.ctx)
+            self.assertEqual(self._toggles(side.log), expect, mode)
+            self.assertFalse([c for c in side.log if LIVE in str(c)], mode)
+
+    def test_the_row_of_each_mode_is_the_list_without_the_menu_only_entries(self):
+        for mode, groups in (("captions", [["bfacw.text_mode", "bfacw.text_mode"],
+                                           ["bfacw.transcript_apply", "bfacw.transcript_refresh"],
+                                           ["bfacw.transcript_seek", "bfacw.transcript_jump_to_playhead"],
+                                           ["bfacw.captions_insert_at_playhead"]]),
+                             (None, [["bfacw.text_mode", "bfacw.text_mode"],
+                                     ["bfacw.transcript_apply", "bfacw.transcript_refresh"],
+                                     ["bfacw.transcript_seek", "bfacw.transcript_jump_to_playhead"]])):
+            ids = [c[1] for c in self._header(mode, 2000)[0]]
+            self.assertEqual(ids, [i for g in groups for i in g], mode)
 
     def test_the_menu_holds_every_entry_of_the_row_and_starts_with_the_two_modes_checked(self):
         for mode in (None, "captions"):
@@ -233,7 +253,7 @@ class TestBadgePlacement(unittest.TestCase):
 
 class TestTextToolsInTheSequencer(unittest.TestCase):
 
-    NAMES = ("BFACW_OT_level_voice", "BFACW_OT_level_remove", "BFACW_OT_auto_captions", "BFACW_OT_open_transcript",
+    NAMES = ("BFACW_OT_level_voice", "BFACW_OT_level_remove", "BFACW_OT_transcribe", "BFACW_OT_auto_captions", "BFACW_OT_open_transcript",
              "BFACW_OT_open_captions", "BFACW_OT_transcript_remove_fillers", "BFACW_OT_make_vertical")
 
     def setUp(self):
@@ -245,7 +265,7 @@ class TestTextToolsInTheSequencer(unittest.TestCase):
     def test_the_text_tools_are_one_group_between_separators(self):
         ids = [None if r is None else r[0] for r in self.seq._rows()]
         self.assertEqual(ids, [None, "bfacw.level_voice", "bfacw.level_remove",
-                               None, "bfacw.auto_captions", "bfacw.open_transcript", "bfacw.open_captions",
+                               None, "bfacw.transcribe", "bfacw.auto_captions", "bfacw.open_transcript", "bfacw.open_captions",
                                "bfacw.transcript_remove_fillers", None, "bfacw.make_vertical"])
 
     def test_the_toolshelf_list_and_the_menu_draw_remove_filler_words_once_with_one_label_and_icon(self):

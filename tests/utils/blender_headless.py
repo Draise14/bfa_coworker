@@ -55,6 +55,13 @@ import signal
 import os
 import tempfile
 
+# One helper moves every user folder of Blender (#752); this file also runs as a plain script.
+try:
+    from tests.utils.blender_profile import isolate_blender_profile
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from blender_profile import isolate_blender_profile
+
 from typing import (
     Any,
 )
@@ -111,7 +118,7 @@ class backend_passthrough(backend_base):
     @staticmethod
     def run(blender_args: Sequence[str]) -> int:
         with tempfile.TemporaryDirectory() as empty_user_dir:
-            blender_env = {**os.environ, "BLENDER_USER_RESOURCES": empty_user_dir}
+            blender_env = isolate_blender_profile({**os.environ}, empty_user_dir)
 
             cmd = [
                 # "strace",  # Can be useful for debugging any startup issues.
@@ -320,6 +327,7 @@ class backend_wayland(backend_base):
         ) as weston_ini_tempfile:
             weston_ini_tempfile.write(weston_ini)
             weston_ini_tempfile.flush()
+            # no-blender-launch: this starts the weston server, not Blender
             with subprocess.Popen(
                     [*cmd, "--config={:s}".format(weston_ini_tempfile.name)],
                     **cmd_kw,
@@ -340,7 +348,7 @@ class backend_wayland(backend_base):
                     proc_server.communicate()
                     return 1
                 with tempfile.TemporaryDirectory() as empty_user_dir:
-                    blender_env = {**os.environ, "WAYLAND_DISPLAY": socket, "BLENDER_USER_RESOURCES": empty_user_dir}
+                    blender_env = isolate_blender_profile({**os.environ, "WAYLAND_DISPLAY": socket}, empty_user_dir)
 
                     # Needed so Blender can find WAYLAND libraries such as `libwayland-cursor.so`.
                     if weston_env is not None and "LD_LIBRARY_PATH" in weston_env:

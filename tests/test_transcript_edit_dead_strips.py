@@ -432,7 +432,7 @@ class TestPlayFromLineAndMakeCaptions(R._Rig):
         """#766: the switch is the first thing and always there; the rest of the row drops out by width."""
         for width, want in ((None, ["bfacw.text_mode", "bfacw.text_mode", "bfacw.transcript_apply",
                                     "bfacw.transcript_refresh", "bfacw.transcript_seek",
-                                    "bfacw.transcript_jump_to_playhead", "bfacw.transcript_toggle"]),
+                                    "bfacw.transcript_jump_to_playhead"]),     # Live is in the menu and the sidebar, not the row (#770)
                             (500, ["bfacw.text_mode", "bfacw.text_mode", "bfacw.transcript_apply"])):
             seen = self._draw(width)
             self.assertEqual([a[0] for n, a, k in seen if n == "operator"], want, width)

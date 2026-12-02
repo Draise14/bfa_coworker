@@ -21,14 +21,40 @@ next to the Coworker zip; pass --no-installer to skip it.  See extension_repo.py
 The environment will persist, or use this command with the path to the Blender executable, example:
     python build_addon.py --blender "C:\3D_Stuff\Devbuild\bforartists.exe"
 
+What the script does to your Blender / Bforartists profile (#752):
+  * The build step (``extension build``) runs with ``--factory-startup`` and with
+    BLENDER_USER_RESOURCES pointed at a temporary folder that is removed afterwards: it reads
+    and writes nothing in your real profile.
+  * ``--install`` runs ``extension install-file`` WITHOUT ``--factory-startup``: your own
+    preferences are loaded, so what Blender saves (``--enable`` saves the preferences, to list the
+    add-on as enabled) is your preferences plus Coworker, never the factory ones.  A broken
+    add-on of yours may print a traceback there; the install still goes on, and the script prints
+    Blender's exit code and the last lines of its output when it fails.
+  * Before that step the script asks the binary where its config folder is, and copies
+    ``userpref.blend`` to ``userpref.blend.before-coworker-install.<YYYYMMDD-HHMMSS>`` next to it
+    (a new copy before every install; the newest 5 are kept, older ones of exactly that name are
+    deleted, nothing else in the folder is touched) and prints where.  If the file is less than
+    half the size of the copy just made afterwards, the script prints a loud warning with the
+    command that puts that copy back (PowerShell and cmd on Windows).
+  * Without a copy the install does not run: exit code 4, unless ``--install-without-copy`` is
+    given.  A profile with no ``userpref.blend`` yet is no failure: there is nothing to copy.
+  * The install's output is shown as it comes (it can take a while when your add-ons load), with a
+    10 minute limit.  It runs without ``--online-mode``: a local file needs no network.
+  * The stale installed copy of the extension (``extensions/user_default/<id>``) is removed only in
+    the version folder the script installs into, and the script prints what it removes; if it is a
+    link, or is still there afterwards (Bforartists open?), the install stops.
 """
 
 import argparse
+import collections
 import datetime
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 
 # Paths relative to this script.
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -446,6 +472,312 @@ def _bundle_deps_and_source(allow_other_python: bool = False):
     return pip_python, target
 
 
+# --- Profile safety (#752) -------------------------------------------------------------------
+# The profile variables Blender reads, most general first: ``BLENDER_USER_RESOURCES`` sets all of
+# them and the others override it when set, so an isolated profile clears the others.
+PROFILE_ENV_VARS = ("BLENDER_USER_CONFIG", "BLENDER_USER_SCRIPTS", "BLENDER_USER_EXTENSIONS",
+                    "BLENDER_USER_DATAFILES")
+USERPREF_NAME = "userpref.blend"
+SAFETY_PREFIX = "userpref.blend.before-coworker-install."
+# The only file names the script ever deletes: the dated copies it made itself.
+SAFETY_COPY_RE = re.compile(r"userpref\.blend\.before-coworker-install\.\d{8}-\d{6}")
+SAFETY_KEEP = 5
+CONFIG_MARK = "BFA_CONFIG_DIR="
+EXTENSIONS_MARK = "BFA_EXTENSIONS_DIR="
+PROFILE_QUERY = ("import bpy; print('{:s}' + bpy.utils.user_resource('CONFIG')); "
+                 "print('{:s}' + bpy.utils.user_resource('EXTENSIONS'))").format(CONFIG_MARK, EXTENSIONS_MARK)
+OUTPUT_TAIL_LINES = 15
+QUERY_TIMEOUT = 300
+INSTALL_TIMEOUT = 600
+EXT_ID_RE = re.compile(r"[A-Za-z0-9_]+")
+# Exit codes of the install step.
+EXIT_NO_COPY = 4
+EXIT_TIMEOUT = 5
+EXIT_STALE = 6
+
+
+class NoCopy(Exception):
+    """No copy of the preferences could be made; the message says why."""
+
+
+def _say(text: str = "", stream=None) -> None:
+    """Print a line that can never raise: an unencodable character becomes ``?``."""
+    stream = stream or sys.stdout
+    enc = getattr(stream, "encoding", None) or "utf-8"
+    try:
+        stream.write(text.encode(enc, "replace").decode(enc, "replace") + "\n")
+        stream.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _isolated_environ(profile_dir: str, environ=None) -> dict:
+    """A copy of the environment in which Blender's user files live in ``profile_dir``."""
+    env = dict(os.environ if environ is None else environ)
+    for name in PROFILE_ENV_VARS:
+        env.pop(name, None)
+    env["BLENDER_USER_RESOURCES"] = profile_dir
+    return env
+
+
+def _query_profile(blender: str, environ=None, run=None):
+    """Ask the binary for its user config and extensions folders (read only).
+
+    Runs in the user's own environment, with ``--factory-startup`` so no add-on of theirs
+    starts; nothing is saved.  Returns ``(config_dir, extensions_dir, problem)``: an entry is
+    None when the binary did not answer, and ``problem`` then says why.
+    """
+    run = run or subprocess.run
+    cmd = [blender, "--background", "--factory-startup", "--python-expr", PROFILE_QUERY]
+    try:
+        # Blender writes UTF-8 whatever the code page of this console is.
+        result = run(cmd, env=environ, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                     timeout=QUERY_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, None, "the question to {:s} timed out after {:d} s".format(blender, QUERY_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, None, "{:s} could not be started: {!s}".format(blender, exc)
+    found = {}
+    for line in (getattr(result, "stdout", "") or "").splitlines():
+        for mark in (CONFIG_MARK, EXTENSIONS_MARK):
+            if line.startswith(mark):
+                found[mark] = line[len(mark):].strip()
+    config = found.get(CONFIG_MARK) or None
+    extensions = found.get(EXTENSIONS_MARK) or None
+    problem = None
+    if not config:
+        problem = "{:s} did not say where its config folder is (exit code {!s})".format(
+            blender, getattr(result, "returncode", "?"))
+    return (os.path.normpath(config) if config else None,
+            os.path.normpath(extensions) if extensions else None, problem)
+
+
+def _restore_lines(copy: str, target: str, platform: str = None) -> list:
+    """The command lines that put the copy back, labelled for the shell they are typed in."""
+    if (platform or sys.platform) == "win32":
+        return ['PowerShell:  Copy-Item -Force "{:s}" "{:s}"'.format(copy, target),
+                'cmd:         copy /Y "{:s}" "{:s}"'.format(copy, target)]
+    return ['cp "{:s}" "{:s}"'.format(copy, target)]
+
+
+def _is_link(path: str) -> bool:
+    """A symbolic link or, on Windows, a junction / any reparse point."""
+    if os.path.islink(path):
+        return True
+    try:
+        attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attrs & 0x400)         # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _prune_copies(config_dir: str, keep: int = SAFETY_KEEP) -> None:
+    """Delete the dated copies older than the newest ``keep``; nothing else in the folder is touched."""
+    names = sorted(n for n in os.listdir(config_dir) if SAFETY_COPY_RE.fullmatch(n)
+                   and os.path.isfile(os.path.join(config_dir, n)) and not _is_link(os.path.join(config_dir, n)))
+    for name in names[:-keep] if keep > 0 else names:
+        try:
+            os.remove(os.path.join(config_dir, name))
+            _say("  Removed an old copy: {:s}".format(name))
+        except OSError as exc:
+            _say("  Could not remove the old copy {:s}: {!s}".format(name, exc))
+
+
+def _safety_copy(config_dir, stamp: str):
+    """Copy ``userpref.blend`` to ``userpref.blend.before-coworker-install.<stamp>`` before the install.
+
+    Returns ``(userpref_path, copy_path, size)``, or None when the profile has no preferences
+    file yet (a fresh install: nothing to lose).  Raises ``NoCopy`` when a copy could not be made.
+    """
+    if not config_dir:
+        raise NoCopy("the config folder is not known")
+    if not os.path.isdir(config_dir):
+        raise NoCopy("the answer could not be used: the config folder it named is not a folder: {:s}"
+                     .format(config_dir))
+    src = os.path.join(config_dir, USERPREF_NAME)
+    if not os.path.isfile(src):
+        _say("  No preferences file yet in {:s}: nothing to copy.".format(config_dir))
+        return None
+    copy = os.path.join(config_dir, SAFETY_PREFIX + stamp)
+    try:
+        size = os.path.getsize(src)
+        shutil.copy2(src, copy)
+        if os.path.getsize(copy) != size:
+            raise OSError("the copy has another size than the file")
+    except OSError as exc:
+        raise NoCopy("the copy of {:s} failed: {!s}".format(src, exc))
+    _say("  Copy of your preferences: {:s}".format(copy))
+    try:
+        _prune_copies(config_dir)
+    except OSError as exc:
+        _say("  WARNING: the old copies could not be listed: {!s}".format(exc))
+    return src, copy, size
+
+
+def _check_userpref_size(saved) -> bool:
+    """After the install: a loud warning when the preferences file shrank to under half.
+
+    Compares with the copy just made and names it.  Returns True when the file looks fine.
+    """
+    if not saved:
+        return True
+    src, copy, size_before = saved
+    size_after = os.path.getsize(src) if os.path.isfile(src) else 0
+    if size_after * 2 < size_before:
+        bar = "!" * 70
+        _say(bar)
+        _say("WARNING: your preferences file shrank from {:d} to {:d} bytes during the install.".format(
+            size_before, size_after))
+        _say("It may have been reset.  Your copy from before the install is kept here:")
+        _say("  {:s}".format(copy))
+        _say("To put it back (close Blender first):")
+        for line in _restore_lines(copy, src):
+            _say("  " + line)
+        _say(bar)
+        return False
+    return True
+
+
+def _remove_stale_extension(extensions_dir, ext_id: str) -> bool:
+    """Remove ``<extensions>/user_default/<id>`` of the version being installed into, only.
+
+    Returns False (after saying why) when it is still there afterwards: Blender would then load a
+    half-deleted add-on, so the install must not go on.
+    """
+    if not extensions_dir:
+        _say("  The extensions folder is not known: no stale copy of {:s} was looked for.".format(ext_id))
+        return True
+    ext_dir = os.path.join(extensions_dir, "user_default", ext_id)
+    if not os.path.lexists(ext_dir):
+        _say("  No stale installed extension at {:s}.".format(ext_dir))
+        return True
+    if _is_link(ext_dir):
+        _say("  WARNING: {:s} is a link (or junction) and was left alone: remove the link by hand "
+             "and build again.".format(ext_dir))
+        return False
+    _say("  Removing stale installed extension: {:s}".format(ext_dir))
+    shutil.rmtree(ext_dir, ignore_errors=True)
+    if os.path.lexists(ext_dir):
+        _say("  WARNING: {:s} could not be removed completely: is Bforartists open?".format(ext_dir))
+        return False
+    return True
+
+
+def _build_extension(blender: str, source_dir: str, output_dir: str, environ=None, run=None) -> int:
+    """``extension build`` with the user files of the process in a throwaway folder."""
+    run = run or subprocess.run
+    profile = tempfile.mkdtemp(prefix="bfa_build_profile_")
+    try:
+        cmd = [
+            blender,
+            "--background",
+            "--factory-startup",
+            "--command", "extension", "build",
+            "--source-dir", source_dir,
+            "--output-dir", output_dir,
+        ]
+        return run(cmd, env=_isolated_environ(profile, environ)).returncode
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def _run_streaming(cmd, environ, timeout: float, tail, popen=None):
+    """Run ``cmd``, writing its output line by line as it comes; returns ``(exit_code, timed_out)``.
+
+    The output is decoded as UTF-8 (bad bytes replaced) and written so that no character can
+    raise; the last lines also go into ``tail`` (a deque) for the failure message.  On a timeout
+    the child is killed.
+    """
+    popen = popen or subprocess.Popen
+    proc = popen(cmd, env=environ, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def pump():
+        try:
+            for raw in iter(proc.stdout.readline, b""):
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                tail.append(line)
+                _say(line)
+        except (OSError, ValueError):
+            pass
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+    reader.join(10)
+    return proc.returncode, timed_out
+
+
+def _install_extension(blender: str, zip_path: str, ext_id: str, enable: bool, environ=None, run=None,
+                       popen=None, stamp: str = None, allow_no_copy: bool = False,
+                       timeout: float = INSTALL_TIMEOUT) -> int:
+    """``extension install-file`` into the user's profile, with their preferences loaded (#752).
+
+    No ``--factory-startup``: what Blender saves is the user's preferences plus the extension.
+    Without a copy of ``userpref.blend`` the install does not run (exit code 4) unless
+    ``allow_no_copy``.
+    """
+    run = run or subprocess.run
+    if stamp is None:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")      # one call; every copy uses it
+    if not EXT_ID_RE.fullmatch(ext_id or ""):
+        _say("ERROR: the extension id {!r} is not letters, digits and underscores: nothing was installed.".format(ext_id))
+        return 1
+    config_dir, extensions_dir, problem = _query_profile(blender, environ, run)
+    if config_dir:
+        _say("  Config folder: {:s}".format(config_dir))
+    saved = None
+    try:
+        if problem:
+            raise NoCopy(problem)
+        saved = _safety_copy(config_dir, stamp)
+    except NoCopy as exc:
+        if not allow_no_copy:
+            _say("ERROR: no copy of your preferences could be made: {!s}.".format(exc))
+            _say("The install was NOT run.  Pass --install-without-copy to go ahead without a copy.")
+            return EXIT_NO_COPY
+        _say("WARNING: no copy of your preferences was made ({!s}); going on because of "
+             "--install-without-copy.".format(exc))
+    if not _remove_stale_extension(extensions_dir, ext_id):
+        _say("ERROR: the stale copy of the extension is still there: the install was NOT run.")
+        return EXIT_STALE
+    # No --online-mode: installing a local file needs no network, and with the user's preferences
+    # loaded it would switch online access on for their add-ons during the run.
+    install_cmd = [
+        blender,
+        "--background",
+        "--command", "extension", "install-file", zip_path,
+        "--repo", "user_default",
+    ]
+    if enable:
+        install_cmd.append("--enable")
+    tail = collections.deque(maxlen=OUTPUT_TAIL_LINES)
+    code, timed_out = 1, False
+    try:
+        code, timed_out = _run_streaming(install_cmd, environ, timeout, tail, popen)
+    finally:
+        _check_userpref_size(saved)
+    if timed_out:
+        _say("ERROR: the install did not finish within {:d} s and Blender was stopped.".format(int(timeout)))
+        return EXIT_TIMEOUT
+    if code != 0:
+        _say("ERROR: Install failed with exit code {!s}".format(code))
+        if tail:
+            _say("Last lines of Blender's output:")
+            for line in tail:
+                _say("  " + line)
+        return code if isinstance(code, int) and code != 0 else 1
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build the Coworker extension.")
     parser.add_argument("--install", action="store_true", help="Install after build")
@@ -457,6 +789,9 @@ def main() -> int:
     parser.add_argument("--repo-tag", default="",
                         help="Release tag (e.g. v1.1.38): also list the built zip in extensions/index.json "
                              "at that release's download URL (issue #86)")
+    parser.add_argument("--install-without-copy", action="store_true",
+                        help="With --install: go ahead even when no copy of userpref.blend could be made "
+                             "first (without this flag the install stops with exit code 4, #752)")
     parser.add_argument("--allow-other-python", action="store_true",
                         help="If Blender's Python cannot be used, install the packages with another "
                              "interpreter (asked for Python 3.13 wheels; the zip is checked afterwards). "
@@ -486,18 +821,10 @@ def main() -> int:
     print("Output to: {:s}".format(args.output_dir))
     print("=" * 60)
 
-    build_cmd = [
-        args.blender,
-        "--background",
-        "--factory-startup",
-        "--command", "extension", "build",
-        "--source-dir", ADDON_DIR,
-        "--output-dir", args.output_dir,
-    ]
-    result = subprocess.run(build_cmd)
-    if result.returncode != 0:
-        print("ERROR: Build failed with exit code {:d}".format(result.returncode))
-        return result.returncode
+    returncode = _build_extension(args.blender, ADDON_DIR, args.output_dir)
+    if returncode != 0:
+        print("ERROR: Build failed with exit code {:d}".format(returncode))
+        return returncode
 
     # Find the newest built zip (by modification time).
     zips = [os.path.join(args.output_dir, f) for f in os.listdir(args.output_dir) if f.endswith(".zip")]
@@ -587,30 +914,10 @@ def main() -> int:
         print("\n" + "=" * 60)
         print("Installing extension...")
         print("=" * 60)
-        # Clean stale installed extension to prevent import errors
-        # from mismatched __init__.py versions.
-        # Search all Bforartists extension dirs for the ext_id.
-        appdata = os.environ.get("APPDATA", "")
-        if appdata:
-            bf_root = os.path.join(appdata, "Bforartists", "Bforartists")
-            if os.path.isdir(bf_root):
-                for ver_dir in os.listdir(bf_root):
-                    ext_dir = os.path.join(bf_root, ver_dir, "extensions", "user_default", ext_id)
-                    if os.path.isdir(ext_dir):
-                        print("  Removing stale installed extension: {:s}".format(ext_dir))
-                        shutil.rmtree(ext_dir, ignore_errors=True)
-        install_cmd = [
-            args.blender,
-            "--background", "--factory-startup", "--online-mode",
-            "--command", "extension", "install-file", zip_path,
-            "--repo", "user_default",
-        ]
-        if args.enable:
-            install_cmd.append("--enable")
-        result = subprocess.run(install_cmd)
-        if result.returncode != 0:
-            print("ERROR: Install failed with exit code {:d}".format(result.returncode))
-            return result.returncode
+        code = _install_extension(args.blender, zip_path, ext_id, args.enable,
+                                  allow_no_copy=args.install_without_copy)
+        if code != 0:
+            return code
         print("Installed successfully!")
         if args.enable:
             print("Extension enabled!")

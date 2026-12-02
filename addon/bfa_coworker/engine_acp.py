@@ -126,10 +126,15 @@ class AcpEngine:
         self._turn_errors: dict[str, str] = {}
         self.cap = 1                         # chats at once (#359; set from the preference)
         self._turn_threads: dict[str, str] = {}    # turn id -> its thread's tag (#359, #479)
+        # turn id -> the chat mode it was sent in, and the mode of the event being applied now:
+        # a plan event still queued when the next turn starts belongs to the turn that made it (#736).
+        self._turn_modes: dict[str, str] = {}
+        self.applying_mode: str = ""
         # Each chat's own Goal & Plan (#359): *on_thread_request(thread, text)* and
         # *on_thread_plan(thread, steps)*; unset, :attr:`on_request` / the applier's plan hook.
         self.on_thread_request: Callable[[str, str], None] | None = None
         self.on_thread_plan: Callable[[str, list], None] | None = None
+        self.on_thread_mode: Callable[[str, str], None] | None = None   # a turn that is no goal (Ask)
 
     # -- the running turns (#359) ------------------------------------------------------
     @property
@@ -618,13 +623,18 @@ class AcpEngine:
 
     def _apply(self, event: Any) -> None:
         applier = self._turn_appliers.get(event.turn_id, self.applier)
-        applier.apply(event)
+        self.applying_mode = self._turn_modes.get(event.turn_id, "")
+        try:
+            applier.apply(event)
+        finally:
+            self.applying_mode = ""
         if event.kind == "error":
             self._turn_errors[event.turn_id] = str(event.data.get("message", ""))
         if event.kind == "turn_end":
             self._turn_appliers.pop(event.turn_id, None)
             thread = self.turn_thread(event.turn_id)    # not .thread: that is the last chat started (#359)
             self._turn_threads.pop(event.turn_id, None)
+            self._turn_modes.pop(event.turn_id, None)
             error = self._turn_errors.pop(event.turn_id, "")
             if self.on_turn_end is not None:
                 try:
@@ -636,6 +646,11 @@ class AcpEngine:
         """The thread (tag) a turn ran in (#359: several chats' turns run at once, so the
         current :attr:`thread` may be another's).  Valid until its ``turn_end`` is applied."""
         return self._turn_threads.get(turn_id, self.thread)
+
+    def mode_of(self, thread: str) -> str:
+        """The chat mode of *thread*'s running turn ("" = none)."""
+        with self._lock:
+            return str((self._running.get(thread) or {}).get("mode", ""))
 
     def turn_of(self, thread: str) -> str:
         """*thread*'s running turn id ("" = none); unlike :attr:`_turn_id`, not only the
@@ -654,6 +669,7 @@ class AcpEngine:
             self._running[tag] = slot
         self._turn_appliers[turn_id] = slot["applier"]
         self._turn_threads[turn_id] = tag
+        self._turn_modes[turn_id] = prompt.chat_mode
         # Like a local turn, the message in the chat keeps an "[attached: ...]"
         # marker for its images, which the chat draws as thumbnails.
         names = [n for n in prompt.image_names if n]
@@ -664,6 +680,8 @@ class AcpEngine:
                 self.on_thread_request(tag, prompt.text)
             elif self.on_request is not None:
                 self.on_request(prompt.text)
+        elif self.on_thread_mode is not None:
+            self.on_thread_mode(tag, prompt.chat_mode)
         threading.Thread(target=self._run, args=(turn_id, prompt, slot), daemon=True, name="acp-turn").start()
         return turn_id
 

@@ -1351,6 +1351,7 @@ def transcribe_strip(strip: str, language: str = "", limit: int = DEFAULT_LIMIT,
     check_is_finished.job_kind = JOB_KIND  # type: ignore[attr-defined]
     check_is_finished.job_label = "Transcribe {:s}".format(name)  # type: ignore[attr-defined]
     check_is_finished.job_on_finish = None  # type: ignore[attr-defined]
+    check_is_finished.waiter = lambda: cur["waiter"]  # type: ignore[attr-defined]     # #770: stop_waiters
     # #540: piece n of m, for its job row, get_job_status and Auto Captions' status line.
     check_is_finished.job_progress = lambda: cur["job"].progress_state()  # type: ignore[attr-defined]
     if bpy.app.background:
@@ -1387,14 +1388,30 @@ def stop_jobs(owner: str | None = None) -> int:
     request runs out on the server, its result is thrown away and nothing is saved.
 
     Locks: ``_jobs_lock`` is let go before ``_start_lock`` (then whisper_manager's) is taken."""
+    return _stop(lambda w: _matches(w.owner, owner), owner is None)[0]
+
+
+def stop_waiters(checkers: Any) -> tuple[int, int]:
+    """Stop only the callers behind *checkers* (what :func:`transcribe_strip` returned for a waiting tool, #770): Esc in
+    one of several tools that wait for transcriptions ends that tool's waiting and nothing else.  A job another caller
+    still waits for goes on for that caller; one nobody waits for ends as in :func:`stop_jobs`.  Returns ``(jobs this
+    touched, of those the ones that ended)``."""
+    mine = {id(getattr(c, "waiter", lambda: None)()) for c in checkers}
+    mine.discard(id(None))
+    return _stop(lambda w: id(w) in mine, False)
+
+
+def _stop(pick: Callable[["_Waiter"], bool], everything: bool) -> tuple[int, int]:
+    """The core of the stops: the waiters *pick* chooses answer ``cancelled``; jobs with no waiter left end.  *everything*:
+    touch every job even with none picked (``stop_jobs(None)``).  ``(touched, ended)``."""
     with _jobs_lock:
         touched: list[_Job] = []
         ended: list[_Job] = []
         for key, job in list(_jobs.items()):
             if job.done.is_set() or job.stopped.is_set():
                 continue
-            mine = [w for w in job.waiters if not w.stopped and _matches(w.owner, owner)]
-            if not mine and owner is not None:
+            mine = [w for w in job.waiters if not w.stopped and pick(w)]
+            if not mine and not everything:
                 continue
             for w in mine:
                 w.stopped = True
@@ -1411,7 +1428,7 @@ def stop_jobs(owner: str | None = None) -> int:
                 job.stopped.set()
             if any(job.local for job in ended) and not needed:
                 whisper_manager.stop_server()
-    return len(touched)
+    return len(touched), len(ended)
 
 
 def stop_chat_jobs(tag: str | None = None) -> int:

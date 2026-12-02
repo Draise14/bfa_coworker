@@ -2046,7 +2046,7 @@ def _goal_followup_note(goal: Any) -> dict[str, Any]:
     if req:
         parts[0] += ": \"{:s}\"".format(req[:240])
     parts[0] += "."
-    nxt = goal.next_step() if goal is not None else None
+    nxt = goal.next_step() if goal is not None and session_memory.goal_plan.active_for_turn(goal) else None
     if nxt:
         try:
             _num = goal.steps.index(nxt) + 1
@@ -7047,6 +7047,8 @@ def _progress_report_text(tools_executed: int) -> str:
             goal = session_memory.store.goal
             done, total = goal.progress()
             pending = [s.get("text", "") for s in goal.pending_steps()]
+            if not session_memory.goal_plan.active_for_turn(goal) and goal.state != session_memory.goal_plan.PLAN_DONE:
+                done, total, pending = 0, 0, []     # a plan not running is not this request's (#736)
     except Exception:  # pylint: disable=broad-exception-caught
         done, total, pending = 0, 0, []
     lines = ["I paused this request because it reached its step budget."]
@@ -7442,9 +7444,11 @@ def _run_conversation_turn_inner(
     # conversation and are re-sent with every request, so no trim,
     # compaction or memory-writer failure can lose them.
     try:
-        if chat_mode != "ASK":      # an Ask question (Explain This...) is no goal for the plan
-            with session_memory.store_lock:
-                session_memory.store.goal.set_request(_stored_content)
+        with session_memory.store_lock:
+            if chat_mode != "ASK":      # an Ask question (Explain This...) is no goal for the plan
+                session_memory.store.goal.set_request(_stored_content, chat_mode)
+            else:
+                session_memory.store.goal.note_mode(chat_mode)
     except Exception as _goal_ex:  # pylint: disable=broad-exception-caught
         print("[Coworker] run_conversation_turn: goal capture skipped -- {:s}".format(
             str(_goal_ex)))
@@ -7901,6 +7905,7 @@ def _run_conversation_turn_inner(
                         max(900, min(2400, int(prompt_budget * 0.04 * _CHARS_PER_TOKEN)))
                         if prompt_budget > 0 else 2400),
                     with_tool_hint=bool(openai_tools) and chat_mode != "ASK",
+                    mode=chat_mode,
                 )
         except Exception:  # pylint: disable=broad-exception-caught
             _goal_text = ""
@@ -8201,9 +8206,9 @@ def _run_conversation_turn_inner(
         with session_memory.store_lock:
             _goal = session_memory.store.goal
             _done_now = _goal.progress()[0]
-            _has_plan = bool(_goal.steps)
-            _pending = len(_goal.pending_steps())
-            _next = _goal.next_step()
+            _has_plan = session_memory.goal_plan.active_for_turn(_goal)     # a plan only proposed is no plan here (#736)
+            _pending = len(_goal.pending_steps()) if _has_plan else 0
+            _next = _goal.next_step() if _has_plan else None
         # Rule 2: only REAL progress (a scene change or a ticked plan step)
         # earns another round -- inspecting alone does not.
         _made_progress = _round_progress > 0 or _done_now > _plan_done_at_round
@@ -8844,7 +8849,7 @@ def _run_conversation_turn_inner(
                 if tool_name == _PLAN_TOOL_NAME:
                     try:
                         with session_memory.store_lock:
-                            _plan_result = session_memory.store.goal.apply_update(args)
+                            _plan_result = session_memory.store.goal.apply_update(args, mode=chat_mode)
                             _plan_summary = session_memory.store.goal.status_line()
                     except Exception as _plan_ex:  # pylint: disable=broad-exception-caught
                         _plan_result = "Plan update failed: {:s}".format(str(_plan_ex))

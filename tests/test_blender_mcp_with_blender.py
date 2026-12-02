@@ -56,6 +56,7 @@ if _REPO_DIR not in sys.path:
     sys.path.insert(0, _REPO_DIR)
 
 from tests.mcp_client import MCPClient
+from tests.utils.blender_profile import isolate_blender_profile
 
 # Fixed ports for the test servers (background and foreground).
 _PORT_BACKGROUND = 9876
@@ -113,6 +114,8 @@ def _blender_env(tmpdir: str) -> dict[str, str]:
     """
     env = os.environ.copy()
     env["HOME"] = tmpdir
+    # HOME is not what Blender reads on Windows: move the user files too (#752).
+    isolate_blender_profile(env, tmpdir)
     # Blender and the MCP server share one session token (Engine 8).
     env["BFACW_TOKEN"] = "integration-test-session-token"
     env["ASAN_OPTIONS"] = ":".join(filter(None, [
@@ -1140,6 +1143,7 @@ def test_blender_version() -> bool:
     """
     import re
     blender_bin = os.environ.get("BLENDER_BIN", "blender")
+    # no-blender-launch: --version only prints the version, it reads and writes no profile
     result = subprocess.run(
         [blender_bin, "--version"],
         capture_output=True,

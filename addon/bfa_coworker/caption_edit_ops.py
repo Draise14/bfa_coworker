@@ -437,6 +437,9 @@ class BFACW_OT_text_mode(tops._TextOp, Operator):  # type: ignore[misc]
         if strip is None:
             self.report({'WARNING'}, "These captions don't come from a sound or movie strip in this scene")
             return {'CANCELLED'}
+        started = tops.transcribe_first(self, context, scene, strip)      # an untranscribed file is transcribed first (#770)
+        if started is not None:
+            return started
         try:
             new, note = tops.open_transcript(scene, strip)
         except tops._Problem as ex:             # pylint: disable=protected-access
@@ -446,6 +449,14 @@ class BFACW_OT_text_mode(tops._TextOp, Operator):  # type: ignore[misc]
         if note:
             self.report({'INFO'}, note)
         return {'FINISHED'}
+
+    def modal(self, context, event):
+        from . import captions_ops
+        return captions_ops.wait_modal(self, context, event)
+
+    def cancel(self, context):
+        from . import captions_ops
+        captions_ops.wait_cancel(self, context)
 
     @staticmethod
     def _show(context, new):

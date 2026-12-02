@@ -111,11 +111,11 @@ class TestTheList(_Base):
     def test_the_order(self):
         self.assertEqual(_ids(E.rows("panel", "running")),
                          ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out",
-                          "full", "full_blur", "full_tracked", "follow_stop",
+                          "full", "full_blur", "full_tracked", "frame_subject", "follow_stop",
                           "split_half", "split_top", "split_bottom", "track_all", "swap", "reset"])
         self.assertEqual(_ids(E.rows("reframe", "running")),
                          ["move_left", "move_right", "move_up", "move_down", "move_zoom_in", "move_zoom_out",
-                          "full", "full_blur", "zoom_to", "full_tracked", "follow_stop", "reset"])
+                          "full", "full_blur", "zoom_to", "full_tracked", "frame_subject", "follow_stop", "reset"])
         self.assertEqual(_ids(E.rows("layout")), ["split_half", "split_top", "split_bottom", "track_all", "swap"])
         self.assertEqual(_ids(E.rows("panel"))[-1], "reset", "Reset Framing last")
         self.assertEqual(_ids(E.rows("reframe"))[-1], "reset", "Reset Framing last")

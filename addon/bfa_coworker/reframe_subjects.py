@@ -49,6 +49,7 @@ from typing import Any, Iterable
 
 import bpy  # pylint: disable=import-error
 
+from . import follow_motion as fmo
 from . import reframe, reframe_follow
 from . import reframe_math as rm
 from . import short_plan
@@ -66,11 +67,13 @@ _RUN: dict[str, Any] = {}
 # #694: the pictures are made in one block on the main thread, which holds the window (the 10 to 15 s pause at the start on
 # a long video).  The line says so before it starts; then, while the model is asked (off the main thread, the window is free),
 # it counts: "asking the model, request 5 of 40, 14 s. Stop: Reframe menu."
+FRAME_SPAN_S = 0.5           # Frame Subject (#758) looks at the playhead and this many seconds either side of it: three moments, each with the picture an eighth of a second later (what the screen finder needs to see movement)
 MOMENT_S = 0.22              # measured order of magnitude: seconds the window is held per sampled moment (three small renders: the moment, an eighth of a second later, a second later)
 SLOW_S = 1.0                 # #732: a third picture this long after the moment: a facecam changes too little in an eighth of a second
 _PROGRESS = WandProgress("Follow Subject", "Stop: Reframe menu.", video_panel=True)
 # Analyses ready for a strip whose Track All split is being built (the build asks for tracking once more).
 _READY: dict[str, Any] = {}
+_READY_MOTION: dict[str, str] = {}
 _KEYED_PROPS = (("transform", "scale_x"), ("transform", "scale_y"), ("transform", "offset_x"),
                 ("transform", "offset_y"), ("crop", "min_x"), ("crop", "max_x"), ("crop", "min_y"), ("crop", "max_y"))
 
@@ -151,14 +154,24 @@ def _budget(plans: list[int], cap: int = MAX_RUN_SAMPLES) -> list[int]:
     return out
 
 
-def _moments(strip: Any, scene: Any, outdir: str, count: int) -> _Job:
+def around_frames(left: int, right: int, frame: int, fps: float) -> list[int]:
+    """The moments Frame Subject looks at (#758): the playhead (the nearest shown frame when it is outside ``[left, right)``) and
+    half a second either side of it, kept inside the strip; fewer when the strip is shorter."""
+    at = min(max(int(frame), left), right - 1)
+    half = max(1, int(round(fps * FRAME_SPAN_S)))
+    return sorted({min(max(at + d, left), right - 1) for d in (-half, 0, half)})
+
+
+def _moments(strip: Any, scene: Any, outdir: str, count: int, around: int | None = None) -> _Job:
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
     left, right = shown(strip, scene)
-    frames = rm.sample_frames(left, right, count)
+    frames = rm.sample_frames(left, right, count) if around is None else around_frames(left, right, around, fps)
     gap = max(1, int(round(fps / 8.0)))
     later = [f + gap if f + gap < right else max(left, f - gap) for f in frames]
     step = max(gap + 1, int(round(fps * SLOW_S)))
     slow = [f + step if f + step < right else (f - step if f - step >= left else None) for f in frames]
+    if around is not None:
+        slow = [None] * len(frames)                 # the camera finder is not asked for
     wanted = sorted(set(frames) | set(later) | {x for x in slow if x is not None})
     rendered = dict(reframe.render_samples(strip, wanted, outdir))
     job = _Job(strip.name, fps)
@@ -227,22 +240,34 @@ def progress() -> str:
     return "{:d}/{:d}".format(state.get("done", 0), state.get("total", 0))
 
 
+def start_frame(scene: Any, strips: Iterable[Any], follow: str = "auto", auto_key: bool = False, on_done: Any = None) -> str:
+    """Frame Subject (#758): look at three moments around the playhead and frame the strips (or parts) on what is found, once, no
+    track.  *auto_key*: Auto Keying is on (a framing is keyed at the current frame, as a pan does).  The status line, or
+    ``ReframeError`` / ``reframe_follow.Unavailable`` when it cannot start."""
+    return start(scene, strips, follow, "auto", on_done, fmo.STATIC, {"auto_key": bool(auto_key), "frame": int(scene.frame_current)})
+
+
 def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str = "auto",
-          on_done: Any = None) -> str:
+          on_done: Any = None, motion: str = fmo.AUTOMATIC, once: dict[str, Any] | None = None) -> str:
     """Find the subject(s) of *strips* and key the vertical framing to them; the status line, or
     ``ReframeError`` / ``reframe_follow.Unavailable`` with the reason when it can't start.
 
     *follow*: ``auto`` (faces when a vision model is connected, and what moves), ``face`` (faces and
     people only: needs the model) or ``screen`` (what moves: no model, nothing sent).  *layout*:
-    ``auto`` (two crops when two subjects are apart), ``single`` or ``split``."""
+    ``auto`` (two crops when two subjects are apart), ``single`` or ``split``.  *motion* (#758): ``auto`` (a subject that stays put
+    is framed once with no keys, a moving one gets simplified keys), ``static`` or ``follow``."""
     follow, layout = str(follow or "auto").lower(), str(layout or "auto").lower()
+    motion = str(motion or fmo.AUTOMATIC).lower()
+    if motion not in fmo.MODES:
+        raise reframe.ReframeError("motion must be one of {:s}, not {!r}.".format(", ".join(fmo.MODES), motion))
     if follow not in FOLLOWS:
         raise reframe.ReframeError("follow must be one of {:s}, not {!r}.".format(", ".join(FOLLOWS), follow))
     if layout not in LAYOUTS:
         raise reframe.ReframeError("layout must be one of {:s}, not {!r}.".format(", ".join(LAYOUTS), layout))
     if _RUN.get("pending") or (_RUN.get("thread") is not None and _RUN["thread"].is_alive()):
         raise reframe.ReframeError("Follow subject is already running.")
-    targets, skipped = _targets(scene, strips)
+    pairs: list[str] = []
+    targets, skipped = _frame_targets(scene, strips, pairs) if once else _targets(scene, strips)
     outside = [s.name for s in targets if shown(s, scene)[1] <= shown(s, scene)[0]]
     if outside:                    # a shot the scene's range does not show is not worth a sample (#694)
         skipped.append("{:d} shot(s) outside the scene's frame range: {:s}".format(
@@ -262,7 +287,7 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
                 raise
             note = " No faces: {!s}".format(ex).rstrip(".") + ". Looking at what moves only."
     outdir = tempfile.mkdtemp(prefix="bfacw_subjects_", dir=bpy.app.tempdir or None)
-    counts = _budget([_plan(s, scene) for s in targets])
+    counts = [3] * len(targets) if once else _budget([_plan(s, scene) for s in targets])
     over = [s.name for s, n in zip(targets, counts) if n == 0]
     if over:
         skipped.append("{:d} shot(s) over the cap of {:d} samples per run, select fewer: {:s}".format(
@@ -270,19 +295,21 @@ def start(scene: Any, strips: Iterable[Any], follow: str = "auto", layout: str =
     plans = [(s.name, n) for s, n in zip(targets, counts) if n]
     total = sum(n for _name, n in plans)
     state: dict[str, Any] = {"results": None, "error": "", "scene": scene.name, "skipped": skipped,
-                             "on_done": on_done, "layout": layout, "note": note, "faces": ask is not None}
+                             "on_done": on_done, "layout": layout, "note": note, "faces": ask is not None, "motion": motion,
+                             "once": once, "pairs": pairs}
     _RUN.clear()
     _RUN.update(state=state, pending={"plans": plans, "total": total, "outdir": outdir, "follow": follow,
-                                      "layout": layout, "ask": ask, "scene": scene.name})
+                                      "layout": layout, "ask": ask, "scene": scene.name, "once": once})
     # say it first, let the window draw it, and start the block on the next timer tick (#694)
-    notice = "sampling {:d} moments of the video. The window will not respond for {:s}, then {:s}".format(
-        total, about_text(total * MOMENT_S), "it asks the model" if ask is not None else "it works out the framing")
+    notice = "sampling {:d} moments of the video{:s}. The window will not respond for {:s}, then {:s}".format(
+        total, " around the playhead" if once else "", about_text(total * MOMENT_S),
+        "it asks the model" if ask is not None else "it works out the framing")
     _PROGRESS.begin(notice, seconds=False)
     _PROGRESS.refresh()
     bpy.app.timers.register(_begin, first_interval=0.15)
     where = " " + reframe._engine_notice(follow) if ask is not None else ""   # pylint: disable=protected-access
-    return "Follow Subject: {:s}. Looking for the subject in {:d} shot(s) ({:d} sampled moments){:s}...{:s}".format(
-        notice, len(plans), total, note, where)
+    return "{:s}: {:s}. Looking for the subject in {:d} shot(s) ({:d} sampled moments){:s}...{:s}".format(
+        "Frame Subject" if once else "Follow Subject", notice, len(plans), total, note, where)
 
 
 def _begin() -> None:
@@ -300,7 +327,10 @@ def _begin() -> None:
         editor = scene.sequence_editor
         jobs = []
         for name, n in pending["plans"]:
-            jobs.append(_moments(editor.strips_all[name], scene, pending["outdir"], n))
+            if pending.get("once"):
+                jobs.append(_moments(editor.strips_all[name], scene, pending["outdir"], n, pending["once"]["frame"]))
+            else:
+                jobs.append(_moments(editor.strips_all[name], scene, pending["outdir"], n))
     except Exception as ex:  # pylint: disable=broad-exception-caught
         _RUN.clear()
         msg = "Follow subject failed while looking at the shots: {!s}".format(ex)
@@ -352,7 +382,77 @@ def _targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[str]]:
     return ok, skipped
 
 
+def _frame_targets(scene: Any, strips: Iterable[Any], pairs: list[str]) -> tuple[list[Any], list[str]]:
+    """The strips Frame Subject works on (#758): as :func:`_targets`, except that both parts of a Half and Half or bias split
+    selected with neither active are one target (the top part, named in *pairs*): each part is framed on its own subject."""
+    strips = list(strips)
+    level = list(scene.sequence_editor.strips_all) if scene.sequence_editor else []
+    active = getattr(getattr(scene.sequence_editor, "active_strip", None), "name", None)
+    _keep, refused = ra.pick_parts(level, [s.name for s in strips], active, only_fixed=True)
+    ok, skipped = _targets(scene, [s for s in strips if (ra.tag_of(s) or {}).get("group") not in refused])
+    for s in strips:
+        tag = ra.tag_of(s)
+        if tag is not None and tag["group"] in refused and tag["part"] == 0:
+            why = ra._problem(s)                                  # pylint: disable=protected-access
+            if why:
+                skipped.append("{:s} ({:s})".format(s.name, why))
+            else:
+                ok.append(s)
+                pairs.append(s.name)
+    return ok, skipped
+
+
 # -- applying ----------------------------------------------------------------------------------------------
+
+_WORDS = {"face": "the face", "person": "the person", "pointer": "the pointer", "pip": "what moves", "screen": "what moves"}
+
+
+def _spot_line(scene: Any, strip: Any, track: Any, auto_key: bool, part: str = "") -> tuple[str, bool]:
+    """Frame *strip* on *track*'s subject; ``(the words for the report line, whether anything changed)``."""
+    spot = sf.subject_spot(track)
+    if spot is None:
+        return "no subject found near this frame: left as it was", False
+    try:
+        how = reframe.frame_subject(scene, strip, track.kind, spot, auto_key)
+    except reframe.ReframeError as ex:
+        return str(ex), False
+    return "framed on {:s}{:s}".format(_WORDS.get(track.kind, "the subject"), "; " + how if how else ""), True
+
+
+def apply_frame(scene: Any, results: dict[str, Any], auto_key: bool, pairs: Iterable[str] = ()) -> tuple[list[str], bool]:
+    """Frame each shot once on what was found (#758); the lines for the report and whether anything changed.  A part of a Half
+    and Half / bias split is framed alone; both parts (*pairs*, or Track All's) each on its own subject."""
+    lines: list[str] = []
+    changed = False
+    level = list(scene.sequence_editor.strips_all) if scene.sequence_editor else []
+    for name, analysis in results.items():
+        strip = scene.sequence_editor.strips_all.get(name) if scene.sequence_editor else None
+        if strip is None:
+            continue
+        tag = ra.tag_of(strip)
+        both = tag is not None and (name in pairs or tag["layout"] == "track_all")
+        top = analysis.primary[0] if analysis.primary else None
+        text, did = _spot_line(scene, strip, top, auto_key)
+        if both:
+            other = ra.find_partner(level, strip)
+            second = analysis.secondary[0] if analysis.secondary else None
+            bottom = "its other part is missing"
+            if other is not None and second is not None:
+                bottom, did2 = _spot_line(scene, other, second, auto_key)
+                did = did or did2
+            elif other is not None:
+                bottom = "no second subject: the bottom part is left as it was"
+            lines.append("{:s}: top {:s}; bottom {:s}".format(name, text, bottom))
+        else:
+            lines.append("{:s}: {:s}".format(name, text))
+        changed = changed or did
+    return lines, changed
+
+
+def _frame_found(scene: Any, results: dict[str, Any], state: dict[str, Any]) -> tuple[list[str], bool]:
+    once = state["once"]
+    return apply_frame(scene, results, once["auto_key"], state.get("pairs", ()))
+
 
 def clear_strip_keys(scene: Any, strip: Any) -> int:
     """Remove the keys on *strip*'s transform and crop (a Track All part's); how many curves went."""
@@ -367,13 +467,20 @@ def clear_strip_keys(scene: Any, strip: Any) -> int:
 
 
 def _key_part(scene: Any, strip: Any, index: int, tracks: list, fps: float, sw: int, sh: int,
-              fw: int, fh: int) -> int:
+              fw: int, fh: int, motion: str = fmo.AUTOMATIC) -> fmo.Motion:
+    """Frame the Track All part *strip* on its subject (#758): one static framing and no keys when the subject stays put, else
+    the simplified keys.  What was written (``kind`` ``none``: nothing found, the part is left as it is)."""
     rect = rl.part_rects("track_all", fw, fh)[index]
-    keys, zoom = sf.part_framing(tracks, rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps)
+    result, zoom = sf.part_motion(tracks, rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps, motion)
+    if result.kind == "none":
+        clear_strip_keys(scene, strip)
+        return result
     clear_strip_keys(scene, strip)
-    if not keys:
-        return 0
-    for frame, u, v in keys:
+    if result.kind == "static":
+        u, v = result.position
+        ra._show(strip, "track_all", index, rl.Framing(u, v, zoom), sw, sh, fw, fh)          # pylint: disable=protected-access
+        return result
+    for frame, (u, v) in result.keys:
         part = rl.part_for(index, rect, sw, sh, fw, fh, rl.Framing(u, v, zoom), margin=True)      # keyed: a pixel of margin (#741)
         ra.set_part(strip, part)
         for group, prop in _KEYED_PROPS:
@@ -383,10 +490,10 @@ def _key_part(scene: Any, strip: Any, index: int, tracks: list, fps: float, sw: 
             if fc.data_path.startswith((strip.transform.path_from_id() + ".", strip.crop.path_from_id() + ".")):
                 for kp in fc.keyframe_points:
                     kp.interpolation = 'LINEAR'
-    return len(keys)
+    return result
 
 
-def apply_split(scene: Any, base_name: str, analysis: Any) -> str:
+def apply_split(scene: Any, base_name: str, analysis: Any, motion: str = fmo.AUTOMATIC) -> str:
     """Key the two parts of the Track All split of *base_name*: the top follows the main subject, the bottom
     the second one; without a second one the bottom keeps its fixed crop.  The status text."""
     from . import reframe_layouts
@@ -399,16 +506,17 @@ def apply_split(scene: Any, base_name: str, analysis: Any) -> str:
     sw, sh = backend.source_size(base)
     fw, fh = backend.canvas_size(scene)
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
-    top_keys = _key_part(scene, base, 0, list(analysis.primary), fps, sw, sh, fw, fh)
+    top = _key_part(scene, base, 0, list(analysis.primary), fps, sw, sh, fw, fh, motion)
     other = {s.name: s for s in reframe_layouts._level_strips(scene)}[other.name]   # pylint: disable=protected-access
     second = [t for t in analysis.secondary if t is not None]
-    bottom_keys = _key_part(scene, other, 1, second, fps, sw, sh, fw, fh) if second else 0
-    return split_status(base_name, analysis, second, top_keys, bottom_keys)
+    bottom = _key_part(scene, other, 1, second, fps, sw, sh, fw, fh, motion) if second else fmo.Motion("none")
+    return split_status(base_name, analysis, second, top, bottom)
 
 
-def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any, layout: str = "single") -> str:
-    """Key *strip*, a part of Half and Half or a bias split, to follow the main subject (#741): the part's own Frame Inside
-    framing, the way Track All keys its top part; the other part is untouched.  The status text."""
+def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any, layout: str = "single", motion: str = fmo.AUTOMATIC) -> str:
+    """Frame *strip*, a part of Half and Half or a bias split, on the main subject (#741): the part's own Frame Inside framing,
+    the way Track All frames its top part; the other part is untouched.  A subject that stays put gets one static framing and
+    no keys (#758), else the simplified keys.  The status text."""
     if not analysis.primary:
         return "{:s}: no subject found, the part keeps its framing".format(strip.name)
     from . import reframe_layouts
@@ -420,33 +528,40 @@ def follow_part(scene: Any, strip: Any, tag: dict, analysis: Any, layout: str = 
     fw, fh = backend.canvas_size(scene)
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
     rect = rl.part_rects(tag["layout"], fw, fh)[tag["part"]]
-    found, zoom = sf.part_framing(list(analysis.primary), rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps)
-    if not found:
+    result, zoom = sf.part_motion(list(analysis.primary), rect[2] - rect[0], rect[3] - rect[1], sw, sh, fps, motion)
+    if result.kind == "none":
         return "{:s}: no subject found, the part keeps its framing".format(strip.name)
-    # The keys are the part's Frame Inside keys (Pan and Zoom go on from them): one at each found position, the zoom is one
-    # per part so a straight line between two keys is exact, and the keyed part has a pixel of margin at the seam.
-    ra.key_inside(scene, strip, backend, {int(f): (u, v, zoom) for f, u, v in found})
-    keys = len(found)
+    kind = analysis.primary[0].kind
     note = " (the Layout choice is ignored: a part follows one subject)" if layout != "single" else ""
-    return "{:s}: this part follows the {:s} ({:d} keys); the other part is untouched. Reset Framing gives it back{:s}".format(
-        strip.name, analysis.primary[0].kind, keys, note)
+    if result.kind == "static":
+        u, v = result.position
+        backend.clear_keys(scene, strip)
+        ra._show(strip, tag["layout"], tag["part"], rl.Framing(u, v, zoom), sw, sh, fw, fh)      # pylint: disable=protected-access
+    else:
+        # The keys are the part's Frame Inside keys (Pan and Zoom go on from them): the zoom is one per part so a straight line
+        # between two keys is exact, and the keyed part has a pixel of margin at the seam.
+        ra.key_inside(scene, strip, backend, {int(f): (u, v, zoom) for f, (u, v) in result.keys})
+    return "{:s}: this part: {:s}; the other part is untouched. Reset Framing gives it back{:s}".format(
+        strip.name, fmo.sentence(result, kind), note)
 
 
-def split_status(base_name: str, analysis: Any, second: list, top_keys: int, bottom_keys: int) -> str:
-    """The status text of a keyed split: what each part follows, or which of the two was not found (#732)."""
+def split_status(base_name: str, analysis: Any, second: list, top: fmo.Motion, bottom: fmo.Motion) -> str:
+    """The status text of a framed split: what each part does (#758), or which of the two was not found (#732)."""
+    kind = analysis.primary[0].kind
     if not second:
         if getattr(analysis, "forced", False):          # a face is confirmed in the camera box, the screen below did not move
-            return "{:s}: top follows the face; no screen activity found, so the bottom keeps its centre crop".format(base_name)
-        return "{:s}: one subject found; the top part follows it, the bottom keeps its crop".format(base_name)
-    return "{:s}: top follows the {:s}, bottom the {:s} ({:d} + {:d} keys)".format(
-        base_name, analysis.primary[0].kind, second[0].kind, top_keys, bottom_keys)
+            return "{:s}: top: {:s}; no screen activity found, so the bottom keeps its centre crop".format(
+                base_name, fmo.sentence(top, kind))
+        return "{:s}: one subject found; top: {:s}; the bottom keeps its crop".format(base_name, fmo.sentence(top, kind))
+    return "{:s}: top: {:s}; bottom: {:s}".format(base_name, fmo.sentence(top, kind), fmo.sentence(bottom, second[0].kind))
 
 
-def _single(scene: Any, results: dict[str, Any], replaced: dict[str, int] | None = None) -> dict[str, int]:
-    """Key the pan of the shots that stay one crop (already smoothed per shot, never across a cut)."""
+def _single(scene: Any, results: dict[str, Any], replaced: dict[str, int] | None = None, motion: str = fmo.AUTOMATIC,
+            kinds: dict[str, str] | None = None) -> dict[str, int]:
+    """Frame the shots that stay one crop on the subject's pan (smoothed per shot, never across a cut)."""
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
-    samples = {name: sf.smooth_segments(list(a.primary), "cx", fps) for name, a in results.items()}
-    return reframe.apply_follow(scene, samples, smooth=False, replaced=replaced)
+    samples = {name: sf.follow_samples(list(a.primary), fps) for name, a in results.items()}
+    return reframe.apply_follow(scene, samples, smooth=False, replaced=replaced, motion=motion, kinds=kinds)
 
 
 def _camera_hint(analysis: Any, layout: str) -> str:
@@ -457,7 +572,7 @@ def _camera_hint(analysis: Any, layout: str) -> str:
     return "; a small picture in a corner may be a face camera: Faces and Screen splits on it when the model finds a face in it"
 
 
-def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]:
+def apply_results(scene: Any, results: dict[str, Any], layout: str, motion: str = fmo.AUTOMATIC) -> list[str]:
     """Apply each shot's analysis; the lines to tell the artist."""
     from . import reframe_layouts
     lines: list[str] = []
@@ -468,7 +583,7 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
             continue
         tagged = ra.tag_of(strip)
         if _is_fixed_part(strip):
-            lines.append(follow_part(scene, strip, tagged, analysis, layout))
+            lines.append(follow_part(scene, strip, tagged, analysis, layout, motion))
             continue
         in_split = tagged is not None and tagged["layout"] == "track_all"
         if not analysis.primary:
@@ -477,26 +592,30 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
         want_split = in_split or analysis.layout == "split"
         if want_split and not in_split:
             _READY[name] = analysis
+            _READY_MOTION[name] = motion
             out = reframe_layouts.build(scene, "track_all", [name])
             _READY.pop(name, None)
+            _READY_MOTION.pop(name, None)
             if out.get("status") != "ok":
                 lines.append("{:s}: could not build the split ({:s})".format(name, out.get("message", "")))
                 continue
             lines.append(out.get("tracking") or "{:s}: split".format(name))
         elif want_split:
-            lines.append(apply_split(scene, name, analysis))
+            lines.append(apply_split(scene, name, analysis, motion))
         else:
             singles[name] = analysis
             if layout == "split" and not any(analysis.secondary):
                 lines.append("{:s}: only one subject found, so it stays one crop".format(name))
     if singles:
         replaced: dict[str, int] = {}
-        keyed = _single(scene, singles, replaced)
+        kinds: dict[str, str] = {}
+        keyed = _single(scene, singles, replaced, motion, kinds)
         for name, n in keyed.items():
             kind = singles[name].primary[0].kind
             gone = replaced.get(name, 0)
-            lines.append("{:s}: one crop follows the {:s} ({:d} keys){:s}{:s}".format(
-                name, kind, n, "; replaced {:d} framing key{:s}".format(gone, "" if gone == 1 else "s") if gone else "",
+            static = kinds.get(name) == "static"
+            lines.append("{:s}: {:s}{:s}{:s}{:s}".format(
+                name, "" if static else "one crop ", fmo.describe(static, n, kind), "; replaced {:d} framing key{:s}".format(gone, "" if gone == 1 else "s") if gone else "",
                 _camera_hint(singles[name], layout)))
     return lines
 
@@ -506,8 +625,9 @@ def consume_ready(scene: Any, names: list[str]) -> str:
     done = []
     for name in names:
         analysis = take_ready(name)
+        motion = _READY_MOTION.pop(name, fmo.AUTOMATIC)
         if analysis is not None:
-            done.append(apply_split(scene, name, analysis))
+            done.append(apply_split(scene, name, analysis, motion))
     return "; ".join(done)
 
 
@@ -528,18 +648,24 @@ def _poll() -> float | None:
     scene = bpy.data.scenes.get(state["scene"])
     msg = state["error"]
     lines: list[str] = []
+    changed = True                                              # Frame Subject: False when it found nothing (no undo step then)
     if state.get("cancelled"):
         msg = "Follow subject: stopped, nothing keyed."
     elif not msg and scene is None:
         msg = "Follow subject: the scene {!r} was not found (removed or undone), nothing keyed.".format(state["scene"])
     elif not msg and state["results"] is not None:
         try:
-            lines = apply_results(scene, state["results"], state["layout"])
-            msg = "Follow subject: " + ("; ".join(lines) or "nothing to key") + "."
+            if state.get("once"):
+                lines, changed = _frame_found(scene, state["results"], state)
+                msg = "Frame subject: " + ("; ".join(lines) or "nothing to frame") + "."
+            else:
+                lines = apply_results(scene, state["results"], state["layout"], state.get("motion", fmo.AUTOMATIC))
+                msg = "Follow subject: " + ("; ".join(lines) or "nothing to key") + "."
         except Exception as ex:  # pylint: disable=broad-exception-caught
             msg = "Follow subject failed part-way, what was keyed stays (Ctrl+Z takes it back): {!s}".format(ex)
         try:
-            bpy.ops.ed.undo_push(message="Follow Subject")      # also after a failure: one step to take back
+            if changed:
+                bpy.ops.ed.undo_push(message="Frame Subject" if state.get("once") else "Follow Subject")      # also after a failure: one step to take back
         except Exception:  # pylint: disable=broad-exception-caught
             pass
     elif msg:

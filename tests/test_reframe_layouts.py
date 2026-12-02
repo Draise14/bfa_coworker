@@ -84,7 +84,7 @@ class TestLayoutTable(unittest.TestCase):
 
     def test_every_layout_has_its_icon(self):
         icons = _import("wand.icons")
-        self.assertEqual(sorted(item.icon for item in rl.LAYOUTS), sorted(n for n in icons.LAYOUT_ICON_NAMES if not n.startswith("reframe_zoom_")))
+        self.assertEqual(sorted(item.icon for item in rl.LAYOUTS), sorted(n for n in icons.LAYOUT_ICON_NAMES if not n.startswith("reframe_zoom_") and n != "reframe_frame_subject"))
         for name in icons.LAYOUT_ICON_NAMES:
             for theme in icons.THEMES:
                 for size in icons.SIZES:

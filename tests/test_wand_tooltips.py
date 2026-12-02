@@ -218,7 +218,7 @@ class EveryWand(unittest.TestCase):
             only = _drawn_in_menus(self.classes)
         finally:
             globals()["_DRAWN_IN"] = saved
-        self.assertEqual(only, {"bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject",
+        self.assertEqual(only, {"bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject", "bfacw.reframe_frame_subject",
                                 "bfacw.reframe_follow_stop", "bfacw.reframe_swap", "bfacw.reframe_reset"})
         for idname in sorted(only):
             self.assertEqual(sorted(only - (set(SPEC.WAND_OPERATORS) - {idname})), [idname])

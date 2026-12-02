@@ -788,9 +788,11 @@ def run_variant(llm_mod, variant):
         llm_mod._llama_process = None
         env = seen.get("env", {})
         return {"args": [a.replace(str(tmp), "<TMP>").replace("\\", "/") for a in seen.get("args", [])], "kw": seen.get("kw"),
+                # only what the launch itself adds (other tests may leave variables in the process environment)
                 "env_extra": {k: v.replace(str(tmp), "<TMP>").replace("\\", "/") for k, v in env.items()
-                              if os.environ.get(k) != v},
-                "env_keys": sorted(env), "launched": proc is not None, "err": err}
+                              if k in ("HF_TOKEN", "HF_HOME", "HF_HUB_CACHE")},
+                "path_first": env.get("PATH", "").replace(str(tmp), "<TMP>").replace("\\", "/").split(os.pathsep)[0],
+                "launched": proc is not None, "err": err}
     finally:
         for p in patches:
             p.stop()

@@ -119,11 +119,11 @@ def _acp_engine():
 
         def request(text: str) -> None:
             with _sm.store_lock:
-                _store().goal.set_request(text)
+                _store().goal.set_request(text, _acp.mode_of(_acp.thread))
 
         def plan(steps: list[dict[str, str]]) -> None:
             with _sm.store_lock:
-                _store().goal.apply_update({"steps": steps})
+                _store().goal.apply_update({"steps": steps}, mode=_acp.applying_mode or None)
         _acp.on_request = request
         _acp.applier.on_plan = plan
 
@@ -137,11 +137,15 @@ def _acp_engine():
 
         def thread_request(tag: str, text: str) -> None:
             with _sm.store_lock:
-                _thread_store(tag).goal.set_request(text)
+                _thread_store(tag).goal.set_request(text, _acp.mode_of(tag))
 
         def thread_plan(tag: str, steps: list[dict[str, str]]) -> None:
+            with _sm.store_lock:      # the mode of the turn that made the plan, not of a later one (#736)
+                _thread_store(tag).goal.apply_update({"steps": steps}, mode=_acp.applying_mode or None)
+        def thread_mode(tag: str, mode: str) -> None:     # a turn that is no goal (Ask) still has a mode
             with _sm.store_lock:
-                _thread_store(tag).goal.apply_update({"steps": steps})
+                _thread_store(tag).goal.note_mode(mode)
+        _acp.on_thread_mode = thread_mode
         _acp.on_thread_request = thread_request
         _acp.on_thread_plan = thread_plan
         _acp.applier.on_plan = lambda steps: thread_plan("", steps)
@@ -5500,6 +5504,14 @@ class BFACW_PT_chat_plan(Panel):  # type: ignore[misc]
         _draw_plan_minimal(self.layout)
 
 
+# What the Plan panel says of the plan's state (#736).
+_PLAN_STATE_WORDS = {
+    "proposed": "Proposed, not started",
+    "running": "Running",
+    "done": "Done",
+}
+
+
 def _draw_plan_minimal(layout) -> None:
     """The Plan panel: the current goal, then the steps (#171).  Minimal: editing
     and notes stay in Edit Plan."""
@@ -5508,6 +5520,7 @@ def _draw_plan_minimal(layout) -> None:
         g = _ui_store(None).goal
         goal = g.turn_goal or g.session_goal
         steps = [dict(s) for s in g.steps]
+        state = g.state if steps else ""
     if not (goal or steps):
         _draw_multiline(layout, "A multi-step request shows its plan here, and the steps tick off as "
                                 "they're done.", icon='INFO')
@@ -5515,6 +5528,8 @@ def _draw_plan_minimal(layout) -> None:
     if goal:
         _draw_multiline(layout, _magic.shown_agent_text(goal), icon='USER')  # a helper's task: no key (#528)
     icons = {"done": 'CHECKBOX_HLT', "doing": 'PLAY', "todo": 'CHECKBOX_DEHLT'}
+    if state:
+        layout.label(text=_PLAN_STATE_WORDS.get(state, ""))
     col = layout.column(align=True)
     for i, step in enumerate(steps, 1):
         row = col.row()
@@ -5551,13 +5566,12 @@ Agent first to use another one: the plan stays in this chat)"""
     def execute(self, context: bpy.types.Context) -> set[str]:
         from . import session_memory as _sm
         with _sm.store_lock:
-            goal = _ui_store(context).goal
-            done, total = goal.progress()
-            step = (goal.next_step() or {}).get("text", "")
+            message = _sm.goal_plan.carry_out_message(_ui_store(context).goal)
         props = context.window_manager.bfacw_chat_props
         props.chat_mode = "AGENT"
-        props.chat_input = ("Carry out the plan now ({:d}/{:d} done), step by step, starting with: {:s}. "
-                            "Keep the plan updated as you finish each step.".format(done, total, step))
+        # The plan runs when this message is really sent (goal_plan.start, on the request), so a
+        # cancelled send leaves it proposed (#736).
+        props.chat_input = message
         return bpy.ops.bfacw.chat_send()
 
 
@@ -5592,6 +5606,9 @@ def _auto_toggle(thread, on: bool, context=None) -> None:
         prefs = (context or bpy.context).preferences.addons[__package__].preferences
         auto.update(run=auto_mode.AutoRun(max_seconds=prefs.auto_max_hours * 3600.0,
                                           max_turns=prefs.auto_max_turns), last="", user_stop=False)
+        from . import session_memory as _sm
+        with _sm.store_lock:        # Auto started on purpose for this plan: it runs now (#736)
+            _sm.goal_plan.start(agent_controller._memory(thread).store.goal)
         coworker_api.auto_answers[tag] = auto_mode.QUESTION_ANSWER
         risky_steps.auto_threads.add(tag)
         if _acp is not None:
@@ -5634,7 +5651,7 @@ def _auto_after_turn(thread) -> None:
     state = agent_controller.thread_state(thread)
     with _sm.store_lock:
         goal = agent_controller._memory(thread).store.goal
-        done, total = goal.progress()
+        done, total = _sm.goal_plan.auto_progress(goal)     # a plan not running is not Auto's (#736)
         step = goal.next_step() or {}
     error = state.error if state.error and state.error != auto["err_before"] else ""
     cancelled = bool(auto.get("user_stop", False))
@@ -6662,10 +6679,7 @@ class BFACW_OT_plan_clear(Operator):  # type: ignore[misc]
     def execute(self, context: bpy.types.Context) -> set[str]:
         from . import session_memory as _sm
         with _sm.store_lock:
-            g = _ui_store(context).goal
-            g.steps = []
-            g.user_notes = ""
-            g.revision += 1
+            _ui_store(context).goal.clear_plan()
         _save_chat_history()
         self.report({"INFO"}, "Plan cleared")
         return {"FINISHED"}

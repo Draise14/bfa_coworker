@@ -55,7 +55,7 @@ class TestTool(unittest.TestCase):
         tool = asyncio.run(server.list_tools())[0]
         props = set(tool.inputSchema["properties"])
         self.assertEqual(props, set(level_voice_toolcode.Params._fields))
-        self.assertEqual(props, {"strips", "target", "strength", "max_change", "raise_to_target", "action", "headroom_db"})
+        self.assertEqual(props, {"strips", "target", "strength", "max_change", "raise_to_target", "action", "headroom_db", "scope"})
 
 
 if __name__ == "__main__":

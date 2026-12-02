@@ -121,8 +121,8 @@ What it does to your profile:
 
 - **The build** runs with factory settings and a throwaway profile folder (removed afterwards): it reads and writes nothing of yours.
 - **`--install`** runs `extension install-file` with **your own preferences loaded** (no factory settings), so what is saved is your preferences plus Coworker. `--enable` saves the preferences so Coworker is listed as enabled; without it nothing is saved. A broken add-on of yours may print a traceback during that step; the install goes on.
-- **A copy first:** before the install the script copies `userpref.blend` to `userpref.blend.before-coworker-install` in the same `config` folder (one copy, overwritten every run, never deleted by the script) and prints where. If the file is less than half its size afterwards it prints a warning with the command that puts the copy back.
-- The stale installed Coworker is removed only in the version folder being installed into.
+- **A copy first:** before the install the script copies `userpref.blend` to `userpref.blend.before-coworker-install.<date>-<time>` in the same `config` folder (a new copy every install; the newest 5 are kept, older ones with exactly that name are deleted, nothing else) and prints where. If the file is less than half the size of that copy afterwards it prints a warning with the command that puts the copy back. If no copy can be made the install does not run (exit code 4) unless you add `--install-without-copy`.
+- The stale installed Coworker is removed only in the version folder being installed into; if it cannot be removed (a link, Bforartists open) the install stops.
 
 Tests that start Blender run with `BLENDER_USER_RESOURCES` pointed at a temporary folder (`tests/utils/blender_profile.py`), so no test can write your preferences.
 

@@ -1143,6 +1143,7 @@ def test_blender_version() -> bool:
     """
     import re
     blender_bin = os.environ.get("BLENDER_BIN", "blender")
+    # no-blender-launch: --version only prints the version, it reads and writes no profile
     result = subprocess.run(
         [blender_bin, "--version"],
         capture_output=True,

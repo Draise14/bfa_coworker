@@ -55,7 +55,8 @@ from .wand.spec import agent_line, model_line
 
 CATEGORY = places.SIDEBAR_CATEGORY
 PANEL_LABEL = "Reframe"
-SECTION_ICONS = {"Pan and Zoom": "VIEW_PAN", "One picture": "IMAGE_DATA", "Split in two": "SPLIT_HORIZONTAL"}
+PAN_LABEL = "Pan Zoom"                    # the panel of its own (#759)
+SECTION_ICONS = {"One picture": "IMAGE_DATA", "Split in two": "SPLIT_HORIZONTAL"}
 SWAP_ICON, RESET_ICON = "ARROW_LEFTRIGHT", "LOOP_BACK"
 INSIDE_KEY = "coworker_inside"          # a part's Frame Inside keys the artist set: {frame - origin: [u, v, zoom]} (#625)
 INSIDE_ICON, KEY_ICON = "VIEW_ZOOM", "KEY_HLT"
@@ -644,6 +645,52 @@ class BFACW_PT_reframe_toolshelf(Panel):
         re_entries.draw_toolshelf(self.layout, context, current, None, running)
 
 
+def _draw_pan_buttons(layout: Any, context: Any) -> None:
+    """The sidebar's Pan and Zoom panel: the six buttons, two to a row (Left Right / Up Down / Zoom In Zoom Out)."""
+    previews = not places.tabs_on(context.space_data)
+    group = [row for row in re_entries.rows(re_entries.PAN_PANEL) if row is not re_entries.SEPARATOR]
+    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
+    grid.scale_y = 1.5
+    for entry in group:
+        re_entries.draw_entry(grid, entry, previews=previews)
+
+
+class BFACW_PT_pan_zoom_sidebar(Panel):
+    """Pan and Zoom in the Sequencer's and the Preview's sidebar, Tool tab (Blender; Bforartists with its toolshelf tabs off),
+    above Reframe"""
+    bl_label = PAN_LABEL
+    bl_idname = "BFACW_PT_pan_zoom_sidebar"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "UI"
+    bl_category = places.TOOL_CATEGORY
+    bl_order = places.TOOL_ORDER["pan_zoom"]
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return places.sidebar_poll(context.space_data, re_entries.PREVIEW_VIEWS)
+
+    def draw(self, context: Any) -> None:
+        _draw_pan_buttons(self.layout, context)
+
+
+class BFACW_PT_pan_zoom_toolshelf(Panel):
+    """Pan and Zoom in Bforartists' toolshelf, tab Strip, right above Reframe: the same grid"""
+    bl_label = PAN_LABEL
+    bl_idname = "BFACW_PT_pan_zoom_toolshelf"
+    bl_space_type = "SEQUENCE_EDITOR"
+    bl_region_type = "TOOLS"
+    bl_category = places.SHELF_CATEGORY
+    bl_order = places.SHELF_ORDER["pan_zoom"]
+    bl_options = {"HIDE_BG"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return places.shelf_poll(context.space_data, re_entries.PREVIEW_VIEWS)
+
+    def draw(self, context: Any) -> None:
+        re_entries.draw_toolshelf(self.layout, context, "", None, "", re_entries.PAN_PANEL)
+
+
 # Zoom To: a parent panel and one sub-panel per zoom ("2x", "1.5x"), each with its five regions as standard toolshelf
 # entries: the pattern of Bforartists' UV toolshelf panels (``bl_parent_id``, ``HIDE_BG``, ``draw_entries``).  The parent
 # draws the dialog entry; the second sub-panel starts closed.
@@ -896,9 +943,9 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
 
 _CLASSES = (BFACW_OT_reframe_layout, BFACW_OT_reframe_swap, BFACW_OT_reframe_reset, BFACW_OT_reframe_inside_key,
             BFACW_MT_reframe_layout,
-            BFACW_PT_reframe_sidebar, BFACW_PT_zoom_to_sidebar, BFACW_PT_zoom_to_2x_sidebar,
+            BFACW_PT_pan_zoom_sidebar, BFACW_PT_reframe_sidebar, BFACW_PT_zoom_to_sidebar, BFACW_PT_zoom_to_2x_sidebar,
             BFACW_PT_zoom_to_15x_sidebar)
-_TOOLSHELF = (BFACW_PT_reframe_toolshelf, BFACW_PT_zoom_to_toolshelf, BFACW_PT_zoom_to_2x_toolshelf,
+_TOOLSHELF = (BFACW_PT_pan_zoom_toolshelf, BFACW_PT_reframe_toolshelf, BFACW_PT_zoom_to_toolshelf, BFACW_PT_zoom_to_2x_toolshelf,
               BFACW_PT_zoom_to_15x_toolshelf)       # Bforartists only: Blender refuses a TOOLS category
 _DONE: list[type] = []
 

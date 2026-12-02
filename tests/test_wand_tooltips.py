@@ -38,6 +38,7 @@ _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
              # the Reframe sidebar box, the toolshelf box and the Strip menu entries draw through these
              # (``layout.operator("bfacw.reframe_layout", icon_value=...)``: icon_value, not a wand-icon helper)
              ("reframe_layouts.py", ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf",
+                                     "BFACW_PT_pan_zoom_sidebar", "BFACW_PT_pan_zoom_toolshelf", "_draw_pan_buttons",
                                      "BFACW_MT_reframe_layout", "_draw_buttons"),
               # the Reframe entries (#622, #742): one list (``wand/reframe_entries.py``); ``OPERATORS`` is the table of
               # the operators it runs, drawn by the menus, the toolshelf and the sidebar box alike

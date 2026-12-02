@@ -63,8 +63,7 @@ class TestRule(unittest.TestCase):
 
     def test_the_tooltip_says_when_a_key_is_written(self):
         for action in PAN + ZOOM:
-            self.assertEqual(rr.key_note(action), "With Auto Keying on, keys the framing at the current frame; with it off, a "
-                                                  "keyed framing moves as a whole.")
+            self.assertEqual(rr.key_note(action), "Auto Keying on: keys this frame; off: moves the whole keyed framing.")
 
 
 def _goto(scene, strip, frame):

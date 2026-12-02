@@ -35,7 +35,14 @@ __all__ = (
     "ZOOM_ACTIONS",
     "Rule",
     "KEY_NOTE",
+    "STEP_NOTE",
+    "ZOOM_LIMIT",
+    "edge_note",
+    "FINE",
+    "COARSE",
     "is_zoom",
+    "modified_step",
+    "step_label",
     "key_note",
     "rule",
 )
@@ -74,7 +81,7 @@ def rule(action: str, auto_key: bool, keyed: bool) -> Rule:
     return Rule(True, ALL)
 
 
-KEY_NOTE = "With Auto Keying on, keys the framing at the current frame; with it off, a keyed framing moves as a whole."
+KEY_NOTE = "Auto Keying on: keys this frame; off: moves the whole keyed framing."
 
 
 def key_note(action: str) -> str:
@@ -82,3 +89,39 @@ def key_note(action: str) -> str:
     if action not in PAN_ACTIONS and action not in ZOOM_ACTIONS:
         raise ValueError("not a pan or zoom action: {!r}".format(action))
     return KEY_NOTE
+
+
+# Shift and Ctrl on a Pan or Zoom button (#759): the step the button has (0.1: a pan moves 0.1 of the room the picture leaves,
+# a zoom multiplies by 1.1) times FINE with Shift, times COARSE with Ctrl.  Pan 0.025 / 0.1 / 0.4 of the room, zoom 1.025 / 1.1
+# / 1.4: the large step stays under half the room and a zoom of 1.4 is a visible jump, the small one a fine adjustment
+# (measured: 29 pixels on the 1080 x 1920 frame of the strip tried); all three are inside the property's 0.01 to 1.0.  The
+# limits are not out of reach: a pan stops at the edge of the room (a keyed framing with Auto Keying off stops each key at
+# its own edge), a zoom stops at 1 and 10 on a strip and at 1 and 4 on a part of a split (three large zooms from 2.0 reach the
+# 4).  Then the report line says so (:func:`edge_note`, :data:`ZOOM_LIMIT`).
+FINE = 0.25
+COARSE = 4.0
+STEP_NOTE = "Shift: finer, Ctrl: coarser."
+ZOOM_LIMIT = {"ZOOM_IN": "already at the largest zoom", "ZOOM_OUT": "already at the smallest zoom"}
+
+
+def edge_note(count: int) -> str:
+    """The report words when *count* keys of a framing were stopped by the edge of the room in a pan."""
+    return "{:d} key{:s} stopped at the edge".format(count, "" if count == 1 else "s")
+
+
+def modified_step(step: float, shift: bool = False, ctrl: bool = False) -> float:
+    """*step* changed by the keys held.  Both held: Shift wins (the careful one)."""
+    if shift:
+        return step * FINE
+    if ctrl:
+        return step * COARSE
+    return step
+
+
+def step_label(shift: bool = False, ctrl: bool = False) -> str:
+    """The word the report line puts after the action: ``"small step"``, ``"large step"`` or ``""``."""
+    if shift:
+        return "small step"
+    if ctrl:
+        return "large step"
+    return ""

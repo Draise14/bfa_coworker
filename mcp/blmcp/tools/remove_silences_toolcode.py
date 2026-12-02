@@ -27,6 +27,7 @@ class Params(NamedTuple):
     update_scene_end: bool = True
     mode: str = "cut"
     speed: float = 4.0
+    scope: str = ""
 
 
 class Result(NamedTuple):
@@ -69,5 +70,5 @@ def main(params: Params) -> Result:
         strips = [strips] if strips else []
     out = wand.tool_remove_silences(list(strips or ()), params.threshold_db, params.min_silence, params.padding,
                                     params.min_keep, bool(params.close_gaps), bool(params.update_scene_end),
-                                    params.mode, params.speed)
+                                    params.mode, params.speed, params.scope or None)
     return Result(**{k: v for k, v in out.items() if k in Result._fields})

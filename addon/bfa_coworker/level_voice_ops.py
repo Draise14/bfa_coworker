@@ -39,20 +39,19 @@ from bpy.types import Operator  # pylint: disable=import-error
 from .shared import icon as safe_icon
 from .wand import level, level_plan as lp
 from .wand import scene as _seq
+from .wand import scope as _scope
 from .wand import sequencer as _wand
 from .wand.spec import agent_line
 
 TICK = 0.02
 NOTHING_TO_REMOVE = "No selected strip has levelling from Level Voice"
 SLICE_S = 0.1           # how long the reader works between two redraws
-SCOPES = (("SELECTED", "Selected Strips", "Level the selected sound strips (a selected movie brings its sound)",
-           "RESTRICT_SELECT_OFF", 0),
-          ("EDIT", "Whole Edit", "Level every sound strip of the edit", "SEQUENCE", 1))
+SCOPES = tuple(_scope.items())          # the Range choice, the same words in every video tool (#750); SELECTED and EDIT as before
 _TARGET_ICONS = {"VIDEO": "FILE_MOVIE", "PODCAST": "SPEAKER", "QUIET": "PLAY_SOUND"}
 # What the dialog starts from, and what "Reset to Defaults" puts back (the scope follows the selection, so it is not here).
 DEFAULTS = {"target": "PODCAST", "strength": 100.0, "max_change": lp.MAX_CHANGE_DB, "raise_whole": True, "headroom": "STANDARD"}
 _STATE: dict[str, Any] = {"prepared": None, "key": None, "computed": None, "settings": None, "quiet": False,
-                          "reading": False, "pending": 0.0}
+                          "reading": False, "pending": 0.0, "line": ""}
 
 
 def _clear_state(*_args: Any) -> None:
@@ -67,36 +66,56 @@ def _scene(context: Any) -> Any:
 
 
 def _sounds(context: Any, scope: str) -> list:
-    """The sound strips of *scope* at the level the artist is looking at."""
+    """The sound strips of the Range *scope* at the level the artist is looking at (a movie brings its sound)."""
     scene = _scene(context)
     editor = scene.sequence_editor
     if editor is None:
         return []
-    strips, _channels = _wand._level(editor)  # pylint: disable=protected-access
-    every = list(strips)
-    if scope == "EDIT":
-        return sorted((s for s in every if s.type == "SOUND"), key=_wand._left)  # pylint: disable=protected-access
-    return _wand._listen(every, [s for s in every if s.select])  # pylint: disable=protected-access
+    if scope == _scope.EDIT:             # every sound strip, also one no movie goes with
+        strips, _channels = _wand._level(editor)  # pylint: disable=protected-access
+        return sorted((s for s in strips if s.type == "SOUND"), key=_wand._left)  # pylint: disable=protected-access
+    return _wand.range_sounds(scene, scope)[0]  # pylint: disable=protected-access
+
+
+def _limit(context: Any, scope: str) -> tuple[int, int] | None:
+    """The frames ``(first, end)`` the Range *scope* keeps to (Scene Frame Range), else ``None``."""
+    if _scope.normal(scope) != _scope.SCENE:
+        return None
+    first, end, _preview = _scope.frame_range(_scene(context))
+    return first, end
+
+
+def _line(context: Any, scope: str, sounds: list) -> str:
+    """What the choice covers, in the words every video tool's dialog uses."""
+    try:
+        scene = _scene(context)
+        return _scope.covers_line(scope, sounds, _limit(context, scope), _wand._fps(scene),  # pylint: disable=protected-access
+                                  _scope.frame_range(scene)[2])
+    except (AttributeError, TypeError, ValueError):
+        return ""
 
 
 def _default_scope(context: Any) -> str:
+    """Selected Strips when a sound (or a movie with one) is selected, else Whole Edit."""
     return "SELECTED" if _sounds(context, "SELECTED") else "EDIT"
 
 
-def _unread(context: Any, sounds: list) -> float:
+def _unread(context: Any, sounds: list, limit: tuple[int, int] | None = None) -> float:
     """Seconds of sound that have to be read before the dialog (what no earlier read has in the cache)."""
-    plans = _wand._read_jobs(_scene(context), sounds)[0]  # pylint: disable=protected-access
+    plans = _wand._read_jobs(_scene(context), sounds, limit)[0]  # pylint: disable=protected-access
     return sum(max(0.0, p[4] - p[3]) for p in plans if not _wand._cached(p[1], True))  # pylint: disable=protected-access
 
 
 def _prepare(context: Any, scope: str, report_progress: bool = True) -> level.Prepared | None:
     sounds = _sounds(context, scope)
+    _STATE["line"] = _line(context, scope, sounds)
     if not sounds:
         _STATE.update(prepared=None, key=None, computed=None, pending=0.0)
         return None
     key = (scope, tuple(s.name for s in sounds))
     prepared = level.prepare(_scene(context), sounds, context, report_progress,
-                             channels=_wand._level(_scene(context).sequence_editor)[1])  # pylint: disable=protected-access
+                             channels=_wand._level(_scene(context).sequence_editor)[1],  # pylint: disable=protected-access
+                             limit=_limit(context, scope))
     _STATE.update(prepared=prepared, key=key, computed=None, settings=None, pending=0.0)
     return prepared
 
@@ -115,7 +134,8 @@ def _scope_changed(self: Any, context: Any) -> None:
     if _STATE["quiet"]:
         return
     sounds = _sounds(context, self.scope)
-    seconds = _unread(context, sounds) if sounds else 0.0
+    _STATE["line"] = _line(context, self.scope, sounds)
+    seconds = _unread(context, sounds, _limit(context, self.scope)) if sounds else 0.0
     if seconds > 0:
         _STATE.update(prepared=None, key=None, computed=None, settings=None, pending=seconds)
     else:
@@ -146,7 +166,7 @@ def _settings_of(op: Any) -> level.LevelSettings:
 
 
 def _values_of(op: Any) -> dict[str, Any]:
-    """What the dialog remembers: its options (not the scope, which follows the selection)."""
+    """What the dialog remembers: its options (not the Range, which is chosen per run)."""
     return {"target": op.target, "strength": float(op.strength), "max_change": float(op.max_change),
             "raise_whole": bool(op.raise_whole), "headroom": op.headroom}
 
@@ -198,11 +218,20 @@ def _wrapped(layout: Any, text: str, width: int) -> None:
     wrapped(layout, text, width)
 
 
+def _covers(box: Any, line: Any) -> None:
+    """The line under the Range buttons (what the choice covers), one label for each line it takes."""
+    for n, text in enumerate(_scope.wrap(str(line or " "), 50)):
+        box.label(text=text, icon=safe_icon("INFO") if n == 0 else "BLANK1")
+
+
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The dialog: what to level, to what, how far, then two lines in plain words; Remove Levelling last."""
     box = layout.box()
-    box.label(text="Which: the sound strips to level", icon=safe_icon("RESTRICT_SELECT_OFF"))
-    box.prop(op, "scope", expand=True)
+    box.label(text="Range: which part of the edit", icon=safe_icon("RESTRICT_SELECT_OFF"))
+    col = box.column()
+    col.use_property_split = True            # the "Range" label left of the row, as in the other dialogs
+    col.prop(op, "scope", expand=True)
+    _covers(box, _STATE.get("line"))
     box = layout.box()
     box.label(text="Target: how loud the speech ends up", icon=safe_icon("SPEAKER"))
     box.prop(op, "target", expand=True)
@@ -226,7 +255,7 @@ def _draw_dialog(layout: Any, op: Any) -> None:
             _wrapped(box, "Press Level Voice to read {:s} of sound; the status bar shows the progress.".format(
                 _minutes(_STATE["pending"])), 52)
         else:
-            box.label(text="Select a sound strip, or choose Whole Edit", icon=safe_icon("INFO"))
+            box.label(text="No sound strip here: choose Whole Edit, or another range", icon=safe_icon("INFO"))
         return
     box.label(text="What will happen", icon=safe_icon("INFO"))
     if prepared.items:
@@ -268,8 +297,9 @@ class BFACW_OT_level_voice(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     scope: EnumProperty(  # type: ignore[valid-type]
-        name="Which", description="Which sound strips to level", items=list(SCOPES), default="SELECTED",
-        update=_scope_changed)
+        name="Range", description="Which part of the edit to level: the selected strips, the scene's frame range, or "
+                                  "every sound strip", items=list(SCOPES), default="SELECTED",
+        options={'SKIP_SAVE'}, update=_scope_changed)
     target: EnumProperty(  # type: ignore[valid-type]
         name="Target", description="How loud the speech of each strip ends up", items=_target_items(), default="PODCAST",
         options={'SKIP_SAVE'})
@@ -307,16 +337,15 @@ class BFACW_OT_level_voice(Operator):
         _recall_into(self, _scene(context))
         _STATE["quiet"] = True
         try:
-            if not _sounds(context, self.scope):
+            if not _given(self, "scope"):           # the default follows the selection; the Range is chosen per run
                 self.scope = _default_scope(context)
         finally:
             _STATE["quiet"] = False
         sounds = _sounds(context, self.scope)
         if not sounds:
-            self.report({'WARNING'}, "Select one or more sound strips (or the movie strips that go with them), "
-                                     "or choose Whole Edit")
+            self.report({'WARNING'}, _scope.nothing_message(self.scope, "sound strip (or movie strip with its sound)", "level"))
             return {'CANCELLED'}
-        if not self.read_done and context.window is not None and _unread(context, sounds) > 0:
+        if not self.read_done and context.window is not None and _unread(context, sounds, _limit(context, self.scope)) > 0:
             try:
                 started = 'RUNNING_MODAL' in bpy.ops.bfacw.level_voice_read('INVOKE_DEFAULT', scope=self.scope)
             except RuntimeError:
@@ -337,8 +366,8 @@ class BFACW_OT_level_voice(Operator):
     def execute(self, context: Any) -> set[str]:
         scene = _scene(context)
         if not _sounds(context, self.scope):
-            self.report({'WARNING'}, "Select one or more sound strips (or the movie strips that go with them), "
-                                     "or choose Whole Edit")
+            self.report({'WARNING'}, "No sound strip plays inside the scene's frame range" if self.scope == _scope.SCENE
+                        else "The edit has no sound strip (or movie strip with its sound) to level")
             return {'CANCELLED'}
         prepared = _prepare(context, self.scope)         # read again, from the cache: the strips may have changed since
         if prepared is None or not prepared.items:
@@ -357,7 +386,7 @@ class BFACW_OT_level_voice(Operator):
         for _name, why in prepared.skipped:
             self.report({'WARNING'}, why)
         _clear_state()
-        self.report({'INFO'}, level.report_line(applied, done["stats"], prepared))
+        self.report({'INFO'}, level.report_line(applied, done["stats"], prepared, _limit(context, self.scope)))
         return {'FINISHED'} if applied["levelled"] or applied["unchanged"] else {'CANCELLED'}
 
 
@@ -369,7 +398,7 @@ class BFACW_OT_level_voice_read(Operator):
     bl_options = {'INTERNAL'}
 
     scope: EnumProperty(  # type: ignore[valid-type]
-        name="Which", items=list(SCOPES), default="SELECTED", options={'SKIP_SAVE'})
+        name="Range", items=list(SCOPES), default="SELECTED", options={'SKIP_SAVE'})
 
     _timer = None
     _steps = None
@@ -382,7 +411,7 @@ class BFACW_OT_level_voice_read(Operator):
         if not sounds or context.window is None:
             return {'CANCELLED'}
         _STATE["reading"] = True
-        self._steps = _wand._warm_steps(_scene(context), sounds, True)  # pylint: disable=protected-access
+        self._steps = _wand._warm_steps(_scene(context), sounds, True, _limit(context, self.scope))  # pylint: disable=protected-access
         wm = context.window_manager
         wm.progress_begin(0, 1000)
         self._timer = wm.event_timer_add(TICK, window=context.window)
@@ -439,8 +468,9 @@ class BFACW_OT_level_remove(Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     scope: EnumProperty(  # type: ignore[valid-type]
-        name="Which", items=list(SCOPES), default="SELECTED", options={'SKIP_SAVE'},
-        description="Which sound strips to take the levelling off (the dialog passes its own)")
+        name="Range", items=list(SCOPES), default="SELECTED", options={'SKIP_SAVE'},
+        description="Which sound strips to take the levelling off (the dialog passes its own); with Scene Frame Range "
+                    "the strips that play inside the range lose their whole curve")
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -448,7 +478,12 @@ class BFACW_OT_level_remove(Operator):
             return False
         scene = _scene(context)
         # A poll cannot see the operator's scope: the dialog, while it is open, says which one it shows.
-        if level.has_levelling(scene, whole_edit=_STATE.get("dialog_scope") == "EDIT"):
+        shown = _STATE.get("dialog_scope")
+        limit = None
+        if shown == _scope.SCENE:          # only the strips that play inside the range count (#750)
+            first, end, _preview = _scope.frame_range(scene)
+            limit = (first, end)
+        if level.has_levelling(scene, whole_edit=shown in ("EDIT", "SCENE"), limit=limit):
             return True
         cls.poll_message_set(NOTHING_TO_REMOVE)
         return False
@@ -461,8 +496,9 @@ class BFACW_OT_level_remove(Operator):
         if not done:
             self.report({'INFO'}, "None of these strips has Level Voice's keys on it")
             return {'CANCELLED'}
-        self.report({'INFO'}, "Took the levelling off {:s}; the volume is back as it was".format(
-            "“{:s}”".format(done[0]) if len(done) == 1 else "{:d} sound strips".format(len(done))))
+        whole = " the whole of" if self.scope == _scope.SCENE else ""        # the curve of a strip goes whole, not only inside the range
+        self.report({'INFO'}, "Took the levelling off{:s} {:s}; the volume is back as it was".format(
+            whole, "“{:s}”".format(done[0]) if len(done) == 1 else "{:d} sound strips".format(len(done))))
         return {'FINISHED'}
 
 

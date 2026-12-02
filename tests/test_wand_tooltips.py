@@ -38,6 +38,7 @@ _DRAWN_IN = (("captions_ops.py", ("BFACW_MT_captions", "_draw_context_menu")),
              # the Reframe sidebar box, the toolshelf box and the Strip menu entries draw through these
              # (``layout.operator("bfacw.reframe_layout", icon_value=...)``: icon_value, not a wand-icon helper)
              ("reframe_layouts.py", ("BFACW_PT_reframe_sidebar", "BFACW_PT_reframe_toolshelf",
+                                     "BFACW_PT_pan_zoom_sidebar", "BFACW_PT_pan_zoom_toolshelf", "_draw_pan_buttons",
                                      "BFACW_MT_reframe_layout", "_draw_buttons"),
               # the Reframe entries (#622, #742): one list (``wand/reframe_entries.py``); ``OPERATORS`` is the table of
               # the operators it runs, drawn by the menus, the toolshelf and the sidebar box alike
@@ -218,7 +219,7 @@ class EveryWand(unittest.TestCase):
             only = _drawn_in_menus(self.classes)
         finally:
             globals()["_DRAWN_IN"] = saved
-        self.assertEqual(only, {"bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject",
+        self.assertEqual(only, {"bfacw.reframe", "bfacw.reframe_layout", "bfacw.reframe_follow_subject", "bfacw.reframe_frame_subject",
                                 "bfacw.reframe_follow_stop", "bfacw.reframe_swap", "bfacw.reframe_reset"})
         for idname in sorted(only):
             self.assertEqual(sorted(only - (set(SPEC.WAND_OPERATORS) - {idname})), [idname])

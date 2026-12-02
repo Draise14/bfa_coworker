@@ -592,7 +592,7 @@ class TestOperatorAndTool(unittest.TestCase):
         sys.modules[key] = types.SimpleNamespace(tool_remove_silences=tool)
         self.addCleanup(sys.modules.pop, key, None)
         out = ns["main"](ns["Params"](mode="speed_up", speed=8.0))
-        self.assertEqual(calls[0][-2:], ("speed_up", 8.0))
+        self.assertEqual(calls[0][-3:-1], ("speed_up", 8.0))      # #750: the Range comes after them
         self.assertEqual((out.mode, out.speed, out.sped_seconds), ("SPEED", 8.0, 4.5))
 
 

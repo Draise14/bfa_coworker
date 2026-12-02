@@ -29,6 +29,7 @@ from __future__ import annotations
 __all__ = (
     "MARKER",
     "PUNCH",
+    "free_framing_part",
     "marker_canvas",
     "plain_framing",
     "plain_part",
@@ -52,17 +53,31 @@ def _rect(fw: int, fh: int) -> rl.Rect:
 
 
 def plain_part(sw: int, sh: int, fw: int, fh: int, offset_x: float = 0.0, offset_y: float = 0.0,
-               zoom: float = 1.0, *, tracked: bool = False) -> rl.Part:
+               zoom: float = 1.0, *, tracked: bool = False, free: bool = False) -> rl.Part:
     """The strip numbers for a *sw* x *sh* picture in a *fw* x *fh* frame at the modifier-style framing.
 
     Zoom below 1 would leave the frame uncovered (the modifier allowed it): it counts as 1.
-    *tracked*: no horizontal crop, so the pan can be keyed on ``transform.offset_x`` alone."""
+    *tracked*: no horizontal crop, so the pan can be keyed on ``transform.offset_x`` alone.
+    *free* (a strip keyed by the Reframe buttons, #745): no crop at all, so both offsets and the scale can be keyed."""
     rm.frame_ratio(sw, sh, fw, fh)                           # checks the sizes
     z = max(1.0, float(zoom)) * rm.BLEED
     scale = rm.cover_scale(sw, sh, fw, fh) * z
     u = rm.offset_to_subject(offset_x, sw, fw, scale)
     v = rm.offset_to_subject(offset_y, sh, fh, scale)
+    if free:
+        return free_framing_part(sw, sh, fw, fh, rl.Framing(u, v, z))
     return _finish(rl.part_for(0, _rect(fw, fh), sw, sh, fw, fh, rl.Framing(u, v, z)), tracked)
+
+
+def free_framing_part(sw: int, sh: int, fw: int, fh: int, framing: rl.Framing) -> rl.Part:
+    """The strip numbers of a keyed strip (#745) for *framing*: the picture fraction at the frame's middle (``u``, ``v``) and
+    the zoom as the strip has it (cover scale times ``BLEED``).  No crop, so offsets and scale interpolate on their own and
+    the picture covers the frame at every frame between two keys (the sum of two linear things stays inside a linear limit);
+    it reaches a source pixel and a frame pixel past the frame wherever it has room (``part_for(..., margin=True)``), so an
+    interpolated edge never lies in the pixel row Blender's renderer leaves black (measured in #746)."""
+    rm.frame_ratio(sw, sh, fw, fh)
+    part = rl.part_for(0, _rect(fw, fh), sw, sh, fw, fh, framing, margin=True)
+    return part._replace(crop=(0, 0, 0, 0))
 
 
 def subject_part(sw: int, sh: int, fw: int, fh: int, x: float, offset_y: float = 0.0, zoom: float = 1.0) -> rl.Part:

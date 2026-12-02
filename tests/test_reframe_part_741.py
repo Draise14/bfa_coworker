@@ -9,7 +9,7 @@ bpy-free, on the stand-ins of ``test_frame_inside_625`` and ``test_reframe_plain
 
 1. The numbers (``wand/reframe_inside.nudged`` / ``zoom_anchors``): the plain strip's steps and the sliders' limits.
 2. ``reframe_apply.nudge_inside`` / ``zoom_inside``: only the named part moves, each of several selected parts moves, keyed
-   parts follow the plain strip's rule (a pan keys the current frame, a zoom rescales and adds no key), a part keyed by
+   parts follow the plain strip's rule (Auto Keying off: a pan or zoom moves every key and adds none; on: a key at the current frame), a part keyed by
    Follow Subject is refused with what to do, Reset Framing gives the centre and takes the keys.
 3. ``reframe.py``: Centre Crop and Blur Fill on a part say which Reframe layout to press, in one text; the operator handles a
    mixed selection strip by strip and says it in one line; the old refusal is gone.
@@ -138,13 +138,31 @@ class TestNudgeInside(unittest.TestCase):
         self.assertAlmostEqual(_now(strips, "clip (bottom)", backend)["x"], -STEP, 3)
         self.assertAlmostEqual(_now(strips, "clip", backend)["x"], 0.0, 3)
 
-    def test_a_keyed_pan_keys_the_current_frame(self):
+    def test_a_keyed_pan_with_auto_keying_off_moves_every_anchor_and_adds_none(self):
+        strips, top, _b, backend = _split("split_half")
+        backend.frame = 1
+        ra.set_inside(None, strips, ["clip"], backend, x=-0.5, key=True)
+        backend.frame = 30
+        ra.set_inside(None, strips, ["clip"], backend, x=0.25)                     # a keyed part: an anchor at 30
+        rect = rl.part_rects("split_half", 1080, 1920)[0]
+
+        def xs():
+            return {f: ri.inside_from_framing(rl.Framing(*a), rect, 1920, 1080).x for f, a in backend.anchors(top).items()}
+        before = xs()
+        out = ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)       # Auto Keying off (the default)
+        self.assertEqual(sorted(backend.anchors(top)), [1, 30])                       # no anchor added
+        self.assertEqual(out["every"], {"clip": 2})
+        self.assertEqual(out["keyed"], [])
+        for frame, x in xs().items():
+            self.assertAlmostEqual(x, before[frame] + STEP, 3)                        # each key by the same step
+
+    def test_a_keyed_pan_with_auto_keying_on_keys_the_current_frame(self):
         strips, top, _b, backend = _split("split_half")
         backend.frame = 1
         ra.set_inside(None, strips, ["clip"], backend, x=-0.5, key=True)
         backend.frame = 30
         shown = _now(strips, "clip", backend)["x"]                   # what frame 30 shows now: the pan starts from it
-        ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)
+        ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP, True)
         self.assertEqual(sorted(backend.anchors(top)), [1, 30])
         rect = rl.part_rects("split_half", 1080, 1920)[0]
 
@@ -153,9 +171,6 @@ class TestNudgeInside(unittest.TestCase):
             return ri.inside_from_framing(rl.Framing(u, v, z), rect, 1920, 1080).x
         self.assertAlmostEqual(x_at(30), shown + STEP, 3)                # a step the right way
         self.assertAlmostEqual(x_at(1), -0.5, 3)                         # the first key is kept
-        ra.nudge_inside(None, strips, ["clip"], backend, "LEFT", STEP)   # and back again, on the same frame
-        self.assertEqual(sorted(backend.anchors(top)), [1, 30])
-        self.assertAlmostEqual(x_at(30), shown, 3)
 
     def test_a_keyed_zoom_rescales_the_keys_and_adds_none(self):
         strips, top, _b, backend = _split("split_half")
@@ -341,8 +356,8 @@ class TestOperator(unittest.TestCase):
         scene = SimpleNamespace(sequence_editor=editor, frame_current=1)
         real = rf.apply_reframe
 
-        def apply(scene_, strip, act, step):             # a plain strip needs Blender's data: stand in for it
-            return real(scene_, strip, act, step) if ra.is_split_part(strip) else "nudged"
+        def apply(scene_, strip, act, step, auto_key=False, keyed_at=None, notes=None):             # a plain strip needs Blender's data: stand in for it
+            return real(scene_, strip, act, step, auto_key, keyed_at, notes) if ra.is_split_part(strip) else "nudged"
         with mock.patch.object(rf, "sequencer_scene", lambda _c: scene), mock.patch.object(rf, "apply_reframe", apply):
             result = rf.BFACW_OT_reframe.execute(op, None)
         return result, reports
@@ -684,14 +699,16 @@ class TestKeyCount(unittest.TestCase):
         self.assertLessEqual(max(b - a for a, b in zip(frames, frames[1:])), ri.ZOOM_MAX_SPAN)
         self.assertEqual([f for f, _fr in ri.bake({1: (0.5, 0.5, 1.0), 3: (0.5, 0.5, 3.0)})], [1, 2, 3])   # never more than a frame
 
-    def test_follow_keys_are_the_found_positions_only_and_a_pan_adds_one(self):
+    def test_follow_keys_are_the_found_positions_only_and_a_pan_shifts_the_track(self):
         strips, top, _b, backend = _split("split_half")
         found = {1: (0.4, 0.5, 1.5), 90: (0.6, 0.5, 1.5), 180: (0.5, 0.5, 1.5)}
         ra.key_inside(None, top, backend, found)
         self.assertEqual(sorted(top.keys), [1, 90, 180])                          # not every frame
         backend.frame = 45
-        out = ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)     # the keyed pan: one anchor more, re-keyed
+        out = ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP)     # Auto Keying off: the whole track shifts
         self.assertEqual(out["status"], "ok")
+        self.assertEqual(sorted(top.keys), [1, 90, 180])
+        out = ra.nudge_inside(None, strips, ["clip"], backend, "RIGHT", STEP, True)     # Auto Keying on: one anchor more
         self.assertEqual(sorted(top.keys), [1, 45, 90, 180])
         before = dict(backend.anchors(top))
         ra.nudge_inside(None, strips, ["clip"], backend, "ZOOM_IN", STEP)         # a zoom rescales the keys and adds none

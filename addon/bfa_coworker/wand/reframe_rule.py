@@ -16,7 +16,8 @@ off            yes         no key is added: every key moves by the same step (a 
                            zooms every key)
 =============  ==========  =========================================================================
 
-With Auto Keying off a nudge never adds a key.
+With Auto Keying off a nudge never adds a key.  Zoom To (``SET_FRAMING``, #769) is the same: on keys the preset's framing at the
+current frame, off sets an unkeyed framing and moves a keyed one as a whole so that the framing now becomes the preset's.
 
 *keyed* means the strip (or part) already carries framing keys: Follow Subject's, Key Framing's, or the ones this rule wrote.
 
@@ -33,6 +34,7 @@ __all__ = (
     "STATIC",
     "PAN_ACTIONS",
     "ZOOM_ACTIONS",
+    "SET_FRAMING",
     "Rule",
     "KEY_NOTE",
     "STEP_NOTE",
@@ -52,6 +54,7 @@ from typing import NamedTuple
 PAN_ACTIONS = frozenset({"LEFT", "RIGHT", "UP", "DOWN"})
 ZOOM_ACTIONS = frozenset({"ZOOM_IN", "ZOOM_OUT"})
 
+SET_FRAMING = "SET_FRAMING"      # Zoom To (#769): the framing is set to a preset's, by the same rule as a pan or zoom
 FRAME = "frame"      # the change is keyed at the current frame only
 ALL = "all"          # the change is applied to every key, none is added (Auto Keying off on a keyed framing)
 STATIC = "static"    # no keys: the framing's one value changes
@@ -72,8 +75,8 @@ def is_zoom(action: str) -> bool:
 def rule(action: str, auto_key: bool, keyed: bool) -> Rule:
     """The rule for one pan or zoom *action* with Auto Keying *auto_key* on a strip or part that is *keyed* or not.
     ``ValueError`` for another action."""
-    if action not in PAN_ACTIONS and action not in ZOOM_ACTIONS:
-        raise ValueError("not a pan or zoom action: {!r}".format(action))
+    if action not in PAN_ACTIONS and action not in ZOOM_ACTIONS and action != SET_FRAMING:
+        raise ValueError("not a pan, zoom or Zoom To action: {!r}".format(action))
     if auto_key:
         return Rule(True, FRAME)
     if not keyed:

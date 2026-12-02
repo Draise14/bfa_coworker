@@ -4,28 +4,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-Zoom To (#542): zoom the selected shots into a region -- the centre or a corner -- with a quick preset, and
-optionally key it as a punch-in over the shot (ease in, hold, ease out) for tutorials.
+Zoom To (#542): zoom the selected shots into a region -- the centre or a corner -- with a quick preset.
 
 It reuses Reframe's own framing (#632): a strip's *crop and transform*, made by :func:`reframe_plain.plain_part`, so
 the shot stays covered with no black areas whatever the zoom and corner.  Offset X / Y are the modifier's units:
 -1 is the picture's left (bottom) edge, 1 its right (top) edge.  A corner is the offsets (-1 or 1, -1 or 1); the
 zoom is 1.5 or 2 over what just covers the frame.
 
-* **Static**: the framing is set on the strip (``reframe.build_plain``); Reframe's Pan and Zoom buttons go on from
-  it.
-* **Punch In**: over the strip's range, keys on ``transform.scale_x / scale_y / offset_x / offset_y`` at the
-  strip's first frame (the plain Centre Crop framing), after the ease-in (the zoomed framing), before the
-  ease-out (the same) and at its last frame (the plain framing).  Every key is the framing's own numbers and the
-  picture is covered at each: a pan range grows in step with the scale, so a straight blend between two covered
-  framings stays covered.  The crop is zero while keyed (a crop that fits the zoomed key would cut into the picture
-  at the ends).  The strip carries ``coworker_punch_in`` so Reframe's nudges leave it alone and Reset Framing takes
-  every key and the tag away.
+It sets the framing by the same keys rule as Reframe's Pan and Zoom buttons (:mod:`wand.reframe_rule`, #769):
 
-On a part of a split (#741) the same preset is applied inside that part, in Frame Inside's terms (static only: no Punch In).
+* Auto Keying on: the preset's framing is keyed at the current frame (all four channels), so a punch-in is Zoom To at one
+  frame and Zoom To again at another; the Graph Editor shapes the move.
+* Auto Keying off: a strip with no keys is set; a keyed one moves as a whole, so that the framing at the current frame becomes
+  the preset's (keys at their edge stop there).
 
-Reframe's Follow Subject keys the same strip (its pan); a strip that is followed is not zoomed (Reset Framing
-first), and one that is zoomed is not followed.
+On a part of a split (#741) the same preset is applied inside that part, in Frame Inside's terms, with anchors for the keys.
 """
 
 from __future__ import annotations
@@ -42,8 +35,6 @@ __all__ = (
     "region_buttons",
     "zoom_label",
     "preset_rows",
-    "punch_frames",
-    "redo_punch",
     "region_id",
     "register",
     "unregister",
@@ -55,12 +46,12 @@ __all__ = (
 from typing import Any, Iterable
 
 import bpy  # pylint: disable=import-error
-from bpy.props import BoolProperty, EnumProperty, FloatProperty  # pylint: disable=import-error
+from bpy.props import BoolProperty, EnumProperty  # pylint: disable=import-error
 from bpy.types import Menu, Operator  # pylint: disable=import-error
 
-from . import reframe_plain as rp
 from .shared import icon
 from .wand import reframe_apply as _layouts
+from .wand import reframe_rule as rr
 from .wand import scene as _seq
 from .wand.spec import agent_line
 
@@ -80,9 +71,6 @@ ZOOMS = (
 # The picture fraction the frame is pushed to, in the modifier's units: -1 left / bottom edge, 1 right / top edge.
 _OFFSETS = {"CENTER": (0.0, 0.0), "TOP_LEFT": (-1.0, 1.0), "TOP_RIGHT": (1.0, 1.0),
             "BOTTOM_LEFT": (-1.0, -1.0), "BOTTOM_RIGHT": (1.0, -1.0)}
-DEFAULT_EASE_S = 0.5
-MIN_PUNCH_FRAMES = 6            # a shot shorter than this cannot ease in and out
-_KEYED = ("scale_x", "scale_y", "offset_x", "offset_y")
 
 
 def region_id(text: Any) -> str:
@@ -94,17 +82,6 @@ def region_id(text: Any) -> str:
 def zoom_offsets(region: str) -> tuple[float, float]:
     """Offset X, Offset Y (the modifier's units) of *region*."""
     return _OFFSETS[region]
-
-
-def punch_frames(left: int, right: int, fps: float, ease_s: float = DEFAULT_EASE_S) -> list[int] | None:
-    """The four key frames of a punch-in over the shot ``left..right`` (``right`` exclusive): the first frame, the end
-    of the ease-in, the start of the ease-out and the last frame; ``None`` when the shot is too short to ease in and out.
-    The ease is *ease_s* seconds, at most a third of the shot."""
-    first, last = int(left), int(right) - 1
-    if last - first + 1 < MIN_PUNCH_FRAMES:
-        return None
-    ease = max(1, min(int(round(float(ease_s) * float(fps))), (last - first) // 3))
-    return [first, first + ease, last - ease, last]
 
 
 def _error(message: str) -> Exception:
@@ -122,96 +99,56 @@ def _plain_ready(scene: Any, strip: Any) -> None:
                      "(Reset Framing first).".format(strip.name))
     if reframe.plain_marker(strip) is None:
         reframe.reframe_strip(scene, strip, "CROP")
-    if reframe.plain_keyed(scene, strip) and strip.get(rp.PUNCH) is None:
-        raise _error("'{:s}' has framing keys (Follow Subject, Auto Keying): Reset Framing first, then zoom."
-                     .format(strip.name))
 
 
-def _zoom_part(scene: Any, strip: Any, region: str, zoom: float, punch_in: bool) -> str:
+def _zoom_part(scene: Any, strip: Any, region: str, zoom: float, auto_key: bool, keyed_at: list[int],
+               notes: list[str]) -> str:
     """Zoom To inside *strip*, a part of a split (#741): the region at *zoom* in Frame Inside's terms (the same units as the
-    preset's offsets), the part's own framing and keys replaced; the other part is untouched."""
+    preset's offsets), by the keys rule of Pan and Zoom; the other part is untouched."""
     from .wand import reframe_inside as ri
-    if punch_in:
-        raise _error("'{:s}' is part of a split: Punch In is not available inside a part. Zoom To without it, or key Frame "
-                     "Inside at two frames.".format(strip.name))
     if zoom > ri.MAX_ZOOM:
         raise _error("Inside a part of a split the zoom goes up to {:g}.".format(ri.MAX_ZOOM))
     from . import reframe_layouts
     ox, oy = _OFFSETS[region]
-    out = _layouts.zoom_inside(scene, [strip], [strip.name], reframe_layouts.BlenderBackend(scene), ox, oy, zoom)
+    out = _layouts.zoom_inside(scene, [strip], [strip.name], reframe_layouts.BlenderBackend(scene), ox, oy, zoom, auto_key)
     if out["status"] != "ok":
         reason = out["skipped"][0]["reason"] if out.get("skipped") else out["message"]
         raise _error("'{:s}' {:s}".format(strip.name, reason))
+    if out.get("keyed"):
+        keyed_at.append(int(scene.frame_current))
+    for name, count in (out.get("every") or {}).items():
+        notes.append("every key of '{:s}' moved ({:d} keys)".format(name, count))
+    notes.extend(out.get("notes") or [])
     return "zoomed"
 
 
-def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, punch_in: bool = False,
-            ease_s: float = DEFAULT_EASE_S) -> str:
-    """Zoom *strip* into *region* by *zoom* (1.5 or 2).  Static: the framing of the strip.  *punch_in*: keyed over the
-    strip's range, easing in and out (:func:`punch_frames`).  Returns ``"zoomed"`` or ``"punched"``.  Raises
-    ``reframe.ReframeError`` when it cannot."""
+def zoom_to(scene: Any, strip: Any, region: str, zoom: float = 2.0, auto_key: bool = False,
+            keyed_at: list[int] | None = None, notes: list[str] | None = None) -> str:
+    """Zoom *strip* into *region* by *zoom* (1.5 or 2), by the keys rule of Pan and Zoom (see the module): *auto_key* is Auto
+    Keying.  *keyed_at* gets the frame when a key was written, *notes* the sentences the report line adds.  Returns
+    ``"zoomed"``.  Raises ``reframe.ReframeError`` when it cannot."""
     from . import reframe
+    keyed_at = [] if keyed_at is None else keyed_at
+    notes = [] if notes is None else notes
     if region not in _OFFSETS:
         raise _error("Unknown region {!r}: use one of {:s}.".format(region, ", ".join(_OFFSETS)))
     zoom = float(zoom)
     if not 1.0 < zoom <= 10.0:
         raise _error("The zoom is more than 1 and up to 10 (1.5 and 2 are the presets).")
     if _layouts.is_split_part(strip):
-        return _zoom_part(scene, strip, region, zoom, punch_in)
-    frames = None
-    if punch_in:
-        fps = float(scene.render.fps) / (float(scene.render.fps_base) or 1.0)
-        frames = punch_frames(int(strip.left_handle), int(strip.right_handle), fps, ease_s)
-        if frames is None:
-            raise _error("'{:s}' is too short to punch in ({:d} frames): zoom it without Punch In.".format(
-                strip.name, MIN_PUNCH_FRAMES - 1))
+        return _zoom_part(scene, strip, region, zoom, auto_key, keyed_at, notes)
     _plain_ready(scene, strip)
-    tag = strip.get(rp.PUNCH)
-    if tag is not None and tag.get("base") is not None:
-        base_f = dict(zip(("Offset X", "Offset Y", "Zoom"), (float(v) for v in tag["base"])))   # the framing it had
-    else:
-        base_f = reframe.plain_framing_of(scene, strip)
-    reframe.clear_framing_keys(scene, strip, all_keys=True)
     ox, oy = _OFFSETS[region]
-    if frames is None:
-        reframe.build_plain(scene, strip, {"Offset X": ox, "Offset Y": oy, "Zoom": zoom})
-        return "zoomed"
-    sw, sh = reframe.source_size(strip)
-    fw, fh = reframe.frame_size(scene)
-    base = rp.plain_part(sw, sh, fw, fh, base_f["Offset X"], base_f["Offset Y"], base_f["Zoom"])
-    near = rp.plain_part(sw, sh, fw, fh, ox, oy, zoom)
-    _layouts.set_part(strip, base._replace(crop=(0, 0, 0, 0)))       # no crop while keyed: it would fit one key only
-    t = strip.transform
-    for frame, part in zip(frames, (base, near, near, base)):
-        t.scale_x = t.scale_y = part.scale
-        t.offset_x, t.offset_y = part.offset
-        for prop in _KEYED:
-            t.keyframe_insert(prop, frame=frame)
-    reframe.ease_framing_keys(scene, strip)
-    t.scale_x = t.scale_y = base.scale
-    t.offset_x, t.offset_y = base.offset
-    reframe.set_plain_marker(scene, strip)
-    strip[rp.PUNCH] = {"region": region, "zoom": zoom, "ease": float(ease_s),
-                       "base": [base_f["Offset X"], base_f["Offset Y"], base_f["Zoom"]]}
-    return "punched"
+    return reframe.zoom_plain(scene, strip, {"Offset X": ox, "Offset Y": oy, "Zoom": zoom}, auto_key, keyed_at, notes)
 
 
-def redo_punch(scene: Any, strip: Any) -> str:
-    """Key a punch-in strip again from its tag (the frame size changed, as in Make Vertical's second run): the same region,
-    zoom and ease, from and back to the framing it had."""
-    tag = strip.get(rp.PUNCH)
-    return zoom_to(scene, strip, str(tag.get("region", "CENTER")), float(tag.get("zoom", 2.0)), True,
-                   float(tag.get("ease", DEFAULT_EASE_S)))
-
-
-def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.0, punch_in: bool = False,
-                ease_s: float = DEFAULT_EASE_S) -> dict[str, Any]:
+def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.0, auto_key: bool = False) -> dict[str, Any]:
     """:func:`zoom_to` for each of *strips*: ``{"done": [names], "skipped": [{strip, reason}], "message": text}``."""
     from .reframe import ReframeError
-    done, skipped, parts = [], [], []
+    done, skipped, parts, keyed, notes = [], [], [], [], []
     for strip in strips:
         try:
-            zoom_to(scene, strip, region, zoom, punch_in, ease_s)
+            zoom_to(scene, strip, region, zoom, auto_key, keyed, notes)
             done.append(strip.name)
             if _layouts.is_split_part(strip):
                 parts.append(_layouts.part_label(strip))
@@ -220,10 +157,13 @@ def zoom_strips(scene: Any, strips: Iterable[Any], region: str, zoom: float = 2.
     label = next((r[1] for r in REGIONS if r[0] == region), region)
     message = ""
     if done:
-        message = "Zoomed {:d} strip{:s} to {:s} at {:g}x{:s}".format(
-            len(done), "" if len(done) == 1 else "s", label, float(zoom), " as a punch-in (eases in, holds, eases out)" if punch_in else "")
+        message = "Zoomed {:d} strip{:s} to {:s} at {:g}x".format(len(done), "" if len(done) == 1 else "s", label, float(zoom))
         if parts:
             message += " (inside the " + ", ".join(parts) + ")"
+        if keyed:
+            message += ", keyed at frame {:d}".format(keyed[-1]) if len(set(keyed)) == 1 else ", keyed"
+        for note in dict.fromkeys(notes):
+            message += "; " + note
     if skipped:
         message += ("; " if message else "") + "left alone: " + "; ".join(s["reason"] for s in skipped[:3])
     return {"done": done, "skipped": skipped, "message": message or "Nothing to zoom"}
@@ -236,7 +176,7 @@ def _items(rows: Iterable[tuple]) -> list[tuple]:
 
 
 class BFACW_OT_reframe_zoom_to(Operator):
-    """Zoom the selected shots into a region (the centre or a corner) at 1.5x or 2x, the picture still covering the frame; optionally keyed as a punch-in that eases in, holds and eases out"""
+    """Zoom the selected shots into a region (the centre or a corner) at 1.5x or 2x, the picture still covering the frame"""
     bl_idname = "bfacw.reframe_zoom_to"
     bl_label = "Zoom To"
     bl_description = agent_line(__doc__)
@@ -246,22 +186,16 @@ class BFACW_OT_reframe_zoom_to(Operator):
     def description(cls, _context: Any, properties: Any) -> str:
         """The tooltip names the region and the zoom of the button (#742): "Zoom to the top left corner of the picture, 2x"."""
         if getattr(properties, "dialog", False):
-            return agent_line("Zoom To with its options: the region, the zoom, and a punch-in that eases in and out")
+            return agent_line("Zoom To a region you choose, at a zoom you choose. " + rr.KEY_NOTE)
         region = next((r for r in REGIONS if r[0] == getattr(properties, "region", "")), None)
         zoom = next((z for z in ZOOMS if z[0] == getattr(properties, "zoom", "")), None)
         if region is None or zoom is None:
             return cls.__doc__ or ""
         where = "the centre" if region[0] == "CENTER" else "the {:s} corner".format(region[1].lower())
-        return agent_line("Zoom to {:s} of the picture, {:s}".format(where, zoom[1]))
+        return agent_line("Zoom to {:s} of the picture, {:s}. {:s}".format(where, zoom[1], rr.KEY_NOTE))
 
     region: EnumProperty(name="Region", items=_items(REGIONS), default="CENTER")  # type: ignore[valid-type]
     zoom: EnumProperty(name="Zoom", items=_items(ZOOMS), default="2.0")  # type: ignore[valid-type]
-    punch_in: BoolProperty(  # type: ignore[valid-type]
-        name="Punch In", default=False,
-        description="Key the zoom over the shot: it eases in, holds, and eases out to the framing it had")
-    ease: FloatProperty(  # type: ignore[valid-type]
-        name="Ease", default=DEFAULT_EASE_S, min=0.1, max=5.0, unit='TIME_ABSOLUTE',
-        description="Seconds the zoom takes to ease in and again to ease out (at most a third of the shot each)")
     dialog: BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})  # type: ignore[valid-type]
 
     @classmethod
@@ -281,12 +215,6 @@ class BFACW_OT_reframe_zoom_to(Operator):
         box.label(text="Where: the part of the shot to zoom into", icon=icon('ANCHOR_CENTER'))
         box.prop(self, "region", text="")
         box.prop(self, "zoom", expand=True)
-        box = layout.box()
-        box.label(text="Punch In: key it over the shot", icon=icon('KEYFRAME_HLT'))
-        box.prop(self, "punch_in")
-        row = box.row()
-        row.active = self.punch_in
-        row.prop(self, "ease")
 
     def execute(self, context: Any) -> set[str]:
         from . import reframe
@@ -299,7 +227,7 @@ class BFACW_OT_reframe_zoom_to(Operator):
         active = getattr(getattr(editor, "active_strip", None), "name", None)
         names, _refused = _layouts.pick_parts(editor.strips_all, [s.name for s in strips], active)   # one part of a split (#741)
         strips = [s for s in strips if s.name in names]
-        out = zoom_strips(scene, strips, self.region, float(self.zoom), self.punch_in, self.ease)
+        out = zoom_strips(scene, strips, self.region, float(self.zoom), reframe.auto_keying(scene))
         self.report({'INFO'} if out["done"] else {'WARNING'}, out["message"])
         return {'FINISHED'} if out["done"] else {'CANCELLED'}
 
@@ -348,7 +276,7 @@ class ZoomButton:
         else:
             op = layout.operator("bfacw.reframe_zoom_to", text=text, icon=icon(self.icon))
         if self.region:
-            op.region, op.zoom, op.punch_in = self.region, self.zoom, False
+            op.region, op.zoom = self.region, self.zoom
         else:
             op.dialog = True
 

@@ -358,14 +358,13 @@ class TestPlainReset(PlainCase):
         self.assertAlmostEqual(self.strip.transform.offset_y, 0.0, 6)
         self.assertAlmostEqual(rf.plain_framing_of(self.scene, self.strip)["Zoom"], 1.0, 4)
 
-    def test_a_punch_in_is_refused_and_says_what_to_do(self):
-        self.strip[rp.PUNCH] = {"region": "CENTER", "zoom": 2.0}
+    def test_a_strip_with_an_old_punch_in_marker_is_panned_like_any_other(self):
+        self.do("ZOOM_IN", 1)
+        self.strip[rp.PUNCH] = {"region": "CENTER", "zoom": 2.0}              # what a build before #769 wrote (#756)
         for auto in (True, False):
-            with self.assertRaises(rf.ReframeError) as cm:
-                rf.apply_reframe(self.scene, self.strip, "RIGHT", STEP, auto)
-            self.assertIn("Reset Framing", str(cm.exception))
-            self.assertIn("Zoom To", str(cm.exception))
-        self.assertEqual(self.scene.fcurves, [])
+            self.assertEqual(rf.apply_reframe(self.scene, self.strip, "RIGHT", STEP, auto), "nudged")
+            self.assertIsNone(self.strip.get(rp.PUNCH))
+            self.strip[rp.PUNCH] = {"region": "CENTER", "zoom": 2.0}
 
     def test_the_frame_size_changing_remakes_every_key_and_keeps_the_cover(self):
         self.do("ZOOM_IN", 1, times=2)

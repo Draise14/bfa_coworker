@@ -857,8 +857,8 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
     *swap* only swaps; both builds the layout, then swaps; neither answers each strip's current layout.
     *pan_x*, *pan_y*, *zoom* (Frame Inside, #625) set the picture's framing inside each split part named, after
     the layout and the swap; *key* keys it at the current frame.  *zoom_to* (#542) is a region: after those
-    steps each strip is zoomed into it (with *zoom* as the factor, 2 when not given; keyed over the strip when
-    *punch_in*); it cannot be combined with *pan_x*, *pan_y* or *key*."""
+    steps each strip is zoomed into it (with *zoom* as the factor, 2 when not given), keyed by the rule of the Zoom buttons
+    (Auto Keying); it cannot be combined with *pan_x*, *pan_y* or *key*.  *punch_in* (removed, #769) is ignored with a note."""
     wanted = layout_id(layout) if str(layout or "").strip() else ""
     if str(layout or "").strip() and not wanted:
         return {"status": "error", "message": "Unknown layout '{!s}'. Use one of: {:s}.".format(
@@ -892,13 +892,12 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
                                               "key (those frame the picture inside a split's part). Use one or the other."}
     if region:
         inside = {}
-    elif punch_in:
-        return {"status": "error", "message": "punch_in goes with zoom_to (a region to zoom into)."}
+    ignored = "punch_in is ignored: with Auto Keying on, zoom_to at two frames keys a punch-in." if punch_in else ""
     if not wanted and not swap and not inside and not key and not region:   # read mode: what layout the strips are in
         found = ra.layouts_of(scene, _level_strips(scene), names, BlenderBackend(scene))
         text = ", ".join("{:s}: {:s}".format(n, row["layout"] or "none") for n, row in found.items())
-        return {"status": "ok", "message": text or "No movie, image or scene strip among them",
-                "layouts": found, "scene": scene.name}
+        text = text or "No movie, image or scene strip among them"
+        return {"status": "ok", "message": text + (". " + ignored if ignored else ""), "layouts": found, "scene": scene.name}
     out: dict[str, Any] = {"status": "ok", "message": "", "changed": []}
     if wanted:
         out = build(scene, wanted, names)
@@ -924,7 +923,7 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
     if region and out["status"] == "ok":
         by_name = {s.name: s for s in _level_strips(scene)}
         zoomed = reframe_zoom.zoom_strips(scene, [by_name[n] for n in names if n in by_name], region, zoom_factor,
-                                          bool(punch_in))
+                                          reframe.auto_keying(scene))
         out["zoomed"] = zoomed["done"]
         if zoomed["skipped"]:
             out["skipped"] = list(out.get("skipped") or []) + zoomed["skipped"]
@@ -935,6 +934,8 @@ def tool_reframe_strips(layout: Any = "", strips: Any = None, swap: bool = False
             out["status"] = "nothing"
     if out["status"] == "ok" and (out.get("changed") or out.get("swapped") or out.get("framed")):
         _wand._push_undo("Reframe")  # pylint: disable=protected-access
+    if ignored:
+        out["message"] = (out["message"] + ". " if out.get("message") else "") + ignored
     out["scene"] = scene.name
     return out
 

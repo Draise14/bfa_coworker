@@ -36,7 +36,8 @@ __all__ = (
     "GROUP_NAME",
     "STRIP_TYPES",
     "clear_framing_keys",
-    "ease_framing_keys",
+    "release_punch",
+    "zoom_plain",
     "set_plain_marker",
     "source_size",
     "frame_size",
@@ -442,9 +443,9 @@ def plain_keyed(scene: Any, strip: Any) -> bool:
 
 
 def _clear_plain_keys(scene: Any, strip: Any, all_keys: bool = False) -> int:
-    """The strip's framing keys: its pan (Follow Subject), and, only when Zoom To keyed the strip (it carries the punch
-    tag), its offset_y and scale keys too: a zoom the artist keyed by hand on a plain strip stays (#542)."""
-    names = ("offset_x", "offset_y", "scale_x", "scale_y") if all_keys or strip.get(rp.PUNCH) is not None else ("offset_x",)
+    """The strip's framing keys: its pan (Follow Subject), and, with *all_keys*, its offset_y and scale keys too: a zoom the
+    artist keyed by hand on a plain strip stays otherwise (#542)."""
+    names = ("offset_x", "offset_y", "scale_x", "scale_y") if all_keys else ("offset_x",)
     paths = {strip.transform.path_from_id(p) for p in names}
     gone = 0
     for bag in _channelbags(scene):
@@ -456,27 +457,36 @@ def _clear_plain_keys(scene: Any, strip: Any, all_keys: bool = False) -> int:
 
 
 def clear_framing_keys(scene: Any, strip: Any, all_keys: bool = False) -> int:
-    """Take the keys of the strip's framing and Zoom To's tag off it; the numbers stay as they are.  The pan keys
-    always; the zoom and vertical keys when the strip carries the punch tag, or with *all_keys* (Zoom To replaces the
-    framing)."""
+    """Take the keys of the strip's framing off it, and the old Zoom To punch-in marker; the numbers stay as they are.  The pan
+    keys always; the zoom and vertical keys with *all_keys*."""
     gone = _clear_plain_keys(scene, strip, all_keys)
+    _forget_punch(strip)
+    return gone
+
+
+def _forget_punch(strip: Any) -> None:
     try:
         del strip[rp.PUNCH]
     except (KeyError, TypeError, AttributeError):
         pass
-    return gone
 
 
-def ease_framing_keys(scene: Any, strip: Any) -> None:
-    """Smooth the framing keys (ease in, hold, ease out): Bezier with auto-clamped handles."""
-    paths = {strip.transform.path_from_id(p) for p in ("offset_x", "offset_y", "scale_x", "scale_y")}
-    for bag in _channelbags(scene):
-        for fc in bag.fcurves:
-            if fc.data_path in paths:
-                for kp in fc.keyframe_points:
-                    kp.interpolation = 'BEZIER'
-                    kp.handle_left_type = kp.handle_right_type = 'AUTO_CLAMPED'
-                fc.update()
+def release_punch(scene: Any, strip: Any, notes: list[str] | None = None) -> bool:
+    """A strip that Zoom To keyed in an earlier version carries a punch-in marker (#769).  Its keys are ordinary framing keys
+    from now on: the marker goes, the four curves share their frames, and a key that is eased becomes LINEAR so the picture
+    covers the frame between keys (*notes* says so).  False when the strip has no marker.  Called on the first touch of a
+    framing tool; a strip nobody touches plays as it did."""
+    if strip.get(rp.PUNCH) is None:
+        return False
+    if framing_keyed(scene, strip) and plain_marker(strip) is not None:
+        _check_unlocked(scene, strip)
+        before = _interpolations(scene, strip)
+        _forget_punch(strip)
+        _share_frames(scene, strip)
+        _straight(scene, strip, before, notes)
+    else:
+        _forget_punch(strip)
+    return True
 
 
 def clear_plain(scene: Any, strip: Any) -> int:
@@ -598,12 +608,8 @@ def reframe_strip(scene: Any, strip: Any, mode: str, reset: bool = False, notes:
     plain = plain_marker(strip) is not None
     if mode == "CROP":
         if mod is None:
-            if plain and not reset and strip.get(rp.PUNCH) is not None:
-                # a Zoom To punch-in is keyed again for the new frame from its own tag: Follow Subject's key maths would
-                # rewrite its keys (#542)
-                from . import reframe_zoom
-                reframe_zoom.redo_punch(scene, strip)
-                return "kept"
+            if plain and not reset:
+                release_punch(scene, strip, notes)         # an old Zoom To punch-in is ordinary framing keys now (#769)
             if plain and not reset and _hand_keyed(scene, strip):
                 _rekey_for_frame(scene, strip)             # keys of the Reframe buttons (#745): each is made again for this frame
                 return "kept"
@@ -1022,8 +1028,11 @@ def _rekey_for_frame(scene: Any, strip: Any, notes: list[str] | None = None) -> 
     _straight(scene, strip, before, notes)
 
 
-def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes: list[str] | None = None) -> None:
-    """Pan or zoom a plain strip with keys (#745).  A framing key always carries all four channels.  ``how.scope`` ``FRAME``: the
+def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes: list[str] | None = None,
+               target: dict[str, float] | None = None) -> None:
+    """Pan or zoom a plain strip with keys (#745).  *action* ``rr.SET_FRAMING`` (Zoom To, #769): the same rule for the *target*
+    framing (``Offset X``, ``Offset Y``, ``Zoom``): ``FRAME`` keys it at the current frame, ``ALL`` moves and zooms every key by
+    the difference between the framing now and the target, so the framing now becomes the target.  A framing key always carries all four channels.  ``how.scope`` ``FRAME``: the
     change is keyed on the current frame (the four values there), every other key stays as it is; ``ALL`` (a zoom with Auto
     Keying off on a keyed strip): every key pans by the step (each clamped to its own limit) or zooms and keeps its own subject,
     none is added.  The strip has no crop while it is
@@ -1042,8 +1051,21 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
     if how.scope == rr.ALL:                                # Auto Keying off: every key moves by the step, none is added
         factor = (1.0 + step) if action == "ZOOM_IN" else 1.0 / (1.0 + step)
         parts = {}
+        stopped_at = 0
+        if action == rr.SET_FRAMING:
+            here = old[frame]
+            at_now = rp.plain_framing(sw, sh, mw, mh, here["scale_x"], (here["offset_x"], here["offset_y"]))
+            dx, dy = target["Offset X"] - at_now["Offset X"], target["Offset Y"] - at_now["Offset Y"]
+            zoom_by = target["Zoom"] / at_now["Zoom"]
         for fr in sorted(set(frames) | {frame}):
-            if action in rr.ZOOM_ACTIONS:                  # every key zooms and keeps what it looks at
+            if action == rr.SET_FRAMING:                   # every key moves and zooms by what the framing now needs
+                v = old[fr]
+                at = rp.plain_framing(sw, sh, mw, mh, v["scale_x"], (v["offset_x"], v["offset_y"]))
+                ox, oy, z = at["Offset X"] + dx, at["Offset Y"] + dy, at["Zoom"] * zoom_by
+                if fr in frames and (abs(ox) > 1.0 + 1e-6 or abs(oy) > 1.0 + 1e-6 or not 1.0 - 1e-6 <= z <= 10.0 + 1e-6):
+                    stopped_at += 1
+                parts[fr] = rp.plain_part(sw, sh, fw, fh, rm.clamp(ox), rm.clamp(oy), min(10.0, max(1.0, z)), free=True)
+            elif action in rr.ZOOM_ACTIONS:                # every key zooms and keeps what it looks at
                 fm = read.framing(fr)
                 zoom = min(10.0, max(1.0, fm.zoom / rm.BLEED * factor)) * rm.BLEED
                 parts[fr] = rp.free_framing_part(sw, sh, fw, fh, _rl.Framing(fm.u, fm.v, zoom))
@@ -1059,7 +1081,10 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
             del parts[frame]
         if notes is not None:
             notes.append("every key of '{:s}' moved ({:d} keys)".format(strip.name, len(frames)))
-            if action in rr.PAN_ACTIONS:
+            if action == rr.SET_FRAMING:
+                if stopped_at:
+                    notes.append(rr.edge_note(stopped_at))
+            elif action in rr.PAN_ACTIONS:
                 name, d = _PAN_STEPS[action]
                 stopped = 0
                 for fr in frames:
@@ -1072,11 +1097,14 @@ def _key_plain(scene: Any, strip: Any, action: str, step: float, how: Any, notes
             elif all(abs(min(10.0, max(1.0, read.framing(fr).zoom / rm.BLEED * factor)) - read.framing(fr).zoom / rm.BLEED)
                      < 1e-9 for fr in frames):
                 notes.append(rr.ZOOM_LIMIT[action])
-        props = _FRAME_PROPS if action in rr.ZOOM_ACTIONS else ("offset_x" if action in ("LEFT", "RIGHT") else "offset_y",)
+        props = _FRAME_PROPS if action in rr.ZOOM_ACTIONS or action == rr.SET_FRAMING else ("offset_x" if action in ("LEFT", "RIGHT") else "offset_y",)
         if _shift_in_place(curves, parts, props):
             _show_part(scene, strip, shown)                # the keys are where they were, only their values moved
             return
         _write_keys(scene, strip, parts)
+    elif action == rr.SET_FRAMING:
+        shown = rp.plain_part(sw, sh, fw, fh, target["Offset X"], target["Offset Y"], target["Zoom"], free=True)
+        _write_keys(scene, strip, {frame: shown})
     else:
         here = old[frame]
         now = rp.plain_framing(sw, sh, mw, mh, here["scale_x"], (here["offset_x"], here["offset_y"]))
@@ -1103,9 +1131,7 @@ def _nudge_plain(scene: Any, strip: Any, action: str, step: float, auto_key: boo
     with Auto Keying on (*auto_key*) a pan or zoom keys what it changed on the current frame; with it off a strip that has no
     keys stays unkeyed and a keyed one moves as a whole (every key pans by the step, or zooms), no key is added.  *keyed_at*
     gets the frame when a key was written, *notes* the sentences the report line adds."""
-    if strip.get(rp.PUNCH) is not None:             # Zoom To keyed it (#542): its keys would override a nudge
-        raise ReframeError("'{:s}' has a Zoom To punch-in keyed: use Reset Framing, or Zoom To again (then Pan and Zoom key "
-                           "as usual).".format(strip.name))
+    release_punch(scene, strip, notes)              # an old Zoom To punch-in is ordinary framing keys now (#769)
     how = rr.rule(action, auto_key, framing_keyed(scene, strip))
     result = "zoomed" if action in rr.ZOOM_ACTIONS else "nudged"
     if how.key:
@@ -1125,6 +1151,23 @@ def _nudge_plain(scene: Any, strip: Any, action: str, step: float, auto_key: boo
         f["Zoom"] = min(10.0, max(1.0, z))
     build_plain(scene, strip, f)
     return result
+
+
+def zoom_plain(scene: Any, strip: Any, framing: dict[str, float], auto_key: bool = False,
+               keyed_at: list[int] | None = None, notes: list[str] | None = None) -> str:
+    """Set a plain strip's framing (Zoom To, #769: *framing* is ``Offset X``, ``Offset Y``, ``Zoom``) by the keys rule of the Pan
+    and Zoom buttons (:func:`reframe_rule.rule`): Auto Keying on keys it at the current frame (all four channels), off sets an
+    unkeyed strip and moves a keyed one as a whole so the framing now becomes *framing*.  *keyed_at* / *notes* as in
+    :func:`apply_reframe`."""
+    release_punch(scene, strip, notes)              # an old Zoom To punch-in is ordinary framing keys now
+    how = rr.rule(rr.SET_FRAMING, auto_key, framing_keyed(scene, strip))
+    if not how.key:
+        build_plain(scene, strip, framing)
+        return "zoomed"
+    _key_plain(scene, strip, rr.SET_FRAMING, 0.0, how, notes, framing)
+    if keyed_at is not None and how.scope == rr.FRAME:
+        keyed_at.append(int(scene.frame_current))
+    return "zoomed"
 
 
 _PART_ACTIONS = {"LEFT", "RIGHT", "UP", "DOWN", "ZOOM_IN", "ZOOM_OUT"}
@@ -1282,9 +1325,7 @@ def _follow_targets(scene: Any, strips: Iterable[Any]) -> tuple[list[Any], list[
     ok, skipped = [], []
     for s in strips:
         mod = find_modifier(s)
-        if s.get(rp.PUNCH) is not None:
-            skipped.append("{:s} (has a Zoom To punch-in keyed: Reset Framing first)".format(s.name))
-        elif mod is None and plain_marker(s) is not None:
+        if mod is None and plain_marker(s) is not None:
             ok.append(s)                                   # the plain crop (#632)
         elif mod is None:
             skipped.append("{:s} (not reframed yet)".format(s.name))
@@ -1300,8 +1341,7 @@ def frame_unframed(scene: Any, strips: Iterable[Any]) -> list[str]:
     Follow Subject has something to follow (#742); the names of the strips that got one."""
     done = []
     for s in strips:
-        if (find_modifier(s) is None and plain_marker(s) is None and s.get(rp.PUNCH) is None
-                and not _layouts.is_split_part(s)):
+        if find_modifier(s) is None and plain_marker(s) is None and not _layouts.is_split_part(s):
             reframe_strip(scene, s, "CROP")
             done.append(s.name)
     return done
@@ -1350,6 +1390,7 @@ def _follow_plain(scene: Any, strip: Any, samples: Any, fps: float, smooth: bool
         return 0
     gone = framing_key_count(scene, strip)
     _clear_plain_keys(scene, strip, all_keys=True)
+    _forget_punch(strip)
     if gone and replaced is not None:
         replaced[strip.name] = gone
     if kinds is not None:
@@ -1384,7 +1425,7 @@ def apply_follow(scene: Any, results: dict[str, Any], smooth: bool = True,
             continue
         mod = find_modifier(strip)
         if mod is None:
-            if plain_marker(strip) is not None and strip.get(rp.PUNCH) is None:     # a punch-in keeps its own keys (#542)
+            if plain_marker(strip) is not None:
                 keyed[name] = _follow_plain(scene, strip, samples, fps, smooth, replaced, motion, kinds)
             continue
         sw, sh = source_size(strip)
@@ -1432,9 +1473,8 @@ def _pan_to(scene: Any, strip: Any, amount: float, plus: str, minus: str, auto_k
 
 
 def is_unframed(strip: Any) -> bool:
-    """A strip never framed (no Reframe modifier, no plain crop, no punch-in, not a part of a split)."""
-    return (find_modifier(strip) is None and plain_marker(strip) is None and strip.get(rp.PUNCH) is None
-            and not _layouts.is_split_part(strip))
+    """A strip never framed (no Reframe modifier, no plain crop, not a part of a split)."""
+    return find_modifier(strip) is None and plain_marker(strip) is None and not _layouts.is_split_part(strip)
 
 
 def _frame_plain(scene: Any, strip: Any, spot: tuple, auto_key: bool, keyed_at: list[int], notes: list[str],

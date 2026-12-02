@@ -224,6 +224,19 @@ def transcribe() -> str:
     ])
 
 
+def transcribe_sound() -> str:
+    # A sound wave turning into text lines, no page and no speaker (so it differs from transcribe's speaker and page at
+    # toolshelf size): play_sound's three green waves, drawn big on the left, then three white lines of text (ours) with a black
+    # outline, and a short bar between them for "becomes" (ours).
+    waves = bfa("play_sound", only=("path821-5",), transform="translate(-13.55,-4.4) scale(1.55)",
+                label="sound waves (play_sound)")
+    lines = ('<path inkscape:label="text lines outline (ours)" fill="{b}" d="M 8.6,2.6 h 7.4 v 3 h -7.4 Z M 8.6,6.6 h 7.4 v 3 h -7.4 Z '
+             'M 8.6,10.6 h 7.4 v 3 h -7.4 Z"/>'
+             '<path inkscape:label="text lines (ours)" fill="{w}" d="M 9.2,3.4 h 6.2 v 1.4 h -6.2 Z M 9.2,7.4 h 4.4 v 1.4 h -4.4 Z '
+             'M 9.2,11.4 h 5.6 v 1.4 h -5.6 Z"/>').format(b=BLACK, w=WHITE)
+    return "\n".join([waves, lines])
+
+
 def translate_() -> str:
     # small_caps' "A" on a white card, and a card behind it with a simple ideogram drawn by us
     # (four bars, no font glyph copied): one text, two languages.  Cards built as file_text's page.
@@ -283,6 +296,7 @@ BASES = {
     "remove_silences": remove_silences,
     "captions": captions,
     "transcribe": transcribe,
+    "transcribe_sound": transcribe_sound,
     "translate": translate_,
     "vertical": vertical,
     "explain": explain,
@@ -301,6 +315,7 @@ SOURCES = {
     "remove_silences": ("seq_strip", "seq_remove_gaps"),
     "captions": ("image",),
     "transcribe": ("play_sound", "file_text"),
+    "transcribe_sound": ("play_sound",),
     "translate": ("small_caps", "file_text"),
     "vertical": ("image", "seq_strip"),
     "explain": ("question",),

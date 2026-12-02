@@ -66,8 +66,11 @@ LIVE_LINE_PAUSE_S = 4.0     # ... a cut of whole lines this long: a line cut to 
 HOLD_RETRY_S = 0.5          # a held back Live edit looks again this often
 CHECK_PAUSE_S = 0.4         # the panel's preview of the edit, this long after the last key
 _TICK_S = 0.25
-NOT_TRANSCRIBED = ("“{:s}” hasn't been transcribed yet: run Auto Captions on it (it transcribes first) or ask "
-                   "Coworker to transcribe it, then Edit by Transcript again")
+NOT_TRANSCRIBED = ("“{:s}” hasn't been transcribed yet: Edit by Transcript transcribes it first once Speech is set up "
+                   "(Preferences > Speech), or use Transcribe, or ask Coworker to transcribe it")
+
+# What the chat's tools say to a model (short, no button words): call transcribe_strip first.
+NOT_TRANSCRIBED_TOOL = "“{:s}” isn't transcribed yet: call transcribe_strip first"
 
 # Per text (by name): what the timer last saw and the preview of the pending edit.
 _SEEN: dict[str, dict[str, Any]] = {}
@@ -194,15 +197,16 @@ def _windows_of(strips: Any) -> list[tuple[float, float]]:
     return out
 
 
-def covered_problem(scene: Any, strip: Any, path: str) -> str:
+def covered_problem(scene: Any, strip: Any, path: str, tool: bool = False) -> str:
     """"" when the transcript *path* has the words *strip* plays (the shared test, ``speech.strip_covered``), else the
-    sentence for "not transcribed yet" (#739)."""
+    sentence for "not transcribed yet" (#739); *tool*: the sentence for a model (a chat tool), not for a button."""
+    said = NOT_TRANSCRIBED_TOOL if tool else NOT_TRANSCRIBED
     from . import speech
     try:
         doc = load_doc(path)
     except (OSError, ValueError):
-        return NOT_TRANSCRIBED.format(strip.name)
-    return "" if speech.strip_covered(scene, strip, doc) else NOT_TRANSCRIBED.format(strip.name)
+        return said.format(strip.name)
+    return "" if speech.strip_covered(scene, strip, doc) else said.format(strip.name)
 
 
 def load_doc(path: str) -> dict:
@@ -408,6 +412,16 @@ def text_for(scene: Any, source: str) -> Any:
     return None
 
 
+def _left_out_reason(scene: Any, strip: Any) -> str:
+    """"'P5' is retimed: ...; it is left out" for a clip Transcribe, Auto Captions and the subtitles leave out, else "" (#770)."""
+    try:
+        from . import captions_ops
+        out = captions_ops.left_out(scene, [strip])
+    except ImportError:
+        return ""
+    return captions_ops.left_out_text(strip.name, out[0][1]) if out else ""
+
+
 def open_transcript(scene: Any, strip: Any, transcript_path: str = "") -> tuple[Any, str]:
     """The transcript text of *strip* (made, or brought up to date with the timeline when it has
     no edits pending); ``(text, note)``.  Raises :class:`_Problem`."""
@@ -415,6 +429,10 @@ def open_transcript(scene: Any, strip: Any, transcript_path: str = "") -> tuple[
     if not media:
         raise _Problem("“{:s}” isn't a sound or movie strip with a file".format(strip.name))
     path = bpy.path.abspath(transcript_path) if transcript_path else find_transcript(media, [strip])
+    if not transcript_path:
+        why = _left_out_reason(scene, strip)
+        if why:
+            raise _Problem(why)
     if not path or not os.path.isfile(path):
         raise _Problem(NOT_TRANSCRIBED.format(strip.name))
     if not transcript_path:
@@ -962,7 +980,7 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
         if not _seq_scene.poll(cls, context):
             return False
         if _source_strip(context) is None:
-            cls.poll_message_set("Select a sound or movie strip that has been transcribed")
+            cls.poll_message_set("Select a sound or movie strip")
             return False
         return True
 
@@ -972,18 +990,112 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
         if strip is None:
             self.report({'WARNING'}, "No strip named “{:s}”".format(self.strip))
             return {'CANCELLED'}
+        if not self.transcript_path:
+            started = self._transcribe_first(context, scene, strip)
+            if started is not None:
+                return started
         try:
             text, note = open_transcript(scene, strip, self.transcript_path)
         except _Problem as ex:
             self.report({'WARNING'}, str(ex))
             return {'CANCELLED'}
         shown = show_text(context, text)
-        lines = len(_j(state_of(text) or {}, "lines", []))
-        msg = "“{:s}”: {:s}. Edit the text, then Apply (Text Editor header)".format(text.name, _plural(lines, "line"))
-        if shown is None and getattr(context, "screen", None) is not None:
-            msg += "; open it in a Text Editor"
-        self.report({'INFO'}, msg + (". " + note if note else ""))
+        self.report({'INFO'}, _opened_message(text, note, shown is None and getattr(context, "screen", None) is not None))
         return {'FINISHED'}
+
+    def _transcribe_first(self, context, scene, strip):
+        return transcribe_first(self, context, scene, strip)
+
+    def modal(self, context, event):
+        from . import captions_ops
+        return captions_ops.wait_modal(self, context, event)
+
+    def cancel(self, context):
+        from . import captions_ops
+        captions_ops.wait_cancel(self, context)
+
+
+def transcribe_first(op: Any, context: Any, scene: Any, strip: Any) -> Any:
+    """A clip whose file is not transcribed over what the document shows is transcribed first (#770: the job Transcribe and
+    Auto Captions share, its status line, Esc stops it and nothing is opened); the document opens when it is done.  The
+    document is of the whole file (every piece of it on the timeline: :func:`source_strips`), so all of them are asked for
+    in one request.  ``None``: there is nothing to wait for (transcribed already, or transcription can't run here: the refusal
+    says why).  *op*: the operator that waits (it needs ``modal`` and ``cancel`` that call ``captions_ops.wait_modal`` and
+    ``wait_cancel``)."""
+    try:
+        from . import captions_ops as co
+    except ImportError:
+        return None
+    pieces = source_strips(scene, _norm(strip_path(strip))) or [strip]
+    if strip not in pieces:
+        pieces = [strip] + pieces
+    if co.left_out(scene, [strip]) or not co.counts(scene, pieces):     # a clip that is left out: say why, don't promise a transcription
+        op.report({'WARNING'}, "; ".join(co.left_out_lines(scene, [strip]) or co.left_out_lines(scene, pieces)) + ": nothing to transcribe")
+        return {'CANCELLED'}
+    if not co.transcription_available() or not co.untranscribed(pieces, None, scene):
+        return None
+    problem = co.transcription_problem(None)
+    if problem == co.cap.NO_TRANSCRIPTION:
+        return None
+    if problem:
+        op.report({'WARNING'}, "“{:s}” hasn't been transcribed yet. {:s}".format(strip.name, problem))
+        return {'CANCELLED'}
+    wait = co.waits_in_window(context, op)
+    try:
+        job = co.transcribe_job(scene, pieces, None, None, _finish_open, what=WHAT, stopped=WHAT + " stopped: nothing was opened.",
+                                params={"strip": strip.name}, undo=not wait, then="the transcript opens when it's done.",
+                                label="transcribing “{:s}” first".format(strip.name))
+    except co.CaptionsError as ex:
+        op.report({'WARNING'}, str(ex))
+        return {'CANCELLED'}
+    if job["state"] != "running" or not wait:
+        if job["state"] == "done" and callable(job.get("shown")):
+            job["shown"](context)
+        op.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
+        return {'FINISHED'}
+    return co.wait_begin(op, context, job)
+
+
+def _opened_message(text: Any, note: str, open_it: bool = False) -> str:
+    """What Edit by Transcript says when the document is there."""
+    lines = len(_j(state_of(text) or {}, "lines", []))
+    msg = "“{:s}”: {:s}. Edit the text, then Apply (Text Editor header)".format(text.name, _plural(lines, "line"))
+    if open_it:
+        msg += "; open it in a Text Editor"
+    return msg + (". " + note if note else "")
+
+
+def _finish_open(job: dict[str, Any], results: list) -> str:
+    """The end of Edit by Transcript's own transcription (main thread): the document is made; ``job["shown"]`` puts it in a
+    Text Editor when the operator that waits has a window."""
+    from . import captions_ops as co
+    errors = [str(e) for e in job["errors"]] + [str(r.get("message") or "") for r in results
+                                                if isinstance(r, dict) and r.get("status") != "ok"]
+    scene = bpy.data.scenes.get(job["scene"])
+    if scene is not None and job.get("uid") is not None and getattr(scene, "session_uid", None) != job["uid"]:
+        scene = None                    # another file was loaded meanwhile: its scene has the same name
+    ed = getattr(scene, "sequence_editor", None)
+    strip = co._all(ed).get(job["params"]["strip"]) if ed is not None else None     # pylint: disable=protected-access
+    if strip is None:
+        raise co.CaptionsError("The clip is gone; no transcript was opened.")
+    try:
+        text, note = open_transcript(scene, strip)
+    except _Problem as ex:
+        real = [e for e in errors if e]
+        raise co.CaptionsError(" ".join(real) if real else str(ex)) from None
+    if job.get("undo", True):
+        try:
+            bpy.ops.ed.undo_push(message=WHAT)
+        except RuntimeError:
+            pass
+    job["warn"] = bool([e for e in errors if e])
+    job["message"] = _opened_message(text, " ".join([n for n in [note] + errors if n]))
+
+    def shown(context: Any) -> None:
+        if show_text(context, text) is None and getattr(context, "screen", None) is not None:
+            job["message"] = _opened_message(text, " ".join([n for n in [note] + errors if n]), True)
+    job["shown"] = shown
+    return str(job["message"])
 
 
 class _TextOp:
@@ -1655,14 +1767,11 @@ class BFACW_PT_transcript(Panel):  # type: ignore[misc]
         if note:
             box.label(text=note, icon=safe_icon('TIME'))
         row = layout.row(align=True)
-        sub = row.row(align=True)
-        sub.enabled = not captions                  # Live is for Edit by Transcript
-        sub.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live", icon=safe_icon('REC'),
-                     depress=bool(state.get("live")) and not captions).option = "live"
+        if not captions:                            # Live is for Edit by Transcript: Edit Captions has none (#770)
+            row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Live", icon=safe_icon('REC'),
+                         depress=bool(state.get("live"))).option = "live"
         row.operator(BFACW_OT_transcript_toggle.bl_idname, text="Follow", icon=safe_icon('LINKED'),
                      depress=bool(state.get("follow", True))).option = "follow"
-        if captions:
-            layout.label(text=LIVE_CAPTIONS, icon=safe_icon('INFO'))
         flags = edit.get("flags") if edit is not None else ([] if is_pending else [
             dict(f, line=f["line"] - 1) for f in _j(state, "flags", [])])
         if flags:
@@ -1704,11 +1813,12 @@ def _entries(captions: bool) -> list[dict[str, Any]]:
          "group": 2, "play": True},
         {"kind": "op", "idname": BFACW_OT_transcript_jump_to_playhead.bl_idname, "label": "Jump to Playhead",
          "icon": "CURSOR", "tier": 1, "group": 2},
-        {"kind": "toggle", "option": "live", "label": "Live", "icon": "REC", "tier": 1, "group": 3},
     ]
     if captions:
         rows.append({"kind": "op", "idname": "bfacw.captions_insert_at_playhead", "label": "Insert Caption at Playhead",
                      "icon": "ADD", "tier": 1, "group": 3})
+    if not captions:                    # Live is for Edit by Transcript, and only in the menu and the sidebar, not the row (#770)
+        rows.append({"kind": "toggle", "option": "live", "label": "Live", "icon": "REC", "tier": None, "group": 4})
     rows.append({"kind": "toggle", "option": "follow", "label": "Follow", "icon": "LINKED", "tier": None, "group": 4})
     if not captions:
         rows += [
@@ -1720,6 +1830,8 @@ def _entries(captions: bool) -> list[dict[str, Any]]:
              "icon": "X", "tier": None, "group": 5},
             {"kind": "op", "idname": "bfacw.transcript_add_as_caption", "label": "Add as Caption in Edit Captions",
              "icon": "FONT_DATA", "tier": None, "group": 5},
+            {"kind": "op", "idname": "bfacw.captions_export_srt", "label": "Export Subtitles...", "icon": "EXPORT",
+             "tier": None, "group": 5, "args": {"source": "TRANSCRIPT"}, "media": True},
         ]
     return rows
 
@@ -1752,24 +1864,24 @@ def _draw_entry(layout: Any, entry: dict[str, Any], state: dict | None, context:
     elif kind == "toggle":
         option = entry["option"]
         on = bool(state.get(option, option == "follow")) if state else False
-        locked = option == "live" and captions
         if in_menu:
-            text = LIVE_CAPTIONS if locked else "{:s}: {:s}".format(entry["label"], "on" if on else "off")
-            sub = layout.row()
-            sub.enabled = not locked
-            sub.operator(BFACW_OT_transcript_toggle.bl_idname, text=text, icon=safe_icon(entry["icon"])).option = option
+            text = "{:s}: {:s}".format(entry["label"], "on" if on else "off")
+            layout.operator(BFACW_OT_transcript_toggle.bl_idname, text=text, icon=safe_icon(entry["icon"])).option = option
         else:
-            sub = layout.row(align=True)
-            sub.enabled = not locked                 # greyed in Edit Captions; its tooltip says why
-            sub.operator(BFACW_OT_transcript_toggle.bl_idname, text="", icon=safe_icon(entry["icon"]),
-                         depress=on and not locked).option = option
+            layout.operator(BFACW_OT_transcript_toggle.bl_idname, text="", icon=safe_icon(entry["icon"]),
+                            depress=on).option = option
     else:
         if entry.get("play") and not in_menu:
             playing = bool(getattr(getattr(context, "screen", None), "is_animation_playing", False))
             layout.operator(entry["idname"], text="", icon=safe_icon('PAUSE' if playing else 'PLAY'), depress=playing)
             return
         text = entry["label"] if (in_menu or entry.get("text")) else ""
-        layout.operator(entry["idname"], text=text, icon=safe_icon(entry["icon"]))
+        op = layout.operator(entry["idname"], text=text, icon=safe_icon(entry["icon"]))
+        for name, value in (entry.get("args") or {}).items():       # e.g. Export Subtitles: from the transcript
+            setattr(op, name, value)
+        if entry.get("media") and state:                            # ... of this document's clip
+            op.media = str(state.get("source") or "")
+            op.scene_name = str(state.get("scene") or "")           # the document's own scene
 
 
 class BFACW_MT_text_document(Menu):  # type: ignore[misc]
@@ -2220,8 +2332,8 @@ def tool_get_transcript_text(strip: str | None = None) -> dict[str, Any]:
         else:
             path = find_transcript(media, [s])
             if not path:
-                raise _Problem(NOT_TRANSCRIBED.format(s.name))
-            why = covered_problem(scene, s, path)
+                raise _Problem(NOT_TRANSCRIBED_TOOL.format(s.name))
+            why = covered_problem(scene, s, path, tool=True)
             if why:
                 raise _Problem(why)
             state = {"source": source, "path": media, "scene": scene.name, "transcript": path, "retext": "{}"}
@@ -2281,8 +2393,8 @@ def tool_apply_transcript_edit(strip: str | None = None, text: str | None = None
         else:
             path = find_transcript(media, [s])
             if not path:
-                raise _Problem(NOT_TRANSCRIBED.format(s.name))
-            why = covered_problem(scene, s, path)
+                raise _Problem(NOT_TRANSCRIBED_TOOL.format(s.name))
+            why = covered_problem(scene, s, path, tool=True)
             if why:
                 raise _Problem(why)
             state = {"source": _norm(media), "path": media, "scene": scene.name, "transcript": path,

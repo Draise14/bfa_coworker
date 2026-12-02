@@ -243,8 +243,8 @@ class TestIcons(unittest.TestCase):
             swapped = any(k.lower() in text for k in build.LIGHT_SWAP)
             self.assertEqual(renders[0] != renders[2], swapped, name)
 
-    def test_nine_icons(self):
-        self.assertEqual(len(self.icons.ICON_NAMES), 9)             # #766: Edit Captions has its own, drawn by hand
+    def test_ten_icons(self):
+        self.assertEqual(len(self.icons.ICON_NAMES), 10)             # #766: Edit Captions has its own, drawn by hand; #770: Transcribe has its own
         self.assertIn("remove_silences", self.icons.ICON_NAMES)
 
     def test_theme_and_size(self):

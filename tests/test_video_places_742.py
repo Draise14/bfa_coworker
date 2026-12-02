@@ -372,7 +372,7 @@ class TestMarkerEntries(unittest.TestCase):
 
 
 def _fake_types(bpy):
-    for name in ("BFACW_OT_make_vertical", "BFACW_OT_auto_captions", "BFACW_OT_level_voice", "BFACW_OT_make_chapters",
+    for name in ("BFACW_OT_make_vertical", "BFACW_OT_transcribe", "BFACW_OT_auto_captions", "BFACW_OT_level_voice", "BFACW_OT_make_chapters",
                  "BFACW_OT_open_transcript", "BFACW_OT_level_remove", "BFACW_MT_captions", "BFACW_MT_reframe",
                  "BFACW_MT_reframe_layout", "BFACW_OT_highlights_find", "BFACW_OT_highlights_stop",
                  "BFACW_OT_highlights_check", "BFACW_OT_highlights_markers"):

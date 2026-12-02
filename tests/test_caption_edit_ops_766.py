@@ -543,7 +543,7 @@ class TestFillersFromTheSequencer(_Env):
         super().setUp()
         self.view_calls = []
         self.tops.find_transcript = lambda media, strips=None: "t.json"
-        self.tops.covered_problem = lambda scene, strip, path: ""
+        self.tops.covered_problem = lambda scene, strip, path, **_kw: ""
         patch = mock.patch("os.path.isfile", lambda p: True)
         patch.start()
         self.addCleanup(patch.stop)

@@ -11,7 +11,7 @@ The Range choice of the video tools (#750): Selected Strips, Scene Frame Range, 
    an earlier levelling outside stays), the old ``SELECTED`` / ``EDIT`` values and the dialog's choice.
 3. Remove Silences and Auto Captions: the sound is read only inside the range, cuts and captions are made only inside
    it, the polls allow nothing selected, the chat tools take the argument.
-4. Edit Transcript: the document covers the strips the choice stands for, the tools take the argument.
+4. Edit by Transcript: the document covers the strips the choice stands for, the tools take the argument.
 
 Run with::
 
@@ -610,7 +610,7 @@ class TestToolArguments(unittest.TestCase):
             self.assertIn("scope: str = \"\"", text, name)
             tool = (_TOOLS / (name + "_toolcode.py")).read_text(encoding="utf-8")
             self.assertIn("scope: str = \"\"", tool, name)
-        for name in ("get_transcript_text", "apply_transcript_edit"):          # Edit Transcript has no Range in this PR
+        for name in ("get_transcript_text", "apply_transcript_edit"):          # Edit by Transcript has no Range in this PR
             self.assertNotIn("scope", (_TOOLS / (name + ".py")).read_text(encoding="utf-8"), name)
 
     def test_the_toolcodes_hand_the_argument_on(self):

@@ -754,12 +754,10 @@ class TestPlacement(unittest.TestCase):
         entries = (_ADDON / "wand" / "marker_entries.py").read_text(encoding="utf-8")
         self.assertLess(entries.index('"bfacw.make_chapters"'), entries.index('"bfacw.highlights_find"'))
 
-    def test_the_transcript_panel_has_it_between_captions_and_the_removals(self):
+    def test_the_text_editor_no_longer_draws_it(self):
+        # #766: Make Chapters is a Sequencer tool (Marker menu and tabs); the Text Editor's sidebar and header have none
         text = (_ADDON / "transcript_edit_ops.py").read_text(encoding="utf-8")
-        a = text.index('"Make Captions...", "captions"')
-        b = text.index('"bfacw.make_chapters", "Make Chapters...", "chapters", "MARKER_HLT"')
-        c = text.index('"Remove Silences", "remove_silences"')
-        self.assertTrue(a < b < c)
+        self.assertNotIn("make_chapters", text)
 
     def test_registered_with_the_add_on(self):
         text = (_ADDON / "__init__.py").read_text(encoding="utf-8")

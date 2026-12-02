@@ -393,7 +393,7 @@ class TestOperators(unittest.TestCase):
 
     def test_the_dialog_and_the_panel_say_which_strips_are_not_transcribed(self):
         line = ("Not transcribed: 'P4 audio', 1:00 of the edit. Highlights there are not found. Select them and run "
-                "Auto Captions or Edit Transcript first.")
+                "Auto Captions or Edit by Transcript first.")
         self._patch(self.ops.scene_reader_ops, "not_transcribed_text", lambda scene, what="Highlights": line)
         self._patch(self.ops._seq, "sequencer_scene", lambda ctx: self.scene)
         self.bpy.context = types.SimpleNamespace(scene=self.scene, region=None)

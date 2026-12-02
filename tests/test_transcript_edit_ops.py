@@ -50,7 +50,7 @@ def _fake_bpy():
     timers = []
     header = _Hooks()
     _Space.handlers = []
-    bpy.types = types.SimpleNamespace(Operator=type("Operator", (), {}), Panel=type("Panel", (), {}),
+    bpy.types = types.SimpleNamespace(Operator=type("Operator", (), {}), Panel=type("Panel", (), {}), Menu=type("Menu", (), {}),
                                       TEXT_HT_header=header, SpaceTextEditor=_Space)
     bpy.props = types.SimpleNamespace(BoolProperty=lambda **kw: ("bool", kw), IntProperty=lambda **kw: ("int", kw),
                                       StringProperty=lambda **kw: ("str", kw))

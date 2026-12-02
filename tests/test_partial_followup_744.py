@@ -13,8 +13,8 @@ Partial transcripts (#739), what happens to a transcript after a part was merged
    two copies (next to the .blend, in the add-on's cache folder) each merged from its own content.
 4. Jobs: a job that found less to do no longer takes a caller for a part it does not read (the race), a Stop on
    a chained job that has not started, a part that fails after earlier ones were written, the Remote route.
-5. Edit Transcript and Highlights picks keep their word positions across a merge; the readers of the whole edit
-   and Edit Transcript decide by the coverage of a strip's own part.
+5. Edit by Transcript and Highlights picks keep their word positions across a merge; the readers of the whole edit
+   and Edit by Transcript decide by the coverage of a strip's own part.
 6. Auto Captions end to end.
 
 Run with::
@@ -574,7 +574,7 @@ class TestWording(T.TestTwoCallersOnOneFile):
 
 
 class TestEditTranscriptAndPicks(unittest.TestCase):
-    """Positions kept by Edit Transcript and by Highlights picks follow a merge."""
+    """Positions kept by Edit by Transcript and by Highlights picks follow a merge."""
 
     def make(self):
         far = [dict(w, start=round(w["start"] + 3600.0 - 1.0, 3), end=round(w["end"] + 3600.0 - 1.0, 3))
@@ -744,7 +744,7 @@ class TestReaders(unittest.TestCase):
         out = sr.read_scene([{"key": "k" * 16, "path": "x", "name": "x.wav", "words": words, "pieces": pieces}], 25.0, 1)
         self.assertEqual(out["report"]["skipped"]["no_transcript"]["names"], ["p2"])
         self.assertIn("Not transcribed: 'p2', 0:04 of the edit. Highlights there are not found. Select them and run "
-                      "Auto Captions or Edit Transcript first.", out["report"]["messages"])
+                      "Auto Captions or Edit by Transcript first.", out["report"]["messages"])
 
 
 class TestMessages(unittest.TestCase):
@@ -758,10 +758,10 @@ class TestMessages(unittest.TestCase):
         sr = self.sr()
         one = sr.not_transcribed_line({"strips": 1, "frames": 1800, "names": ["P4 audio"]}, 30.0)
         self.assertEqual(one, "Not transcribed: 'P4 audio', 1:00 of the edit. Highlights there are not found. "
-                              "Select them and run Auto Captions or Edit Transcript first.")
+                              "Select them and run Auto Captions or Edit by Transcript first.")
         many = sr.not_transcribed_line({"strips": 4, "frames": 30 * 3725, "names": ["a", "b", "c", "d"]}, 30.0, "Chapters")
         self.assertEqual(many, "Not transcribed: 'a', 'b' (and 2 more), 1:02:05 of the edit. Chapters there are not "
-                               "found. Select them and run Auto Captions or Edit Transcript first.")
+                               "found. Select them and run Auto Captions or Edit by Transcript first.")
         self.assertEqual(sr.not_transcribed_line({"strips": 0, "frames": 0, "names": []}, 30.0), "")
 
     def test_the_entry_comes_from_the_sources_without_reading_the_words(self):

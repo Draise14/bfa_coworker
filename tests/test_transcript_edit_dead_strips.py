@@ -412,18 +412,76 @@ class TestPlayFromLineAndMakeCaptions(R._Rig):
         self.ops.captions_made(scene, "t.json")                  # once
         self.assertEqual(len(applied), 1)
 
-    def test_the_header_has_a_make_captions_button_next_to_apply(self):
+    def _draw(self, width=None, mode=None):
         seen = []
 
         class _Row:
             def __getattr__(self_, name):
-                return lambda *a, **k: seen.append((name, a, k)) or types.SimpleNamespace()
+                return lambda *a, **k: seen.append((name, a, k)) or _Row()
 
         layout = types.SimpleNamespace(separator=lambda: None, row=lambda align=False: _Row())
         self.ops._context_text = lambda ctx: self.text
-        self.ops._draw_header(types.SimpleNamespace(layout=layout), self.ctx)
-        ids = [a[0] for n, a, k in seen if n == "operator"]
-        self.assertEqual(ids[:2], ["bfacw.transcript_apply", "bfacw.transcript_make_captions"])
+        self.ops.state_of = lambda text: {"scene": "S", "source": "x", "mode": mode}
+        ctx = types.SimpleNamespace(region=None if width is None else types.SimpleNamespace(width=width),
+                                    preferences=types.SimpleNamespace(system=types.SimpleNamespace(ui_scale=1.0)),
+                                    screen=types.SimpleNamespace(is_animation_playing=False))
+        self.ops._draw_header(types.SimpleNamespace(layout=layout), ctx)
+        return seen
+
+    def test_the_header_starts_with_the_mode_switch_at_every_width_then_apply_then_the_menu(self):
+        """#766: the switch is the first thing and always there; the rest of the row drops out by width."""
+        for width, want in ((None, ["bfacw.text_mode", "bfacw.text_mode", "bfacw.transcript_apply",
+                                    "bfacw.transcript_refresh", "bfacw.transcript_seek",
+                                    "bfacw.transcript_jump_to_playhead", "bfacw.transcript_toggle"]),
+                            (500, ["bfacw.text_mode", "bfacw.text_mode", "bfacw.transcript_apply"])):
+            seen = self._draw(width)
+            self.assertEqual([a[0] for n, a, k in seen if n == "operator"], want, width)
+            self.assertEqual([a[0] for n, a, k in seen if n == "menu"], ["BFACW_MT_text_document"])
+            self.assertEqual(seen[-1][0], "menu")                       # the menu is the last thing
+
+    def test_the_menu_holds_every_entry_of_the_row_and_starts_with_the_two_modes(self):
+        for mode in (None, "captions"):
+            entries = self.ops._entries(mode == "captions")
+            row = [(e.get("idname") or e.get("option") or e["mode"]) for e in entries if e["tier"] is not None]
+            menu = [(e.get("idname") or e.get("option") or e["mode"]) for e in entries]
+            self.assertTrue(set(row) <= set(menu))
+            self.assertEqual([e["kind"] for e in entries[:2]], ["mode", "mode"])
+            self.assertEqual(len([e for e in entries if e.get("idname") == "bfacw.transcript_apply"]), 1)
+            if mode == "captions":
+                self.assertIn("bfacw.captions_insert_at_playhead", menu)
+                self.assertNotIn("bfacw.transcript_make_captions", menu)
+            else:
+                for idname in ("bfacw.transcript_make_captions", "bfacw.transcript_remove_silences",
+                               "bfacw.transcript_remove_fillers", "bfacw.transcript_add_as_caption"):
+                    self.assertIn(idname, menu)
+        menu = types.SimpleNamespace(layout=_Layout())
+        self.ops.state_of = lambda text: {"scene": "S", "source": "x", "mode": None}
+        self.ops._context_text = lambda ctx: self.text
+        self.ops.BFACW_MT_text_document.draw(menu, self.ctx)
+        self.assertEqual([i for i, _t in menu.layout.calls][:2], ["bfacw.text_mode", "bfacw.text_mode"])
+
+    def test_the_sidebar_panel_draws_no_operator_but_the_live_and_follow_toggles(self):
+        layout = _Layout()
+        self.ops._context_text = lambda ctx: self.text
+        self.ops.BFACW_PT_transcript.draw(types.SimpleNamespace(layout=layout), self.ctx)
+        ids = [i for i, _t in layout.calls]
+        self.assertTrue(ids)
+        self.assertEqual(set(ids), {"bfacw.transcript_toggle"})
+        self.assertEqual(len(ids), 2)
+
+
+class _Layout:
+    """Records the operators drawn (and answers every other call, boxes and columns included, with itself)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def operator(self, idname, text="", **_kw):
+        self.calls.append((idname, text))
+        return types.SimpleNamespace()
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self
 
 
 if __name__ == "__main__":

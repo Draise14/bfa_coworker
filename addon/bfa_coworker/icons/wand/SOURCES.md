@@ -36,3 +36,8 @@ outline, a white keyline, the larger part in `#3265fe` and the smaller in `#98cb
 a white seam, a target for the tracked ones). No path is copied from a Bforartists icon: every shape is a
 rectangle, circle or ring drawn by us. They carry no wand badge (every layout works without the agent started;
 only the tracking of Follow Subject needs a model). The five `reframe_zoom_*` icons (Zoom To's regions, #742) are drawn the same way.
+
+`edit_captions` (#766) is drawn by hand, from scratch, on the 16-unit grid: a caption bar (`#75b6fe`, dark outline) with two white
+text lines and a pencil over it; no path is copied from a Bforartists icon and it has no wand badge (it works without the
+agent started). `edit_captions.svg` is the source; the four PNGs were rendered from it with Inkscape (32 and 64 px, one palette
+for both themes).

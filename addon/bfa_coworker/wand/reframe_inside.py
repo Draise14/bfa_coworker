@@ -38,6 +38,7 @@ __all__ = (
     "framing_from_inside",
     "inside_from_framing",
     "nudged",
+    "pan_anchors",
     "zoom_anchors",
 )
 
@@ -113,6 +114,18 @@ def zoom_anchors(anchors: dict[int, tuple[float, float, float]], action: str, st
         target = nudged(Inside(0.0, 0.0, was.zoom), action, step).zoom
         now = inside_from_framing(rl.Framing(float(u), float(v), target), rect, sw, sh)
         framing = framing_from_inside(now, rect, sw, sh)
+        out[frame] = (framing.u, framing.v, framing.zoom)
+    return out
+
+
+def pan_anchors(anchors: dict[int, tuple[float, float, float]], action: str, step: float, rect: rl.Rect, sw: int,
+                sh: int) -> dict[int, tuple[float, float, float]]:
+    """The artist's keyed *anchors* after a pan step with Auto Keying off (#745): every key pans by the same step (a share of
+    the room the picture leaves at its own zoom, each stopping at its own edge), none is added: the whole animation shifts."""
+    out: dict[int, tuple[float, float, float]] = {}
+    for frame, (u, v, zoom) in anchors.items():
+        was = inside_from_framing(rl.Framing(float(u), float(v), float(zoom)), rect, sw, sh)
+        framing = framing_from_inside(nudged(was, action, step), rect, sw, sh)
         out[frame] = (framing.u, framing.v, framing.zoom)
     return out
 

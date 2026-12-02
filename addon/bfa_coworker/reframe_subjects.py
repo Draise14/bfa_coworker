@@ -450,11 +450,11 @@ def split_status(base_name: str, analysis: Any, second: list, top_keys: int, bot
         base_name, analysis.primary[0].kind, second[0].kind, top_keys, bottom_keys)
 
 
-def _single(scene: Any, results: dict[str, Any]) -> dict[str, int]:
+def _single(scene: Any, results: dict[str, Any], replaced: dict[str, int] | None = None) -> dict[str, int]:
     """Key the pan of the shots that stay one crop (already smoothed per shot, never across a cut)."""
     fps = scene.render.fps / (scene.render.fps_base or 1.0)
     samples = {name: sf.smooth_segments(list(a.primary), "cx", fps) for name, a in results.items()}
-    return reframe.apply_follow(scene, samples, smooth=False)
+    return reframe.apply_follow(scene, samples, smooth=False, replaced=replaced)
 
 
 def _camera_hint(analysis: Any, layout: str) -> str:
@@ -498,10 +498,14 @@ def apply_results(scene: Any, results: dict[str, Any], layout: str) -> list[str]
             if layout == "split" and not any(analysis.secondary):
                 lines.append("{:s}: only one subject found, so it stays one crop".format(name))
     if singles:
-        keyed = _single(scene, singles)
+        replaced: dict[str, int] = {}
+        keyed = _single(scene, singles, replaced)
         for name, n in keyed.items():
             kind = singles[name].primary[0].kind
-            lines.append("{:s}: one crop follows the {:s} ({:d} keys){:s}".format(name, kind, n, _camera_hint(singles[name], layout)))
+            gone = replaced.get(name, 0)
+            lines.append("{:s}: one crop follows the {:s} ({:d} keys){:s}{:s}".format(
+                name, kind, n, "; replaced {:d} framing key{:s}".format(gone, "" if gone == 1 else "s") if gone else "",
+                _camera_hint(singles[name], layout)))
     return lines
 
 

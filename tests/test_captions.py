@@ -1183,7 +1183,7 @@ class TestTool(_OpsCase):
         # #594: then the style choices, each "as the style has it" when left out.
         # #594 Part 3: Animate, Line Animation and Word Animation, none chosen.
         # #605: and Line Easing, Word Easing and Speed, none chosen.
-        none = ("STYLE", None, None, None, 1.0, None, None, None, None, None, None, None, None)
+        none = ("STYLE", None, None, None, 1.0, None, None, None, None, None, None, None, None, None)   # #750: and the Range, none chosen
         self.assertEqual(calls[0], ("STYLE", "BOTTOM", 0, False, False, []) + none)
         self.assertEqual(calls[1], ("FADE", "TOP", 12, True, True, [{"strip": "speech", "name": "Ana"}]) + none)
         self.assertEqual(set(out._asdict()), set(toolcode.Result._fields))

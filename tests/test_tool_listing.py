@@ -88,6 +88,7 @@ EXPECTED_TOOLS = [
 "            word_easing: The same for each word's motion (word_animation POP, SCALE, RISE, FADE_IN).\n"
 "            speed: How long the ways in and out take: FAST, NORMAL (the default) or SLOW; never more\n"
 "                than a third of a caption in, a quarter out.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
 "\n"
 "        Returns:\n"
 "            ``lines_created``, ``channel``, ``first_frame`` / ``last_frame``, the style,\n"
@@ -343,6 +344,11 @@ EXPECTED_TOOLS = [
                     ],
                     "default": None,
                     "title": "Speed"
+                },
+                "scope": {
+                    "default": "",
+                    "title": "Scope",
+                    "type": "string"
                 }
             },
             "title": "add_captionsArguments",
@@ -2020,6 +2026,7 @@ EXPECTED_TOOLS = [
 "            raise_to_target: False: no whole-strip gain, only the sentences evened out.\n"
 "            action: ``\"level\"`` or ``\"remove\"``.\n"
 "            headroom_db: No sound is raised past this far under full scale (0.5..12; 3 or 6 for more room).\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
         "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,\n"
@@ -2079,6 +2086,11 @@ EXPECTED_TOOLS = [
                     "default": 1.0,
                     "title": "Headroom Db",
                     "type": "number"
+                },
+                "scope": {
+                    "default": "",
+                    "title": "Scope",
+                    "type": "string"
                 }
             },
             "title": "level_voiceArguments",
@@ -2908,6 +2920,7 @@ EXPECTED_TOOLS = [
 "                (and the preview range).\n"
 "            mode: ``\"cut\"`` (default: the quiet parts go) or ``\"speed_up\"`` (they play faster; the gaps always close).\n"
 "            speed: With ``speed_up``: 2, 4 or 8 times as fast.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
 "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``cuts``, ``seconds_removed``,\n"
@@ -2973,6 +2986,11 @@ EXPECTED_TOOLS = [
                     "default": 4.0,
                     "title": "Speed",
                     "type": "number"
+                },
+                "scope": {
+                    "default": "",
+                    "title": "Scope",
+                    "type": "string"
                 }
             },
             "title": "remove_silencesArguments",

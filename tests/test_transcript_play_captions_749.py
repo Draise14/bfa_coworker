@@ -37,6 +37,9 @@ class _Row:
         self.calls.append((idname, kw))
         return types.SimpleNamespace()
 
+    def row(self, **_kw):
+        return self
+
     def __getattr__(self, name):
         return lambda *a, **k: self.calls.append((name, k)) or types.SimpleNamespace()
 
@@ -72,7 +75,7 @@ class TestPlayButton(_PlayRig):
                 return row
 
         self.ops._draw_header(types.SimpleNamespace(layout=_Layout()), self.ctx)
-        return {idname: kw for idname, kw in seen[0].calls}
+        return {idname: kw for row in seen for idname, kw in row.calls}
 
     def test_the_play_icon_is_play_from_line_and_jump_to_playhead_is_a_button_of_its_own(self):
         buttons = self._header()

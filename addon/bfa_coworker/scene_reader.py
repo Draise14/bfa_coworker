@@ -355,7 +355,7 @@ def not_transcribed_line(entry: dict, fps: float, what: str = "Highlights") -> s
     shown = ", ".join("'{:s}'".format(n) for n in names[:2])
     more = " (and {:d} more)".format(len(names) - 2) if len(names) > 2 else ""
     return ("Not transcribed: {:s}{:s}, {:s} of the edit. {:s} there are not found. Select them and run Auto Captions "
-            "or Edit Transcript first.").format(shown, more, _clock(float(entry.get("frames", 0)) / _fps(fps)), what)
+            "or Edit by Transcript first.").format(shown, more, _clock(float(entry.get("frames", 0)) / _fps(fps)), what)
 
 
 def untranscribed_entry(sources: Iterable[dict]) -> dict[str, Any]:

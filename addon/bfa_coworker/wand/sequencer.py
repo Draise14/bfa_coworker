@@ -1635,7 +1635,7 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
 
     scope: EnumProperty(  # type: ignore[valid-type]
         name="Range", description="Which part of the edit to listen to and cut (the same choice in Auto Captions, "
-                                  "Edit Transcript and Level Voice)",
+                                  "Edit by Transcript and Level Voice)",
         items=_scope.items(_safe_icon), default=_scope.SELECTED, options={"SKIP_SAVE"}, update=_range_changed)
     mode: EnumProperty(  # type: ignore[valid-type]
         name="What to Do", description="Cut the quiet parts out, or keep them and play them faster",
@@ -2018,21 +2018,27 @@ class CoworkerEntry:
 
 
 # Coworker's other video operators, in the same Video panel and Strip-menu section when
-# their modules are registered (#376 Auto Captions, #333 Make Vertical, #498 Edit Transcript):
+# their modules are registered (#376 Auto Captions, #333 Make Vertical, #498 Edit by Transcript):
 # (operator, its class name in bpy.types, text, wand icon, Blender fallback icon).
 OTHERS = (
     ("bfacw.level_voice", "BFACW_OT_level_voice", "Level Voice", "level_voice", "PLAY_SOUND"),
     ("bfacw.auto_captions", "BFACW_OT_auto_captions", "Auto Captions", "captions", "FONT_DATA"),
+    ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit by Transcript", "transcribe", "TEXT"),
+    ("bfacw.open_captions", "BFACW_OT_open_captions", "Edit Captions", "edit_captions", "FONT_DATA"),
+    ("bfacw.transcript_remove_fillers", "BFACW_OT_transcript_remove_fillers", "Remove Filler Words", "remove_silences", "X"),
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
-    ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit Transcript", "transcribe", "TEXT"),
 )
+# The text tools (#766): Auto Captions, Edit by Transcript, Edit Captions and Remove Filler Words are one group between
+# separators, after Level Voice's group.
+TEXT_GROUP = frozenset({"bfacw.auto_captions", "bfacw.open_transcript", "bfacw.open_captions",
+                        "bfacw.transcript_remove_fillers"})
 # Remove Levelling (#697) sits right after Level Voice, the two as one group between separators (#748), in the same
 # form as OTHERS.
 LAST = (
     ("bfacw.level_remove", "BFACW_OT_level_remove", "Remove Levelling", "level_voice", "X"),
 )
 # Of those, the ones that open no dialog (no "..." in the Strip menu).
-NO_DIALOG = frozenset({"bfacw.open_transcript", "bfacw.level_remove"})
+NO_DIALOG = frozenset({"bfacw.open_transcript", "bfacw.open_captions", "bfacw.level_remove"})
 # Their submenus in the section: (menu, wand icon or "", Blender icon).
 SUBMENUS = (("BFACW_MT_captions", "captions", "FONT_DATA"), ("BFACW_MT_reframe", "", "VIEW_PAN"),
             ("BFACW_MT_reframe_layout", "reframe_split_half", "SPLIT_HORIZONTAL"))
@@ -2046,11 +2052,18 @@ SEPARATOR = object()          # between groups of entries; the toolshelf swaps i
 
 
 def _rows() -> list:
-    """The rows after Remove Silences, in order: Level Voice with Remove Levelling as one group, then the others;
-    ``None`` between groups."""
+    """The rows after Remove Silences, in order: Level Voice with Remove Levelling as one group, the text tools (Auto
+    Captions, Edit by Transcript, Edit Captions, Remove Filler Words) as the next, then the others; ``None`` between
+    groups."""
     grouped = [row for row in OTHERS[:1] + LAST if _registered(row[1])]
-    rest = [row for row in OTHERS[1:] if _registered(row[1])]
-    return ([None] + grouped + ([None] if rest else []) if grouped else []) + rest
+    text = [row for row in OTHERS[1:] if row[0] in TEXT_GROUP and _registered(row[1])]
+    rest = [row for row in OTHERS[1:] if row[0] not in TEXT_GROUP and _registered(row[1])]
+    out: list = [None] + grouped if grouped else []
+    if text:
+        out += ([None] if grouped else []) + text
+    if rest:
+        out += ([None] if (grouped or text) else []) + rest
+    return out
 
 
 def _entries(separator: Any = SEPARATOR) -> tuple:

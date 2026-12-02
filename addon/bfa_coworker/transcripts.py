@@ -492,7 +492,7 @@ def strip_span(left: float, right: float, content_start: float, offset: float, f
 
 def strip_covered(doc: Any, left: float, right: float, content_start: float, offset: float, fps: float) -> bool:
     """*doc* has the words of the part of its file a strip shows (the shared test of "is this strip transcribed":
-    Auto Captions, Edit Transcript, the readers of the whole edit).  A whole transcript has every part; a partial
+    Auto Captions, Edit by Transcript, the readers of the whole edit).  A whole transcript has every part; a partial
     one has it when its ``covered`` spans hold the strip's window (no margin: the words the strip plays)."""
     if not isinstance(doc, dict):
         return False

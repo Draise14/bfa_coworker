@@ -333,8 +333,8 @@ class TestGroup(unittest.TestCase):
 
     def test_the_group_sits_between_separators_and_remove_follows_level_voice(self):
         self.assertEqual(self._names(self.seq._rows()),
-                         ["-", "level_voice", "level_remove", "-", "auto_captions", "make_vertical",
-                          "open_transcript"])
+                         ["-", "level_voice", "level_remove", "-", "auto_captions", "open_transcript",
+                          "open_captions", "transcript_remove_fillers", "-", "make_vertical"])
 
     def test_the_panel_entries_have_the_separators_in_both_layouts(self):
         marker = object()
@@ -342,7 +342,7 @@ class TestGroup(unittest.TestCase):
         kinds = ["-" if e is marker else e.operator for e in entries]
         self.assertEqual(kinds[:6], [self.seq.SPEC.bl_idname, "-", "bfacw.level_voice", "bfacw.level_remove", "-",
                                      "bfacw.auto_captions"])
-        self.assertEqual(kinds.count("-"), 2)
+        self.assertEqual(kinds.count("-"), 3)
         # the sidebar of Blender (a column of wide buttons) and the toolshelf of Bforartists (icons, or text in the
         # wide layout) are drawn from the same list
         self.assertIs(self.seq._entries()[1], self.seq.SEPARATOR)

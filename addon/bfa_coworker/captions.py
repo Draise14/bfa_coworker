@@ -139,6 +139,7 @@ __all__ = (
 import html
 import math
 import re
+import uuid
 import zlib
 from typing import Any, Callable, Iterable, Sequence
 
@@ -153,6 +154,7 @@ except ImportError:         # loaded on its own (the tests load this file by its
 
 SCHEMA = "bfa_coworker.transcript/1"
 TAG = "bfacw_caption"                   # the custom property on every caption strip
+CID = "bfacw_cid"                       # the custom property with a caption line's own id (#766): its name changes, this does not
 CHANNEL_NAME = "Captions"
 HIGHLIGHT_CHANNEL_NAME = "Captions Highlight"
 TRANSLATE_PREFIX = "captions:"          # Translate's path for many caption strips at once
@@ -711,6 +713,11 @@ def pick_channel(occupied: dict[int, list[tuple[float, float]]], names: dict[int
         if free(c):
             return c
     return None
+
+
+def new_cid() -> str:
+    """A new id for a caption line (kept on its strip as :data:`CID`)."""
+    return uuid.uuid4().hex[:12]
 
 
 def owned_by(tag: Any, sources: Iterable[str]) -> bool:

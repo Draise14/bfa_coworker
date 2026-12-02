@@ -38,7 +38,7 @@ from typing import Any
 
 ICON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icons", "wand")
 # A familiar base glyph, with the wand badge when the tool needs Coworker's AI; "wand" is the mark.
-ICON_NAMES = ("remove_silences", "captions", "vertical", "transcribe", "tidy_nodes", "explain",
+ICON_NAMES = ("remove_silences", "captions", "edit_captions", "vertical", "transcribe", "tidy_nodes", "explain",
               "translate", "wand")
 # Reframe's layout icons (#606): a tall frame with the parts a layout makes, drawn in Bforartists'
 # palette by ``_misc/build_reframe_icons.py`` (PNGs only, same file scheme and loading as above).

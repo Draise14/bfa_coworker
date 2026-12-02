@@ -333,7 +333,7 @@ class TestGroup(unittest.TestCase):
 
     def test_the_group_sits_between_separators_and_remove_follows_level_voice(self):
         self.assertEqual(self._names(self.seq._rows()),
-                         ["-", "level_voice", "level_remove", "-", "auto_captions", "open_transcript",
+                         ["-", "level_voice", "level_remove", "-", "transcribe", "auto_captions", "open_transcript",
                           "open_captions", "transcript_remove_fillers", "-", "make_vertical"])
 
     def test_the_panel_entries_have_the_separators_in_both_layouts(self):
@@ -341,7 +341,7 @@ class TestGroup(unittest.TestCase):
         entries = self.seq._entries(marker)
         kinds = ["-" if e is marker else e.operator for e in entries]
         self.assertEqual(kinds[:6], [self.seq.SPEC.bl_idname, "-", "bfacw.level_voice", "bfacw.level_remove", "-",
-                                     "bfacw.auto_captions"])
+                                     "bfacw.transcribe"])
         self.assertEqual(kinds.count("-"), 3)
         # the sidebar of Blender (a column of wide buttons) and the toolshelf of Bforartists (icons, or text in the
         # wide layout) are drawn from the same list
@@ -365,14 +365,14 @@ class TestGroup(unittest.TestCase):
                                   types.SimpleNamespace(space_data=types.SimpleNamespace(view_type="SEQUENCER")))
         names = [c.split("|")[0] for c in calls]
         self.assertEqual(names[:7], ["-", self.seq.SPEC.bl_idname, "-", "bfacw.level_voice", "bfacw.level_remove", "-",
-                                     "bfacw.auto_captions"])
+                                     "bfacw.transcribe"])
         self.assertIn("bfacw.level_remove|Remove Levelling", calls)             # no dots: it opens no dialog
         self.assertIn("bfacw.level_voice|Level Voice...", calls)
         self.assertTrue(all(c.startswith("menu ") for c in calls[-3:]))
 
     def test_without_level_voice_the_others_follow_remove_silences_as_before(self):
         self.seq._registered.side_effect = lambda name: name != "BFACW_OT_level_voice" and name != "BFACW_OT_level_remove"
-        self.assertEqual(self._names(self.seq._rows())[0], "auto_captions")
+        self.assertEqual(self._names(self.seq._rows())[0], "transcribe")
         self.seq._registered.side_effect = lambda name: name in ("BFACW_OT_level_voice", "BFACW_OT_level_remove")
         self.assertEqual(self._names(self.seq._rows()), ["-", "level_voice", "level_remove"])
 

@@ -129,6 +129,7 @@ __all__ = (
     "strips_report",
     "style_key",
     "to_frames",
+    "transcript_cues",
     "transcript_words",
     "with_label",
     "without_label",
@@ -865,6 +866,31 @@ def captions_for_strips(words: Iterable[Any], strips: Sequence[dict], fps: float
         framed.extend(mine)
     kept, dropped = separate(framed)
     return {"captions": kept, "captioned": captioned, "no_speech": silent, "left_out": dropped}
+
+
+def transcript_cues(files: Iterable[tuple[Iterable[Any], Sequence[dict]]], fps: float, frame_start: float = 0.0,
+                    max_chars: int = 36, max_lines: int = 2) -> dict[str, Any]:
+    """Subtitle cues from transcripts, with no caption strips made (#770): *files* is one ``(timed words of a media file,
+    [the strips that play it])`` per file (strips as :func:`captions_for_strips` takes them).  The words are cut into cues
+    by the same rules as captions (:func:`build_captions`: a pause or a sentence end ends a cue, at most *max_lines* lines
+    of *max_chars* and at most :data:`MAX_DURATION` seconds, a word never alone when it can be joined), only the words a
+    strip shows count, and a cue ends where its strip does (a sentence cut by an edit ends at the cut, a strip trimmed
+    inside a word keeps the word only when it starts on a frame the strip shows).  Cues of strips heard at the same time
+    don't overlap (:func:`separate`).
+
+    Returns ``{"cues": [(start, end, text)] in seconds from timeline frame *frame_start*, in time order, "captioned":
+    [strip names], "no_speech": [strip names], "left_out": int}``."""
+    framed: list[dict] = []
+    captioned: list[str] = []
+    silent: list[str] = []
+    for words, strips in files:
+        got = captions_for_strips(words, strips, fps, max_chars, max_lines)
+        framed.extend(got["captions"])
+        captioned += got["captioned"]
+        silent += got["no_speech"]
+    kept, dropped = separate(framed)
+    cues = [((c["frame_start"] - frame_start) / fps, (c["frame_end"] - frame_start) / fps, c["text"]) for c in kept]
+    return {"cues": cues, "captioned": captioned, "no_speech": silent, "left_out": dropped}
 
 
 def caption_signature(text: str, length: int, channel: int, location: Sequence[float]) -> str:

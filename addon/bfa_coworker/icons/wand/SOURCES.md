@@ -20,6 +20,7 @@ every part drawn by us is labelled "(ours)". The style rules are in plan 4m sect
 | `remove_silences` | `seq_remove_gaps.svg`: the green join; `seq_strip.svg`: the strip colours and construction (outline `#320000`, lit `#fecb32`, shade `#fe9832`) | the two strip blocks, a coarse sound pulse in each |
 | `captions` | `image.svg`: the whole picture (frame, sky, sun, hills) | the subtitle band and its two lines |
 | `transcribe` | `play_sound.svg`: the speaker and its green waves (outline made black); `file_text.svg`: the page (outline made black) | -- |
+| `transcribe_sound` | `play_sound.svg`: the speaker and its green waves (outline made black); a text band of our own (white lines on black) | -- |
 | `translate` (badge) | `small_caps.svg`: the "A", recoloured `#323232`; `file_text.svg`: the card construction (white page, `#323232` outline) | the two cards, a simple four-bar ideogram (no font glyph copied) |
 | `vertical` | `image.svg`: the picture, seen through a 9:16 window (clipped), and its white border for the wide frame; `seq_strip.svg`: the tall frame's colours | the tall frame, the wide frame behind it |
 | `explain` (badge) | `question.svg`: the whole icon (disc, ring, "?"), scaled 0.84 | the speech-bubble tail |

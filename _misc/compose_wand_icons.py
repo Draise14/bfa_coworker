@@ -224,6 +224,19 @@ def transcribe() -> str:
     ])
 
 
+def transcribe_sound() -> str:
+    # play_sound (speaker with its green waves; outline made black, as in transcribe) on the left and a subtitle band
+    # of our own on the right (white lines on black, as in captions): the speech written out, nothing else made.
+    band = ('<path inkscape:label="text band (ours)" fill="{b}" d="M 8.5,3.2 h 7.5 v 9.6 h -7.5 Z"/>'
+            '<path inkscape:label="text lines (ours)" fill="{w}" d="M 9.5,4.7 h 5.5 v 1.3 h -5.5 Z '
+            'M 9.5,7.4 h 4 v 1.3 h -4 Z M 9.5,10.1 h 5 v 1.3 h -5 Z"/>').format(b=BLACK, w=WHITE)
+    return "\n".join([
+        band,
+        bfa("play_sound", recolour={"#323232": BLACK},
+            transform="translate(0,3.2) scale(0.6)", label="speaker and waves (play_sound)"),
+    ])
+
+
 def translate_() -> str:
     # small_caps' "A" on a white card, and a card behind it with a simple ideogram drawn by us
     # (four bars, no font glyph copied): one text, two languages.  Cards built as file_text's page.
@@ -283,6 +296,7 @@ BASES = {
     "remove_silences": remove_silences,
     "captions": captions,
     "transcribe": transcribe,
+    "transcribe_sound": transcribe_sound,
     "translate": translate_,
     "vertical": vertical,
     "explain": explain,
@@ -301,6 +315,7 @@ SOURCES = {
     "remove_silences": ("seq_strip", "seq_remove_gaps"),
     "captions": ("image",),
     "transcribe": ("play_sound", "file_text"),
+    "transcribe_sound": ("play_sound",),
     "translate": ("small_caps", "file_text"),
     "vertical": ("image", "seq_strip"),
     "explain": ("question",),

@@ -524,13 +524,16 @@ def transcription_problem(language: str | None = None) -> str:
         return str(ex) or cap.NO_TRANSCRIPTION
 
 
-# Auto Captions waiting for its transcriptions (#516): {"scene", "uid", "sources", "params",
-# "checkers", "errors", "undo", "t0", "state": running / done / error / stopped, "message", "warn"}.
+# Jobs waiting for their transcriptions (#516; #770: Auto Captions, Transcribe and Edit by Transcript share them):
+# {"scene", "uid", "sources", "params", "checkers", "errors", "undo", "t0", "state": running / done / error /
+# stopped, "message", "warn", "what" (the tool's name: its status and error lines), "finish" (called with the job and
+# the transcriptions' answers when they are all over; returns the message), "stopped_text", "read"}.
 _PENDING: list[dict[str, Any]] = []
 _POLL_S = 0.5
 STOPPED = "Auto Captions stopped: no captions were made."
 NOT_SET_UP = ("{:s} hasn't been transcribed yet. {:s} Set Up Speech in the Auto Captions dialog opens that "
               "page; or pick a transcript file (.json).")
+NOT_SET_UP_HERE = "{:s} hasn't been transcribed yet. {:s} Set Up Speech in the dialog opens that page."
 
 
 def _show_job(sp: Any, checker: Any) -> None:
@@ -555,26 +558,49 @@ def _tick_jobs() -> None:
         pass
 
 
-def transcribe_then_caption(scene: Any, sources: list, params: dict[str, Any], undo: bool = True) -> dict[str, Any]:
-    """Start transcribing the untranscribed clips of *sources* (``transcribe_strip``'s job);
-    the captions are made when the last one is done (:func:`_poll_pending`).
-    *params*: ``style``, ``language``, ``max_chars``, ``max_lines``, ``replace_edited`` of
-    :func:`add_captions`, and its #542 ``animation``, ``position``, ``margin``, ``speakers``,
-    ``speaker_settings``, ``speaker_labels``.
-    *undo*: the captions push their own undo step when they come (False: the operator waiting
-    for them does).  Returns the job: ``state`` "running" with ``message`` what to tell the
-    artist now, or "done" when nothing had to wait (the captions are made; no undo step)."""
+def _read_plan(rows: list[dict[str, Any]], scene: Any, frame_range: tuple[int, int] | None) -> list[dict[str, Any]]:
+    """What a job will read, per media file of *rows* (:func:`_needing`): ``{"path", "name" (the clip, or the file when
+    several clips play it), "seconds" (of the file: the part that is missing, or all of it), "need" (the file seconds its
+    clips show, ``None``: all of it)}``, for the result line of Transcribe."""
+    mod = _transcripts()
+    out = []
+    for row in rows:
+        need, duration = _file_need(scene, row["path"], row["strips"], frame_range=frame_range)
+        todo = mod.plan_spans(row["doc"], need, duration) if mod is not None and hasattr(mod, "plan_spans") else None
+        seconds = duration if todo is None else sum(e - s for s, e in todo)
+        names = [s.name for s in row["missing"]]
+        spans = {(_left(s), _right(s)) for s in row["missing"]}         # a movie and its sound over the same frames: one clip
+        out.append({"path": row["path"], "name": names[0] if len(spans) == 1 else os.path.basename(row["path"]),
+                    "seconds": float(seconds), "need": need})
+    return out
+
+
+def transcribe_job(scene: Any, sources: list, language: str | None, frame_range: tuple[int, int] | None,
+                   finish: Any, what: str = "Auto Captions", stopped: str = STOPPED, params: dict[str, Any] | None = None,
+                   undo: bool = True, then: str = "the captions follow when it's done.",
+                   label: str = "") -> dict[str, Any]:
+    """Start transcribing what the clips of *sources* lack (``transcribe_strip``'s job): the one function Auto Captions,
+    Transcribe and Edit by Transcript share (#770).  The clips are grouped by media file, one request per file for the
+    union of the parts of it the clips show (inside *frame_range* with Scene Frame Range), a job of Auto Captions' own
+    owner (Esc stops it, a chat's Stop doesn't, #522), the status line, the timer that waits.  When the last
+    transcription is over (:func:`_poll_pending`) ``finish(job, results)`` runs on the main thread and returns what to tell
+    the artist (it raises :class:`CaptionsError` for what went wrong).  *what*: the tool's name in the lines it shows;
+    *stopped*: what Esc says; *params*: kept on the job for *finish*; *undo*: *finish* pushes its own undo step (False:
+    the operator waiting for it does); *then*: how the first message ends; *label*: the status line's own words before
+    whisper says more.  Returns the job: ``state`` "running" with ``message`` what to tell the artist now, or "done" when
+    nothing had to wait (*finish* has run; no undo step)."""
     sp = _speech()
-    fr = params.get("frame_range")
-    todo = untranscribed(sources, params.get("language"), scene, fr)
+    params = dict(params or {})
+    rows = _needing(sources, language, scene, frame_range) if frame_range is not None else _needing(sources, language, scene)
+    todo = [row["missing"][0] for row in rows]
     groups = _file_groups(sources)
     checkers, errors = [], []
     for s in todo:
         # One request per file, for the union of the parts of it the selected strips show (#739).
         path, strips = groups.get(source_key(media_path(s)), (media_path(s), [s]))
-        need, _duration = _file_need(scene, path, strips, frame_range=fr)
+        need, _duration = _file_need(scene, path, strips, frame_range=frame_range)
         # Auto Captions' own: Esc stops these, Stop in a chat doesn't (#522).
-        res = sp.transcribe_strip(s.name, language=params.get("language") or "",
+        res = sp.transcribe_strip(s.name, language=language or "",
                                   owner=getattr(sp, "CAPTIONS", "captions"),
                                   spans=need if need is not None else getattr(sp, "WHOLE", None))
         if callable(res):
@@ -583,21 +609,106 @@ def transcribe_then_caption(scene: Any, sources: list, params: dict[str, Any], u
         elif isinstance(res, dict) and res.get("status") != "ok":
             errors.append(str(res.get("message") or "Transcribing {:s} failed.".format(s.name)))
     job = {"scene": scene.name, "uid": getattr(scene, "session_uid", None),
-           "sources": [s.name for s in _media_strips(sources)], "params": dict(params), "checkers": checkers,
-           "missing": [s.name for row in (_needing(sources, params.get("language"), scene, fr) if fr is not None
-                                          else _needing(sources, params.get("language"), scene))
-                       for s in row["missing"]],
-           "errors": errors, "undo": undo, "t0": _clock(), "state": "running", "message": "", "warn": False}
+           "sources": [s.name for s in _media_strips(sources)], "params": params, "checkers": checkers,
+           "missing": [s.name for row in rows for s in row["missing"]],
+           "read": _read_plan(rows, scene, frame_range), "language": language,
+           "errors": errors, "undo": undo, "t0": _clock(), "state": "running", "message": "", "warn": False,
+           "what": what, "finish": finish, "stopped_text": stopped, "label": label}
     if not checkers:                    # already done (a background run waits; a cached file)
         job["undo"] = False
-        job.update(state="done", message=_caption_job(job, []))
+        job.update(state="done", message=finish(job, []))
         return job
     _PENDING.append(job)
     if not bpy.app.timers.is_registered(_poll_pending):
         bpy.app.timers.register(_poll_pending, first_interval=_POLL_S)
-    job["message"] = "Transcribing {:d} clip{:s} first; the captions follow when it's done.".format(
-        len(checkers), "" if len(checkers) == 1 else "s")
+    job["message"] = "Transcribing {:d} clip{:s} first; {:s}".format(
+        len(checkers), "" if len(checkers) == 1 else "s", then) if then else "Transcribing {:d} clip{:s}.".format(
+            len(checkers), "" if len(checkers) == 1 else "s")
     return job
+
+
+def transcribe_then_caption(scene: Any, sources: list, params: dict[str, Any], undo: bool = True) -> dict[str, Any]:
+    """Start transcribing the untranscribed clips of *sources* (``transcribe_strip``'s job);
+    the captions are made when the last one is done (:func:`_poll_pending`).
+    *params*: ``style``, ``language``, ``max_chars``, ``max_lines``, ``replace_edited`` of
+    :func:`add_captions`, and its #542 ``animation``, ``position``, ``margin``, ``speakers``,
+    ``speaker_settings``, ``speaker_labels``.
+    *undo*: the captions push their own undo step when they come (False: the operator waiting
+    for them does).  Returns the job: ``state`` "running" with ``message`` what to tell the
+    artist now, or "done" when nothing had to wait (the captions are made; no undo step).
+    The waiting is :func:`transcribe_job`, shared with Transcribe and Edit by Transcript (#770)."""
+    return transcribe_job(scene, sources, params.get("language"), params.get("frame_range"), _caption_job,
+                          what="Auto Captions", stopped=STOPPED, params=params, undo=undo)
+
+
+# -- an operator waiting for a job's transcriptions (Auto Captions, Transcribe, Edit by Transcript; #770) --
+
+def waits_in_window(context: Any, op: Any = None) -> bool:
+    """A window to wait in: not a script or a background run, and not the redo panel (no modal there; a timer finishes it).
+    ``options.is_repeat``, not ``Operator.is_repeat()``, which is true whenever the last operator run was this one too."""
+    options = getattr(op, "options", None)
+    redo = bool(getattr(options, "is_repeat", False) or getattr(options, "is_repeat_last", False))
+    return getattr(context, "window", None) is not None and not bpy.app.background and not redo
+
+
+def wait_begin(op: Any, context: Any, job: dict[str, Any]) -> set[str]:
+    """Make *op* the modal that waits for *job* (Esc stops it, the status bar shows how far)."""
+    op._job = job                                   # pylint: disable=protected-access
+    wm = context.window_manager
+    op._timer = wm.event_timer_add(0.25, window=context.window)     # pylint: disable=protected-access
+    wm.modal_handler_add(op)
+    set_status(context, job_status_text(job))
+    return {'RUNNING_MODAL'}
+
+
+def wait_modal(op: Any, context: Any, event: Any) -> set[str]:
+    """The modal of an operator that waits for its job: Esc stops it; when it is over, the operator's ``job["shown"]``
+    (if it has one, called with the context) shows what it made and the message is reported."""
+    job = op._job                                   # pylint: disable=protected-access
+    if job["state"] == "running" and event.type == 'ESC' and event.value == 'PRESS':
+        stop_pending()
+    if job["state"] == "running":
+        if event.type == 'TIMER':
+            set_status(context, job_status_text(job))
+        return {'PASS_THROUGH'}
+    wait_end(op, context)
+    if job["state"] == "done":
+        shown = job.get("shown")
+        if callable(shown):
+            try:
+                shown(context)
+            except Exception as ex:  # pylint: disable=broad-exception-caught
+                print("[Coworker] {:s}: {!s}".format(job.get("what", ""), ex))
+        op.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
+        return {'FINISHED'}
+    op.report({'WARNING'} if job["state"] == "stopped" else {'ERROR'}, job["message"])
+    return {'CANCELLED'}
+
+
+def wait_cancel(op: Any, context: Any) -> None:
+    """Blender ends the wait (a file load, the window closes) or the dialog is cancelled: nothing is made later."""
+    if getattr(op, "_job", None) is not None and op._job["state"] == "running":     # pylint: disable=protected-access
+        stop_pending()
+    wait_end(op, context)
+
+
+def wait_end(op: Any, context: Any) -> None:
+    timer, op._timer = getattr(op, "_timer", None), None                          # pylint: disable=protected-access
+    if timer is not None:
+        try:
+            context.window_manager.event_timer_remove(timer)
+        except (AttributeError, ReferenceError, RuntimeError):
+            pass
+    set_status(context, None)
+
+
+def set_status(context: Any, text: str | None) -> None:
+    try:
+        from .wand_progress import StatusBar
+        StatusBar.note_other(text)          # #694: the shared progress lines know this text is not theirs to clear
+        context.workspace.status_text_set(text)
+    except (AttributeError, ReferenceError, RuntimeError, TypeError):
+        pass
 
 
 def _clock() -> float:
@@ -679,15 +790,15 @@ def _poll_pending() -> float | None:
         if any(_was_stopped(r) for r in results):
             # Stop Speech Server (Preferences) while it waited: stopped, not an error, and no
             # captions from what was there before (#522).
-            job.update(state="stopped", message=STOPPED)
+            job.update(state="stopped", message=job.get("stopped_text", STOPPED))
             print("[Coworker] " + job["message"])
             continue
         try:
-            job.update(state="done", message=_caption_job(job, results))
+            job.update(state="done", message=job["finish"](job, results))
         except CaptionsError as ex:
-            job.update(state="error", message="Auto Captions: {!s}".format(ex))
+            job.update(state="error", message="{:s}: {!s}".format(job["what"], ex))
         except Exception as ex:  # pylint: disable=broad-exception-caught
-            job.update(state="error", message="Auto Captions failed: {!s}".format(ex))
+            job.update(state="error", message="{:s} failed: {!s}".format(job["what"], ex))
         print("[Coworker] " + job["message"])
     return _POLL_S if _PENDING else None
 
@@ -718,7 +829,7 @@ def stop_pending() -> int:
     _PENDING.clear()
     _unregister_timer()
     for job in jobs:
-        job.update(state="stopped", message=STOPPED)
+        job.update(state="stopped", message=job.get("stopped_text", STOPPED))
     if not jobs:
         return 0
     sp = _speech()
@@ -730,12 +841,12 @@ def stop_pending() -> int:
     # Their checkers answer "cancelled" now, so the job rows end on this tick: not by kind
     # (long_jobs.cancelled), which ended a chat's transcription row too (#522).
     _tick_jobs()
-    print("[Coworker] " + STOPPED)
+    print("[Coworker] " + " ".join(dict.fromkeys(j["message"] for j in jobs)))
     return len(jobs)
 
 
 def job_status_text(job: dict[str, Any]) -> str:
-    """The status bar while Auto Captions waits: what whisper does, the time, how to stop."""
+    """The status bar while a job waits for its transcriptions: what whisper does, the time, how to stop."""
     text = ""
     try:
         from . import long_jobs
@@ -747,8 +858,131 @@ def job_status_text(job: dict[str, Any]) -> str:
     # short: the job row cuts it at 120 characters, maybe mid-word.
     text = textwrap.shorten(text.split(" ...")[0], 90, placeholder="...") if text else ""
     if not text:
-        text = "Transcribing " + _names_text(job.get("missing") or job["sources"])
-    return "Auto Captions: {:s}, {:d} s. Esc to stop.".format(text, int(_clock() - job["t0"]))
+        text = job.get("label") or "Transcribing " + _names_text(job.get("missing") or job["sources"])
+    return "{:s}: {:s}, {:d} s. Esc to stop.".format(job.get("what", "Auto Captions"), text, int(_clock() - job["t0"]))
+
+
+# -- Transcribe (#770): the transcript on its own, no captions --------------------------------
+
+TRANSCRIBE_STOPPED = "Transcribe stopped: nothing was saved."
+ALREADY = "Already transcribed"
+
+
+def engine_note(settings: dict[str, Any] | None = None, language: str | None = None) -> str:
+    """Where the sound goes when it is transcribed: the local speech server, or the Remote one the Preferences name."""
+    sp = _speech()
+    try:
+        settings = settings if settings is not None else sp.settings_from_prefs(sp._prefs())  # pylint: disable=protected-access
+        plan = sp.plan(settings, language=language or "")
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ""
+    if plan.get("route") == "remote":
+        host = ""
+        try:
+            from urllib.parse import urlsplit
+            host = urlsplit(str(settings.get("remote_url") or "")).netloc
+        except (ValueError, TypeError):
+            pass
+        return "Remote speech ({:s}{:s}): the sound is sent there.".format(plan.get("model", ""), " at " + host if host else "")
+    return "Local speech server ({:s}): the sound stays on this computer.".format(plan.get("model", "") or "model")
+
+
+def _words_text(count: int) -> str:
+    return "{:,d} word{:s}".format(count, "" if count == 1 else "s")
+
+
+def _words_read(item: dict[str, Any], language: str | None) -> int | None:
+    """How many words the transcript of *item* (a file of :func:`_read_plan`) holds over the part that was read; ``None``
+    when it can't be read."""
+    try:
+        words, _lang = load_words(item["path"], language, "", item.get("need"))
+    except CaptionsError:
+        return None
+    need = item.get("need")
+    if need is None:
+        return len(words)
+    count = 0
+    for w in words:
+        try:
+            t = float(w.get("start", w.get("t", 0.0)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if any(a <= t < b for a, b in need):
+            count += 1
+    return count
+
+
+def transcribe_result_text(read: list[dict[str, Any]], language: str | None, errors: list[str] | None = None) -> str:
+    """The line after Transcribe: "Transcribed 12:40 of 'clip' (1,830 words)" for each file (several: joined by "; "); a
+    file whose transcript can't be read is left out and its failure said.  Raises :class:`CaptionsError` when none was."""
+    done, failed = [], []
+    for item in read:
+        words = _words_read(item, language)
+        if words is None:
+            failed.append(item["name"])
+            continue
+        done.append("Transcribed {:s} of '{:s}' ({:s})".format(_hms(item["seconds"]), item["name"], _words_text(words)))
+    notes = [e for e in (errors or []) if e]
+    if not done:
+        raise CaptionsError(" ".join(notes) or "Nothing was transcribed: {:s}.".format(_names_text(failed) or "no clip"))
+    return "; ".join(done) + ("" if not notes else ". " + " ".join(notes))
+
+
+def _transcribe_finish(job: dict[str, Any], results: list) -> str:
+    """Transcribe's end (main thread): the line that says what was read; nothing is made."""
+    errors = list(job["errors"]) + [str(r.get("message") or "") for r in results
+                                    if isinstance(r, dict) and r.get("status") != "ok"]
+    text = transcribe_result_text(job["read"], job.get("language"), errors)
+    job["warn"] = bool([e for e in errors if e])
+    resent = sum(int(((r.get("pieces") or {}).get("resent")) or 0) for r in results if isinstance(r, dict))
+    return text + (". " + _speech().resent_text(resent) if resent else "")
+
+
+def transcript_subtitles(scene: Any, sources: list, language: str | None = None,
+                         frame_range: tuple[int, int] | None = None, max_chars: int = 0, max_lines: int = 0) -> dict[str, Any]:
+    """Subtitle cues from the transcript of the clips *sources* for what they show on the timeline (#770): ``(start, end,
+    text)`` in seconds from the scene's start, built by :func:`captions.transcript_cues` with the line rules captions use
+    (*max_chars*, *max_lines*: 0 takes what the last Auto Captions run used, else the Clean style's fit for the frame; at most
+    two lines).  No strip is made.  Raises :class:`CaptionsError`: a clip that isn't transcribed (Transcribe first), or no
+    speech.  Result: the keys of :func:`captions.transcript_cues` plus ``max_chars``, ``max_lines``."""
+    ed = scene.sequence_editor
+    if ed is None:
+        raise CaptionsError("The scene “{:s}” has no strips.".format(scene.name))
+    items = [_strip_item(ed, s, media_path(s)) for s in _media_strips(sources) if media_path(s)]
+    if frame_range is not None:
+        lo, hi = int(frame_range[0]), int(frame_range[1])
+        items = [dict(it, left=max(it["left"], lo), right=min(it["right"], hi))
+                 for it in items if it["right"] > lo and it["left"] < hi]
+    if not items:
+        raise CaptionsError("No sound or movie strip to export subtitles of.")
+    missing = _needing(sources, language, scene, frame_range) if frame_range is not None else _needing(sources, language, scene)
+    if missing:
+        names = [s.name for row in missing for s in row["missing"]]
+        raise CaptionsError("Transcribe first: {:s} {:s} transcribed yet.".format(
+            _names_text(names), "isn't" if len(names) == 1 else "aren't"))
+    saved = cm.MEMORY.recall(scene)
+    style = cap.style_key(saved.get("style")) or "CLEAN"
+    chars = int(max_chars or (saved.get("max_chars") if cm.valid("max_chars", saved.get("max_chars")) else 0) or
+                cap.default_max_chars(style, scene.render.resolution_x, scene.render.resolution_y))
+    lines = int(max_lines or (1 if saved.get("lines") == "1" else 2))
+    todo, _outcome, _partners = cap.plan_strips(items)
+    fps = _fps(scene)
+    files, errors = [], []
+    for key in dict.fromkeys(it["key"] for it in todo):
+        strips = [it for it in todo if it["key"] == key]
+        try:
+            spans = [w for w in (_item_window(it, fps) for it in strips) if w is not None]
+            words, _lang = load_words(strips[0]["path"], language, "", spans or None)        # once per file
+        except CaptionsError as ex:
+            errors.append(str(ex))
+            continue
+        files.append((words, strips))
+    if not files:
+        raise CaptionsError(errors[0] if errors else "There's no speech in these clips.")
+    got = cap.transcript_cues(files, fps, scene.frame_start, chars, lines)
+    if not got["cues"]:
+        raise CaptionsError("There's no speech in what these clips show.")
+    return dict(got, max_chars=chars, max_lines=lines, errors=errors)
 
 
 # -- making and removing caption strips ---------------------------------------------------
@@ -3395,11 +3629,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         params = dict({"style": self.style, "language": language, "max_chars": self.max_chars,
                        "max_lines": _lines_value(self.lines), "replace_edited": self.replace_edited,
                        "remember": cm.values_of(self), "frame_range": span}, **look)     # kept on the job's scene when its captions are made
-        # options.is_repeat: the redo panel.  Not Operator.is_repeat(), which is true whenever the
-        # last operator run was Auto Captions too.
-        options = getattr(self, "options", None)
-        redo = bool(getattr(options, "is_repeat", False) or getattr(options, "is_repeat_last", False))
-        wait = getattr(context, "window", None) is not None and not bpy.app.background and not redo
+        wait = waits_in_window(context, self)
         try:
             job = transcribe_then_caption(scene, sources, params, undo=not wait)
         except CaptionsError as ex:
@@ -3408,52 +3638,22 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         if job["state"] != "running" or not wait:
             self.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
             return {'FINISHED'}
-        self._job = job
-        wm = context.window_manager
-        self._timer = wm.event_timer_add(0.25, window=context.window)
-        wm.modal_handler_add(self)
-        self._status(context, job_status_text(job))
-        return {'RUNNING_MODAL'}
+        return wait_begin(self, context, job)
 
     def modal(self, context: Any, event: Any) -> set[str]:
-        job = self._job
-        if job["state"] == "running" and event.type == 'ESC' and event.value == 'PRESS':
-            stop_pending()
-        if job["state"] == "running":
-            if event.type == 'TIMER':
-                self._status(context, job_status_text(job))
-            return {'PASS_THROUGH'}
-        self._end(context)
-        if job["state"] == "done":
-            self.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
-            return {'FINISHED'}
-        self.report({'WARNING'} if job["state"] == "stopped" else {'ERROR'}, job["message"])
-        return {'CANCELLED'}
+        return wait_modal(self, context, event)
 
     def cancel(self, context: Any) -> None:
         """Blender ends the wait (a file load, the window closes) or the dialog is cancelled: no captions come later."""
         _ORIGIN["text"] = ""
-        if getattr(self, "_job", None) is not None and self._job["state"] == "running":
-            stop_pending()
-        self._end(context)
+        wait_cancel(self, context)
 
     def _end(self, context: Any) -> None:
-        timer, self._timer = getattr(self, "_timer", None), None
-        if timer is not None:
-            try:
-                context.window_manager.event_timer_remove(timer)
-            except (AttributeError, ReferenceError, RuntimeError):
-                pass
-        self._status(context, None)
+        wait_end(self, context)
 
     @staticmethod
     def _status(context: Any, text: str | None) -> None:
-        try:
-            from .wand_progress import StatusBar
-            StatusBar.note_other(text)          # #694: the shared progress lines know this text is not theirs to clear
-            context.workspace.status_text_set(text)
-        except (AttributeError, ReferenceError, RuntimeError, TypeError):
-            pass
+        set_status(context, text)
 
 
 def _wrapped(col: Any, text: str, icon: str) -> None:
@@ -3511,6 +3711,128 @@ def _summary(result: dict) -> str:
     return text
 
 
+class BFACW_OT_transcribe(Operator):  # type: ignore[misc]
+    """Transcribe the sound or movie strips: only the speech is read and saved, nothing is made on the timeline"""
+    bl_idname = "bfacw.transcribe"
+    bl_label = "Transcribe"
+    bl_description = agent_line(__doc__, also="Needs Speech set up once (Preferences) to transcribe.")
+    bl_options = {'REGISTER'}                   # nothing on the timeline changes: no undo step
+
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Range", description="Which part of the edit to transcribe: the selected strips, the scene's frame range, or "
+                                  "every sound and movie strip", items=_scope.items(safe_icon), default=_scope.SELECTED,
+        options={'SKIP_SAVE'}, update=_range_changed)
+    language: EnumProperty(  # type: ignore[valid-type]
+        name="Language", items=_language_pictures,
+        description="The language that is spoken, so it is transcribed right (Detect: let the transcription find it)", options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        if not _seq.poll(cls, context):        # the Sequencer's scene, with strips (#504)
+            return False
+        ed = getattr(seq_scene(context), "sequence_editor", None)
+        if ed is None or not _media_strips(_top(ed)):
+            cls.poll_message_set("Add a sound or movie strip first")
+            return False
+        return True
+
+    def invoke(self, context: Any, _event: Any) -> set[str]:
+        _DIALOG.clear()                 # transcribed or set up since the last time: look again
+        scene = seq_scene(context)
+        every = list(_top(scene.sequence_editor))
+        if not _given(self, "scope"):   # the default follows the selection; the Range is chosen per run (#750)
+            _DIALOG["quiet"] = True
+            try:
+                self.scope = _scope.default(every, lambda s: s.type in {'SOUND', 'MOVIE'})
+            finally:
+                _DIALOG.pop("quiet", None)
+        if not range_sources(scene, self.scope)[0]:
+            self.report({'WARNING'}, _scope.nothing_message(self.scope, "sound or movie strip", "transcribe"))
+            return {'CANCELLED'}
+        saved = cm.MEMORY.recall(scene).get("language")         # the language Auto Captions was last run with: one memory
+        if not _given(self, "language") and cm.valid("language", saved):
+            try:
+                self.language = saved
+            except (TypeError, ValueError, RuntimeError):
+                pass
+        return context.window_manager.invoke_props_dialog(self, width=380, title="Transcribe", confirm_text="Transcribe")
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        box = layout.box()
+        box.label(text="Range: which part of the edit", icon=safe_icon("RESTRICT_SELECT_OFF"))
+        box.prop(self, "scope", expand=True)
+        for n, text in enumerate(_scope.wrap(_range_line(context, getattr(self, "scope", None)) or " ", 50)):
+            box.label(text=text, icon=safe_icon("INFO") if n == 0 else 'BLANK1')
+        box = layout.box()
+        box.label(text="Text: what is said", icon=safe_icon(cap.ICONS["section"]["text"]))
+        col = box.column()
+        col.use_property_split = True
+        col.prop(self, "language")
+        if not transcription_available():
+            col = layout.column(align=True)
+            col.label(text="Transcription isn't in this build yet.", icon=safe_icon('INFO'))
+            return
+        todo, problem = _dialog_state(context, self.language, getattr(self, "scope", None))
+        if todo and problem:
+            _wrapped(layout.column(align=True), "{:s} {:s} transcribed yet. {:s}".format(
+                _names_text(todo), "isn't" if len(todo) == 1 else "aren't", problem), 'ERROR')
+            op = layout.operator("bfacw.open_addon_prefs", text="Set Up Speech...", icon=safe_icon('PREFERENCES'))
+            op.pref_tab = "SPEECH"
+        elif todo:
+            _wrapped(layout.column(align=True), "{:s} {:s} transcribed yet: Transcribe reads {:s} (the status bar shows "
+                     "how far; Esc stops).".format(_names_text(todo), "isn't" if len(todo) == 1 else "aren't",
+                                                   _DIALOG.get("read") or "it"), 'INFO')
+        else:
+            _wrapped(layout.column(align=True), "Already transcribed: nothing to do.", 'CHECKMARK')
+        if todo:
+            note = engine_note(language=None if self.language == "auto" else self.language)
+            if note:
+                _wrapped(layout.column(align=True), note, 'SPEAKER')
+
+    def execute(self, context: Any) -> set[str]:
+        scene = seq_scene(context)
+        sources, span, _choice = range_sources(scene, getattr(self, "scope", None))
+        language = None if self.language == "auto" else self.language
+        if not sources:
+            self.report({'ERROR'}, _scope.nothing_message(self.scope, "sound or movie strip", "transcribe"))
+            return {'CANCELLED'}
+        if not transcription_available():
+            self.report({'ERROR'}, cap.NO_TRANSCRIPTION)
+            return {'CANCELLED'}
+        if not any(_active_strips(scene, strips) for _path, strips in _file_groups(sources).values()):
+            self.report({'ERROR'}, "No sound or movie strip to transcribe: muted and retimed strips are left out.")
+            return {'CANCELLED'}
+        cm.MEMORY.remember(scene, dict(cm.MEMORY.recall(scene), language=self.language))     # Auto Captions opens with it too
+        todo = untranscribed(sources, language, scene, span)
+        if not todo:
+            self.report({'INFO'}, ALREADY)
+            return {'FINISHED'}
+        problem = transcription_problem(language)
+        if problem:
+            self.report({'ERROR'}, NOT_SET_UP_HERE.format(_names_text([s.name for s in todo]), problem)
+                        if problem != cap.NO_TRANSCRIPTION else problem)
+            return {'CANCELLED'}
+        wait = waits_in_window(context, self)
+        try:
+            job = transcribe_job(scene, sources, language, span, _transcribe_finish, what="Transcribe",
+                                 stopped=TRANSCRIBE_STOPPED, undo=False, then="")
+        except CaptionsError as ex:
+            self.report({'ERROR'}, str(ex))
+            return {'CANCELLED'}
+        if job["state"] != "running" or not wait:
+            self.report({'WARNING'} if job["warn"] else {'INFO'}, job["message"])
+            return {'FINISHED'}
+        return wait_begin(self, context, job)
+
+    def modal(self, context: Any, event: Any) -> set[str]:
+        return wait_modal(self, context, event)
+
+    def cancel(self, context: Any) -> None:
+        wait_cancel(self, context)
+
+
 class BFACW_OT_captions_import_srt(Operator, ImportHelper):  # type: ignore[misc]
     """Import an SRT subtitle file as styled caption strips at its cue times"""
     bl_idname = "bfacw.captions_import_srt"
@@ -3545,28 +3867,101 @@ class BFACW_OT_captions_import_srt(Operator, ImportHelper):  # type: ignore[misc
         return {'FINISHED'}
 
 
+_SOURCE_ITEMS = [
+    ("CAPTIONS", "Captions on the Timeline", "The caption strips on the timeline, hand edits too", 'FONT_DATA', 0),
+    ("TRANSCRIPT", "Transcript", "The transcript of the clips (Transcribe makes it): cues cut by the rules captions use, "
+                                 "with timeline times; no caption strips are made", 'TEXT', 1),
+]
+
+
 class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc]
-    """Export the captions (the Captions channel, hand edits too) as an SRT subtitle file"""
+    """Export subtitles as an SRT file: the captions on the timeline (hand edits too), or the transcript of the clips with no captions made"""
     bl_idname = "bfacw.captions_export_srt"
     bl_label = "Export SRT"
     bl_description = agent_line(__doc__)
 
     filename_ext = ".srt"
     filter_glob: StringProperty(default="*.srt", options={'HIDDEN'})  # type: ignore[valid-type]
+    source: EnumProperty(  # type: ignore[valid-type]
+        name="Source", items=_SOURCE_ITEMS, default="CAPTIONS", options={'SKIP_SAVE'},
+        description="What the subtitles are written from: the captions on the timeline, or the transcript of the clips "
+                    "(for when there are no captions: Transcribe first)")
     selected_only: BoolProperty(name="Selected Only", default=False,  # type: ignore[valid-type]
                                 description="Only the selected caption strips")
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Range", description="Which clips the transcript is written for: the selected strips, the scene's frame range, "
+                                  "or every sound and movie strip", items=_scope.items(safe_icon), default=_scope.SELECTED,
+        options={'SKIP_SAVE'})
+    media: StringProperty(  # type: ignore[valid-type]
+        name="Clip", default="", options={'HIDDEN', 'SKIP_SAVE'},
+        description="The media file of the open transcript document (Edit by Transcript): only the clips that play it")
 
     @classmethod
     def poll(cls, context: Any) -> bool:
         if not _seq.poll(cls, context):
             return False
-        if not caption_lines(seq_scene(context)):
-            cls.poll_message_set("No captions: add some with Auto Captions or Import SRT")
+        scene = seq_scene(context)
+        ed = getattr(scene, "sequence_editor", None)
+        if not caption_lines(scene) and (ed is None or not _media_strips(_top(ed))):
+            cls.poll_message_set("No captions: add some with Auto Captions or Import SRT; or Transcribe a clip, then export "
+                                 "its transcript")
             return False
         return True
 
+    def _clips(self, scene: Any) -> tuple[list, tuple[int, int] | None]:
+        """The clips of the transcript export: the open document's (``media``), else the Range's."""
+        if self.media:
+            from . import transcript_edit_ops
+            return transcript_edit_ops.source_strips(scene, self.media), None
+        sources, span, _choice = range_sources(scene, self.scope)
+        return sources, span
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        scene = seq_scene(context)
+        if not _given(self, "scope"):
+            self.scope = _scope.default(list(_top(scene.sequence_editor)), lambda s: s.type in {'SOUND', 'MOVIE'}) \
+                if scene.sequence_editor is not None else _scope.EDIT
+        if not _given(self, "source"):       # captions when there are, else the transcript of the clips
+            self.source = "CAPTIONS" if caption_lines(scene) else "TRANSCRIPT"
+        if self.source == "TRANSCRIPT":
+            clips, span = self._clips(scene)
+            language = None
+            if not clips:
+                self.report({'WARNING'}, _scope.nothing_message(self.scope, "sound or movie strip", "export subtitles of"))
+                return {'CANCELLED'}
+            missing = _needing(clips, language, scene, span) if span is not None else _needing(clips, language, scene)
+            if missing:
+                names = [s.name for row in missing for s in row["missing"]]
+                self.report({'WARNING'}, "Transcribe first: {:s} {:s} transcribed yet.".format(
+                    _names_text(names), "isn't" if len(names) == 1 else "aren't"))
+                try:
+                    bpy.ops.bfacw.transcribe('INVOKE_DEFAULT')       # its dialog, on the same clips
+                except (RuntimeError, AttributeError, TypeError):
+                    pass
+                return {'CANCELLED'}
+        return super().invoke(context, event)
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.prop(self, "source")
+        if self.source == "CAPTIONS":
+            layout.prop(self, "selected_only")
+        elif not self.media:
+            layout.prop(self, "scope", expand=True)
+
     def execute(self, context: Any) -> set[str]:
-        cues = caption_cues(seq_scene(context), self.selected_only)
+        scene = seq_scene(context)
+        if self.source == "TRANSCRIPT":
+            clips, span = self._clips(scene)
+            try:
+                got = transcript_subtitles(scene, clips, None, span)
+            except CaptionsError as ex:
+                self.report({'ERROR'}, str(ex))
+                return {'CANCELLED'}
+            cues, warn = got["cues"], bool(got["errors"] or got["left_out"] or got["no_speech"])
+        else:
+            cues, warn = caption_cues(scene, self.selected_only), False
         if not cues:
             self.report({'ERROR'}, "No captions to export")
             return {'CANCELLED'}
@@ -3576,7 +3971,8 @@ class BFACW_OT_captions_export_srt(Operator, ExportHelper):  # type: ignore[misc
         except OSError as ex:
             self.report({'ERROR'}, "Couldn't write {:s}: {!s}".format(self.filepath, ex))
             return {'CANCELLED'}
-        self.report({'INFO'}, "{:d} captions written to {:s}".format(len(cues), os.path.basename(self.filepath)))
+        self.report({'WARNING'} if warn else {'INFO'}, "{:d} {:s} written to {:s}".format(
+            len(cues), "subtitles" if self.source == "TRANSCRIPT" else "captions", os.path.basename(self.filepath)))
         return {'FINISHED'}
 
 
@@ -3647,6 +4043,8 @@ class BFACW_MT_captions(Menu):  # type: ignore[misc]
         # (wand.sequencer), so it shows once.
         layout.operator("bfacw.captions_import_srt", text="Import SRT...", icon=safe_icon('IMPORT'))
         layout.operator("bfacw.captions_export_srt", text="Export SRT...", icon=safe_icon('EXPORT'))
+        layout.operator("bfacw.captions_export_srt", text="Export SRT from Transcript...",
+                        icon=safe_icon('TEXT')).source = "TRANSCRIPT"
         if _has_word_strips(seq_scene(_context)):
             layout.operator("bfacw.captions_refit_words", text="Refit Word Highlights", icon=safe_icon('FILE_REFRESH'))
 
@@ -3675,7 +4073,7 @@ def _draw_context_menu(self: Any, context: Any) -> None:
         layout.operator("bfacw.captions_refit_words", text="Refit Word Highlights", icon=safe_icon('FILE_REFRESH'))
 
 
-_CLASSES = (BFACW_PG_caption_speaker, BFACW_OT_auto_captions, BFACW_OT_captions_import_srt, BFACW_OT_captions_export_srt,
+_CLASSES = (BFACW_PG_caption_speaker, BFACW_OT_auto_captions, BFACW_OT_transcribe, BFACW_OT_captions_import_srt, BFACW_OT_captions_export_srt,
             BFACW_OT_captions_refit_words, BFACW_MT_captions)
 # The Strip menu's entries are drawn by wand.sequencer's Coworker section (one place for every
 # Coworker video tool); the right-click menu keeps Translate Captions.

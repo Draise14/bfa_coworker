@@ -2022,15 +2022,16 @@ class CoworkerEntry:
 # (operator, its class name in bpy.types, text, wand icon, Blender fallback icon).
 OTHERS = (
     ("bfacw.level_voice", "BFACW_OT_level_voice", "Level Voice", "level_voice", "PLAY_SOUND"),
+    ("bfacw.transcribe", "BFACW_OT_transcribe", "Transcribe", "transcribe_sound", "SPEAKER"),
     ("bfacw.auto_captions", "BFACW_OT_auto_captions", "Auto Captions", "captions", "FONT_DATA"),
     ("bfacw.open_transcript", "BFACW_OT_open_transcript", "Edit by Transcript", "transcribe", "TEXT"),
     ("bfacw.open_captions", "BFACW_OT_open_captions", "Edit Captions", "edit_captions", "FONT_DATA"),
     ("bfacw.transcript_remove_fillers", "BFACW_OT_transcript_remove_fillers", "Remove Filler Words", "remove_silences", "X"),
     ("bfacw.make_vertical", "BFACW_OT_make_vertical", "Make Vertical", "vertical", "SEQ_PREVIEW"),
 )
-# The text tools (#766): Auto Captions, Edit by Transcript, Edit Captions and Remove Filler Words are one group between
+# The text tools (#766, #770): Transcribe, Auto Captions, Edit by Transcript, Edit Captions and Remove Filler Words are one group between
 # separators, after Level Voice's group.
-TEXT_GROUP = frozenset({"bfacw.auto_captions", "bfacw.open_transcript", "bfacw.open_captions",
+TEXT_GROUP = frozenset({"bfacw.transcribe", "bfacw.auto_captions", "bfacw.open_transcript", "bfacw.open_captions",
                         "bfacw.transcript_remove_fillers"})
 # Remove Levelling (#697) sits right after Level Voice, the two as one group between separators (#748), in the same
 # form as OTHERS.

@@ -43,6 +43,7 @@ NO_AGENT_LINE = "Works without the agent started."
 # Transcript editor and the right-click menus.  ``tests/test_wand_tooltips.py`` walks this
 # and the operators drawn with a wand icon; a new wand is added here and gets the line.
 WAND_OPERATORS = (
+    "bfacw.transcribe",
     "bfacw.auto_captions",
     "bfacw.captions_import_srt",
     "bfacw.captions_export_srt",

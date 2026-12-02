@@ -54,7 +54,7 @@ def register(mcp: FastMCP) -> None:
             raise_to_target: False: no whole-strip gain, only the sentences evened out.
             action: ``"level"`` or ``"remove"``.
             headroom_db: No sound is raised past this far under full scale (0.5..12; 3 or 6 for more room).
-            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.
+            scope: selected | scene_range | whole_edit (left out: the named or selected strips).
 
         Returns:
             ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,

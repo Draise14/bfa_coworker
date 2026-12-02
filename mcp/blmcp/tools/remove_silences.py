@@ -71,7 +71,7 @@ def register(mcp: FastMCP) -> None:
                 (and the preview range).
             mode: ``"cut"`` (default: the quiet parts go) or ``"speed_up"`` (they play faster; the gaps always close).
             speed: With ``speed_up``: 2, 4 or 8 times as fast.
-            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.
+            scope: selected | scene_range | whole_edit (left out: the named or selected strips).
 
         Returns:
             ``status`` (ok / refused / error), ``message``, ``cuts``, ``seconds_removed``,

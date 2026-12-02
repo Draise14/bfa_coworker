@@ -166,10 +166,9 @@ def _settings_of(op: Any) -> level.LevelSettings:
 
 
 def _values_of(op: Any) -> dict[str, Any]:
-    """What the dialog remembers: its options, and Scene Frame Range when that was the Range chosen (the other two follow
-    the selection, so they are not remembered)."""
-    return _scope.with_range({"target": op.target, "strength": float(op.strength), "max_change": float(op.max_change),
-                              "raise_whole": bool(op.raise_whole), "headroom": op.headroom}, op.scope)
+    """What the dialog remembers: its options (not the Range, which is chosen per run)."""
+    return {"target": op.target, "strength": float(op.strength), "max_change": float(op.max_change),
+            "raise_whole": bool(op.raise_whole), "headroom": op.headroom}
 
 
 def _valid(name: str, value: Any) -> bool:
@@ -228,8 +227,10 @@ def _covers(box: Any, line: Any) -> None:
 def _draw_dialog(layout: Any, op: Any) -> None:
     """The dialog: what to level, to what, how far, then two lines in plain words; Remove Levelling last."""
     box = layout.box()
-    box.label(text="Range: which sound strips to level", icon=safe_icon("RESTRICT_SELECT_OFF"))
-    box.prop(op, "scope", expand=True)
+    box.label(text="Range: which part of the edit", icon=safe_icon("RESTRICT_SELECT_OFF"))
+    col = box.column()
+    col.use_property_split = True            # the "Range" label left of the row, as in the other dialogs
+    col.prop(op, "scope", expand=True)
     _covers(box, _STATE.get("line"))
     box = layout.box()
     box.label(text="Target: how loud the speech ends up", icon=safe_icon("SPEAKER"))
@@ -336,15 +337,13 @@ class BFACW_OT_level_voice(Operator):
         _recall_into(self, _scene(context))
         _STATE["quiet"] = True
         try:
-            if not _given(self, "scope"):           # the default follows the selection; Scene Frame Range is remembered
-                self.scope = _scope.remembered(level.recall(_scene(context))) or _default_scope(context)
-            if not _sounds(context, self.scope):
+            if not _given(self, "scope"):           # the default follows the selection; the Range is chosen per run
                 self.scope = _default_scope(context)
         finally:
             _STATE["quiet"] = False
         sounds = _sounds(context, self.scope)
         if not sounds:
-            self.report({'WARNING'}, "The edit has no sound strip (or movie strip with its sound) to level")
+            self.report({'WARNING'}, _scope.nothing_message(self.scope, "sound strip (or movie strip with its sound)", "level"))
             return {'CANCELLED'}
         if not self.read_done and context.window is not None and _unread(context, sounds, _limit(context, self.scope)) > 0:
             try:
@@ -479,7 +478,12 @@ class BFACW_OT_level_remove(Operator):
             return False
         scene = _scene(context)
         # A poll cannot see the operator's scope: the dialog, while it is open, says which one it shows.
-        if level.has_levelling(scene, whole_edit=_STATE.get("dialog_scope") in ("EDIT", "SCENE")):
+        shown = _STATE.get("dialog_scope")
+        limit = None
+        if shown == _scope.SCENE:          # only the strips that play inside the range count (#750)
+            first, end, _preview = _scope.frame_range(scene)
+            limit = (first, end)
+        if level.has_levelling(scene, whole_edit=shown in ("EDIT", "SCENE"), limit=limit):
             return True
         cls.poll_message_set(NOTHING_TO_REMOVE)
         return False
@@ -492,8 +496,9 @@ class BFACW_OT_level_remove(Operator):
         if not done:
             self.report({'INFO'}, "None of these strips has Level Voice's keys on it")
             return {'CANCELLED'}
-        self.report({'INFO'}, "Took the levelling off {:s}; the volume is back as it was".format(
-            "“{:s}”".format(done[0]) if len(done) == 1 else "{:d} sound strips".format(len(done))))
+        whole = " the whole of" if self.scope == _scope.SCENE else ""        # the curve of a strip goes whole, not only inside the range
+        self.report({'INFO'}, "Took the levelling off{:s} {:s}; the volume is back as it was".format(
+            whole, "“{:s}”".format(done[0]) if len(done) == 1 else "{:d} sound strips".format(len(done))))
         return {'FINISHED'}
 
 

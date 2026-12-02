@@ -79,6 +79,7 @@ import math
 import os
 import sys
 import tempfile
+import time
 from typing import Any, Callable
 
 import bpy  # pylint: disable=import-error
@@ -92,7 +93,6 @@ from . import cut_plan, icons, scope as _scope, silences
 from . import marker_entries
 from . import panel_places as places
 from .scene import poll as _sequencer_poll, sequencer_scene
-from .settings_memory import Memory
 from .spec import OperatorSpec, Param, Place, agent_line
 from ..wand_progress import WandProgress, about_text as _estimate_text, video_panel_lines
 
@@ -250,14 +250,6 @@ def _listen(every: list, chosen: list) -> list:
                         silences.is_partner(facts[other.name], facts[strip.name]):
                     sounds.append(other)
     return sorted(sounds, key=_left)
-
-
-def _gather(context: Any) -> tuple[list, list[str]]:
-    """The selected sound strips to listen to (with the sounds of the selected pictures), and notes."""
-    editor = _scene(context).sequence_editor
-    strips, _channels = _level(editor)
-    every = list(strips)
-    return _listen(every, [s for s in every if s.select]), []
 
 
 def fits_range(strip: Any) -> bool:
@@ -1104,14 +1096,20 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
             "Nothing is quiet enough to {:s} (below {:.0f} dB for {:.2f} s or more{:s}): try a higher threshold "
             "or a shorter minimum silence".format("speed up" if fast else "remove", settings[0], settings[1],
                                                   ", in every sound at once" if len(sounds) > 1 else "") + tail))
+    end0 = _range_end(scene) if limit is not None else 0
     if fast:
         sped = _sped(scene, cuts, speed, update_end)
+        if limit is not None and sped.get("status") == "ok":
+            moved = _follow_range(scene, end0, int(round(sped.get("seconds_removed", 0.0) * _fps(scene))))
+            if moved:
+                sped["message"] = sped.get("message", "") + moved
         if tail and sped.get("message"):
             sped["message"] += tail
         return dict(base, **sped)
     out = apply_cuts(scene, cuts, ripple, update_end, "Remove Silences")
     if out["status"] != "ok":
         return dict(base, **out)
+    range_moved = _follow_range(scene, end0, out["frames_removed"]) if limit is not None and ripple else ""
     seconds = out["seconds_removed"]
     message = "Removed {:d} silence{:s} ({:s}) from the edit{:s}{:s}".format(
         out["cuts"], "" if out["cuts"] == 1 else "s", silences.format_duration(seconds),
@@ -1122,7 +1120,28 @@ def remove_silences(scene: Any, settings: tuple, names: list[str] | None = None,
         message += "; {:d} caption{:s} too short to read went".format(len(dropped), "" if len(dropped) == 1 else "s")
     if out["scene_end_changed"]:
         message += "; the scene now ends at frame {:d}".format(scene.frame_end)
-    return dict(base, **dict(out, message=message + tail))
+    return dict(base, **dict(out, message=message + range_moved + tail))
+
+
+def _range_end(scene: Any) -> int:
+    """The last frame of the scene range in use: the preview range's while that is on, else the scene's."""
+    return int(scene.frame_preview_end if getattr(scene, "use_preview_range", False) else scene.frame_end)
+
+
+def _follow_range(scene: Any, end_before: int, removed: int) -> str:
+    """After a run limited to the scene range closed the gaps inside it, the range ends *removed* frames sooner: what is
+    inside it afterwards is what was inside before, not the material that moved up from behind it.  Left alone when the
+    run itself already moved the end (a range that ended where the edit did).  Returns the sentence for the report."""
+    if removed <= 0 or _range_end(scene) != end_before:
+        return ""
+    preview = bool(getattr(scene, "use_preview_range", False))
+    start = int(scene.frame_preview_start if preview else scene.frame_start)
+    new_end = max(start, end_before - int(removed))
+    if preview:
+        scene.frame_preview_end = new_end
+    else:
+        scene.frame_end = new_end
+    return "; the {:s}range now ends at frame {:d}".format("preview " if preview else "scene ", new_end)
 
 
 def apply_cuts(scene: Any, cuts: list[tuple], ripple: bool = True, update_end: bool = True,
@@ -1529,7 +1548,6 @@ def _speed_on_load(*_args: Any) -> None:
     """A file is loading: a Speed Up that was about to start must not start in the next file, and its line ends."""
     _SPEED_PENDING.update(on=False, token=None)
     _SPEED_PROGRESS.reset()
-    forget_range_memory()
 
 
 def speed_up_estimate(pieces: int, strips: int) -> float:
@@ -1551,14 +1569,6 @@ def _members_and_strips(scene: Any) -> tuple[int, int]:
     editor = scene.sequence_editor
     every = list(_level(editor)[0]) if editor is not None else []
     return sum(1 for s in every if s.type in ("MOVIE", "SOUND")), len(every)
-
-
-_RANGE_MEMORY = Memory("bfacw_silences_range")      # Scene Frame Range, once chosen, is the next dialog's (the scene's property)
-
-
-def forget_range_memory(*_args: Any) -> None:
-    """A file was loaded: the session copy belongs to the scenes of the file before."""
-    _RANGE_MEMORY.forget_session()
 
 
 def _range_pick(context: Any, scope: str) -> tuple[list, tuple[int, int] | None]:
@@ -1639,6 +1649,9 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     min_keep: _prop("min_keep", FloatProperty, min=0.0, max=10.0, precision=2)  # type: ignore[valid-type]
     ripple: _prop("ripple", BoolProperty)  # type: ignore[valid-type]
     update_scene_end: _prop("update_scene_end", BoolProperty)  # type: ignore[valid-type]
+    read_done: BoolProperty(  # type: ignore[valid-type]
+        name="Read Done", default=False, options={"SKIP_SAVE", "HIDDEN"},
+        description="The sound was read (the reader opens this dialog when it is done): open the dialog without reading again")
     from_dialog: BoolProperty(  # type: ignore[valid-type]
         name="From Dialog", default=False, options={"SKIP_SAVE", "HIDDEN"},
         description="Started from the dialog by the user (a script, the redo panel and the agent run in one go)")
@@ -1684,14 +1697,23 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
     def invoke(self, context, _event):
         scene = _scene(context)
         every = list(_level(scene.sequence_editor)[0])
-        if not self._given("scope"):          # the default follows the selection; Scene Frame Range is remembered
+        if not self._given("scope"):          # the default follows the selection; the Range is chosen per run
             _PREVIEW["quiet"] = True
             try:
-                self.scope = _scope.remembered(_RANGE_MEMORY.recall(scene)) or _scope.default(every, fits_range)
+                self.scope = _scope.default(every, fits_range)
                 if not range_sounds(scene, self.scope)[0]:
                     self.scope = _scope.EDIT
             finally:
                 _PREVIEW["quiet"] = False
+        sounds, limit = _range_pick(context, self.scope)
+        if (sounds and not self.read_done and getattr(context, "window", None) is not None and not _READING["on"]
+                and _unread_seconds(_scene(context), sounds, limit) > 0):
+            try:      # a long sound is read a piece at a time with a status line and Esc, then this dialog opens (as Level Voice does)
+                started = "RUNNING_MODAL" in bpy.ops.coworker.sequencer_silences_read("INVOKE_DEFAULT", scope=self.scope)
+            except RuntimeError:
+                started = False
+            if started:
+                return {"CANCELLED"}
         if self._prepare(context) is None:
             return {"CANCELLED"}
         self.from_dialog = True              # the user is at the dialog: Speed Up may announce itself before it holds the window
@@ -1811,7 +1833,6 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
             self.report({"WARNING"}, text)
         status = out["status"]
         if status == "ok":
-            _RANGE_MEMORY.remember(_scene(context), _scope.with_range({}, getattr(self, "scope", None)))
             self.report({"INFO"}, out["message"])
             return {"FINISHED"}
         if status == "nothing":
@@ -1819,6 +1840,79 @@ class COWORKER_OT_sequencer_remove_silences(Operator):  # type: ignore[misc]
             return {"CANCELLED"}
         self.report({"ERROR"}, out["message"])
         return {"FINISHED"} if out.get("changed") else {"CANCELLED"}
+
+
+_READING = {"on": False}
+_READ_SLICE_S = 0.1          # how long the reader works between two redraws
+
+
+class COWORKER_OT_sequencer_silences_read(Operator):  # type: ignore[misc]
+    """Read the sound for Remove Silences a piece at a time (Esc stops), then open its dialog"""
+
+    bl_idname = "coworker.sequencer_silences_read"
+    bl_label = "Remove Silences"
+    bl_description = agent_line(__doc__)
+    bl_options = {"INTERNAL"}
+
+    scope: EnumProperty(  # type: ignore[valid-type]
+        name="Range", items=_scope.items(_safe_icon), default=_scope.SELECTED, options={"SKIP_SAVE"})
+
+    _timer = None
+    _steps = None
+
+    def invoke(self, context, _event):
+        if _READING["on"]:
+            self.report({"WARNING"}, "Remove Silences is already reading a sound (Esc stops it)")
+            return {"CANCELLED"}
+        sounds, limit = _range_pick(context, self.scope)
+        if not sounds or getattr(context, "window", None) is None:
+            return {"CANCELLED"}
+        _READING["on"] = True
+        self._steps = _warm_steps(_scene(context), sounds, False, limit)
+        wm = context.window_manager
+        wm.progress_begin(0, 1000)
+        self._timer = wm.event_timer_add(0.02, window=context.window)
+        wm.modal_handler_add(self)
+        _status(context, "Remove Silences: reading the sound (Esc stops)")
+        return {"RUNNING_MODAL"}
+
+    def _end(self, context):
+        wm = context.window_manager
+        if self._timer is not None:
+            wm.event_timer_remove(self._timer)
+            self._timer = None
+        wm.progress_end()
+        _status(context, None)
+        self._steps = None
+        _READING["on"] = False
+
+    def modal(self, context, event):
+        if event.type == "ESC":
+            self._end(context)
+            self.report({"INFO"}, "Remove Silences stopped: nothing was changed")
+            return {"CANCELLED"}
+        if event.type != "TIMER":
+            return {"PASS_THROUGH"}
+        started = time.monotonic()
+        while time.monotonic() - started < _READ_SLICE_S:
+            try:
+                done, total, name, number, count = next(self._steps)
+            except StopIteration:
+                self._end(context)
+                try:
+                    bpy.ops.coworker.sequencer_remove_silences("INVOKE_DEFAULT", scope=self.scope, read_done=True)
+                except RuntimeError as ex:
+                    self.report({"ERROR"}, "Remove Silences could not open its dialog: {!s}".format(ex))
+                    return {"CANCELLED"}
+                return {"FINISHED"}
+            share = min(1.0, done / total)
+            context.window_manager.progress_update(int(1000 * share))
+            _status(context, "Remove Silences: reading “{:s}” ({:d}/{:d}), {:d}% (Esc stops)".format(
+                name, number, count, int(100 * share)))
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        self._end(context)
 
 
 # -- the agent tool (#539) -----------------------------------------------------------
@@ -2145,7 +2239,7 @@ def register() -> None:
     handlers = getattr(getattr(getattr(bpy, "app", None), "handlers", None), "load_pre", None)
     if handlers is not None and _speed_on_load not in handlers:
         handlers.append(_speed_on_load)
-    classes = [COWORKER_OT_sequencer_remove_silences, COWORKER_PT_sequencer_sidebar]
+    classes = [COWORKER_OT_sequencer_remove_silences, COWORKER_OT_sequencer_silences_read, COWORKER_PT_sequencer_sidebar]
     if _has_toolshelf_tabs():               # Bforartists only: Blender refuses a TOOLS category
         classes.append(COWORKER_PT_sequencer_toolshelf)
     for cls in classes:

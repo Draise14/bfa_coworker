@@ -68,7 +68,7 @@ class TestWords(unittest.TestCase):
 
     def test_every_tool_uses_them(self):
         self.assertEqual(sys.modules[W._PKG + ".wand.scope"].ITEMS, SC.ITEMS)
-        for name in ("level_voice_ops.py", "captions_ops.py", "transcript_edit_ops.py", "wand/sequencer.py"):
+        for name in ("level_voice_ops.py", "captions_ops.py", "wand/sequencer.py"):
             text = (_ROOT / "addon" / "bfa_coworker" / name).read_text(encoding="utf-8")
             self.assertIn("_scope.items(", text.replace("tuple(_scope.items(", "_scope.items("), name)
         # Level Voice's dialog keeps its names: stored files and callers say SELECTED and EDIT
@@ -176,21 +176,21 @@ class TestLine(unittest.TestCase):
 
     def test_selected(self):
         strips = [_strip("a", 1, 301), _strip("b", 301, 901)]
-        self.assertEqual(SC.covers_line("SELECTED", strips, None, 30.0), "Selected Strips: 2 strips, 0:30 long")
+        self.assertEqual(SC.covers_line("SELECTED", strips, None, 30.0), "Selected Strips: 2 clips, 0:30 long")
 
     def test_a_movie_and_its_sound_are_one_stretch_of_the_edit(self):
         strips = [_strip("m", 1, 901, kind="MOVIE"), _strip("m audio", 1, 901)]
-        self.assertEqual(SC.covers_line("SELECTED", strips, None, 30.0), "Selected Strips: 2 strips, 0:30 long")
+        self.assertEqual(SC.covers_line("SELECTED", strips, None, 30.0, count=1), "Selected Strips: 1 clip, 0:30 long")
         strips = [_strip("a", 1, 301), _strip("b", 201, 601), _strip("c", 1000, 1100)]
-        self.assertEqual(SC.covers_line("EDIT", strips, None, 30.0), "Whole Edit: 3 strips, 0:23 long")
+        self.assertEqual(SC.covers_line("EDIT", strips, None, 30.0), "Whole Edit: 3 clips, 0:23 long")
 
     def test_whole_edit_and_one_strip(self):
-        self.assertEqual(SC.covers_line("EDIT", [_strip("a", 1, 301)], None, 30.0), "Whole Edit: 1 strip, 0:10 long")
+        self.assertEqual(SC.covers_line("EDIT", [_strip("a", 1, 301)], None, 30.0), "Whole Edit: 1 clip, 0:10 long")
 
     def test_scene_frame_range_says_the_frames_and_the_time(self):
         strips = [_strip("a", 1, 3000)]
         line = SC.covers_line("SCENE", strips, (300, 1351), 30.0)
-        self.assertEqual(line, "Scene Frame Range 0:10 to 0:45 (frames 300 to 1,350): 1 strip, 0:35 long")
+        self.assertEqual(line, "Scene Frame Range 0:10 to 0:45 (frames 300 to 1,350): 1 clip, 0:35 long")
 
     def test_the_preview_range_is_named(self):
         line = SC.covers_line("SCENE", [_strip("a", 1, 3000)], (300, 1351), 30.0, preview=True)
@@ -199,35 +199,34 @@ class TestLine(unittest.TestCase):
     def test_a_strip_is_counted_only_inside_the_range(self):
         strips = [_strip("a", 1, 301), _strip("b", 301, 601)]
         line = SC.covers_line("SCENE", strips, (251, 351), 30.0)
-        self.assertTrue(line.endswith(": 2 strips, 0:03 long"), line)          # 50 + 50 frames
+        self.assertTrue(line.endswith(": 2 clips, 0:03 long"), line)          # 50 + 50 frames
 
     def test_nothing(self):
-        self.assertEqual(SC.covers_line("SELECTED", [], None, 30.0), "Selected Strips: no strip to work on")
+        self.assertEqual(SC.covers_line("SELECTED", [], None, 30.0), "Selected Strips: no clip to work on")
 
 
 class TestWrap(unittest.TestCase):
 
     def test_a_short_line_stays_whole(self):
-        self.assertEqual(SC.wrap("Whole Edit: 14 strips, 2:13 long", 46), ["Whole Edit: 14 strips, 2:13 long"])
+        self.assertEqual(SC.wrap("Whole Edit: 14 clips, 2:13 long", 46), ["Whole Edit: 14 clips, 2:13 long"])
 
     def test_a_long_line_is_cut_where_the_words_are(self):
-        line = "Scene Frame Range 1:00 to 2:00 (frames 1,801 to 3,600): 26 strips, 1:00 long"
+        line = "Scene Frame Range 1:00 to 2:00 (frames 1,801 to 3,600): 26 clips, 1:00 long"
         rows = SC.wrap(line, 46)
-        self.assertEqual(rows, ["Scene Frame Range 1:00 to 2:00", "(frames 1,801 to 3,600): 26 strips, 1:00 long"])
+        self.assertEqual(rows, ["Scene Frame Range 1:00 to 2:00", "(frames 1,801 to 3,600): 26 clips, 1:00 long"])
         self.assertTrue(all(len(r) <= 46 for r in rows))
-        self.assertEqual(SC.wrap(line, 56), ["Scene Frame Range 1:00 to 2:00 (frames 1,801 to 3,600):", "26 strips, 1:00 long"])
+        self.assertEqual(SC.wrap(line, 56), ["Scene Frame Range 1:00 to 2:00 (frames 1,801 to 3,600):", "26 clips, 1:00 long"])
 
 
-class TestRemembered(unittest.TestCase):
+class TestMessages(unittest.TestCase):
 
-    def test_only_scene_frame_range_is_kept(self):
-        self.assertEqual(SC.with_range({"a": 1}, "SCENE"), {"a": 1, "range": "SCENE"})
-        self.assertEqual(SC.with_range({"a": 1}, "SELECTED"), {"a": 1})
-        self.assertEqual(SC.with_range({"a": 1, "range": "SCENE"}, "EDIT"), {"a": 1})
-        self.assertEqual(SC.remembered({"range": "SCENE"}), "SCENE")
-        self.assertIsNone(SC.remembered({}))
-        self.assertIsNone(SC.remembered({"range": "EDIT"}))
-        self.assertIsNone(SC.remembered(None))
+    def test_nothing_selected_says_so(self):
+        self.assertEqual(SC.nothing_message("SELECTED", "sound strip", "level"),
+                         "Nothing is selected: select a sound strip, or choose Whole Edit")
+
+    def test_the_other_two(self):
+        self.assertEqual(SC.nothing_message("SCENE", "sound strip", "level"), "No sound strip plays inside the scene's frame range")
+        self.assertEqual(SC.nothing_message("EDIT", "sound strip", "level"), "The edit has no sound strip to level")
 
 
 # -- Level Voice -------------------------------------------------------------------------------------------
@@ -354,7 +353,7 @@ class TestLevelPrepareInsideARange(unittest.TestCase):
                 "t0": 33.3, "t1": 43.3, "offset": 0.0, "content_start": 1.0, "fps": 30.0, "left": 1000, "right": 1300,
                 "free": (1, 3001), "gaps": [], "mix_db": 0.0}
         with mock.patch.object(LV.seq, "_analyse", return_value=([info], [], [])) as analyse:
-            prepared = LV.prepare(scene, [strip], None, False, sentences=[], limit=(1000, 1300))
+            prepared = LV.prepare(scene, [strip], None, False, sentences=[], limit=(1000, 1300), media_key=lambda s: "")
         self.assertEqual(analyse.call_args.kwargs["limit"], (1000, 1300))
         item = prepared.items[0]
         self.assertEqual((item["edges"], item["span"]), ((True, True), (1000, 1300)))
@@ -366,7 +365,7 @@ class TestLevelPrepareInsideARange(unittest.TestCase):
                 "t0": 0.0, "t1": 1.0, "offset": 0.0, "content_start": 1.0, "fps": 30.0, "left": 1, "right": 3001,
                 "gaps": [], "mix_db": 0.0}
         with mock.patch.object(LV.seq, "_analyse", return_value=([info], [], [])) as analyse:
-            prepared = LV.prepare(scene, [strip], None, False, sentences=[])
+            prepared = LV.prepare(scene, [strip], None, False, sentences=[], media_key=lambda s: "")
         self.assertNotIn("limit", analyse.call_args.kwargs)
         self.assertEqual(prepared.items[0]["edges"], (False, False))
 
@@ -465,7 +464,8 @@ class TestRemoveSilencesInsideARange(unittest.TestCase):
         with mock.patch.object(SEQ, "_analyse", side_effect=analyse), \
                 mock.patch.object(SEQ, "_common", return_value=([(100, 200), (1000, 1100), (1900, 2000)], [])), \
                 mock.patch.object(SEQ, "apply_cuts", return_value={"status": "ok", "cuts": 1, "seconds_removed": 3.0,
-                                                                   "scene_end_changed": False, "captions_dropped": []}) as cuts:
+                                                                   "frames_removed": 100, "scene_end_changed": False,
+                                                                   "captions_dropped": []}) as cuts:
             out = SEQ.remove_silences(self.scene, (-40.0, 0.4, 0.15, 0.1), None, scope="SCENE")
         self.assertEqual(seen["limit"], (901, 1801))
         self.assertEqual(cuts.call_args.args[1], [(1000, 1100)])             # only the cut inside the frames
@@ -526,15 +526,11 @@ class TestRemoveSilencesInsideARange(unittest.TestCase):
 class TestSequencerDialog(unittest.TestCase):
 
     def test_the_operator_polls_without_a_selection(self):
-        text = (_ROOT / "addon" / "bfa_coworker" / "wand" / "sequencer.py").read_text(encoding="utf-8")
-        poll = text[text.index("class COWORKER_OT_sequencer_remove_silences"):]
-        poll = poll[poll.index("def poll"):poll.index("def _settings")]
-        self.assertNotIn("select", poll)
-
-    def test_the_range_is_not_remembered_across_selection_changes(self):
-        text = (_ROOT / "addon" / "bfa_coworker" / "wand" / "sequencer.py").read_text(encoding="utf-8")
-        self.assertIn('options={"SKIP_SAVE"}, update=_range_changed', text)
-        self.assertIn("_scope.remembered(_RANGE_MEMORY.recall(scene))", text)
+        scene = _scene()
+        scene.sequence_editor = _editor([_strip("a", 1, 100, select=False)])
+        cls = types.SimpleNamespace(poll_message_set=lambda m: None)
+        with mock.patch.object(SEQ, "_sequencer_poll", return_value=True):
+            self.assertTrue(SEQ.COWORKER_OT_sequencer_remove_silences.poll.__func__(cls, types.SimpleNamespace(scene=scene)))
 
 
 class TestLevelVoiceOps(unittest.TestCase):
@@ -570,23 +566,21 @@ class TestLevelVoiceOps(unittest.TestCase):
             self.assertEqual(self.OPS._limit(ctx, "SCENE"), (100, 200))
             line = self.OPS._line(ctx, "SCENE", self.OPS._sounds(ctx, "SCENE"))
         self.assertTrue(line.startswith("Scene Frame Range"), line)
-        self.assertIn("1 strip", line)
+        self.assertIn("1 clip", line)
 
-    def test_scene_frame_range_is_remembered_and_the_other_two_are_not(self):
-        op = types.SimpleNamespace(scope="SCENE", target="PODCAST", strength=100.0, max_change=12.0, raise_whole=True,
-                                   headroom="STANDARD")
-        self.assertEqual(self.OPS._values_of(op)["range"], "SCENE")
-        for scope in ("SELECTED", "EDIT"):
-            op.scope = scope
+    def test_the_range_is_not_among_the_remembered_values(self):
+        for scope in ("SCENE", "SELECTED", "EDIT"):
+            op = types.SimpleNamespace(scope=scope, target="PODCAST", strength=100.0, max_change=12.0, raise_whole=True,
+                                       headroom="STANDARD")
             self.assertNotIn("range", self.OPS._values_of(op))
 
     def test_the_dialog_shows_the_range_and_the_line(self):
         L = self.O.Layout()
         op = self.O.Op()
-        self.OPS._STATE.update(prepared=None, pending=0.0, line="Selected Strips: 2 strips, 0:30 long")
+        self.OPS._STATE.update(prepared=None, pending=0.0, line="Selected Strips: 2 clips, 0:30 long")
         self.OPS._draw_dialog(L, op)
         labels = [c[2].get("text") for c in L.named("label")]
-        self.assertIn("Selected Strips: 2 strips, 0:30 long", labels)
+        self.assertIn("Selected Strips: 2 clips, 0:30 long", labels)
         self.assertTrue(any(str(t).startswith("Range") for t in labels))
 
 
@@ -609,18 +603,18 @@ class TestToolArguments(unittest.TestCase):
         self.assertEqual(bad["status"], "error")
 
     def test_every_tool_lists_the_argument_the_same_way(self):
-        line = "scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before."
-        for name in ("add_captions", "level_voice", "remove_silences", "get_transcript_text"):
+        line = "scope: selected | scene_range | whole_edit (left out: the named or selected strips)."
+        for name in ("add_captions", "level_voice", "remove_silences"):
             text = (_TOOLS / (name + ".py")).read_text(encoding="utf-8")
             self.assertIn(line, text, name)
             self.assertIn("scope: str = \"\"", text, name)
             tool = (_TOOLS / (name + "_toolcode.py")).read_text(encoding="utf-8")
             self.assertIn("scope: str = \"\"", tool, name)
-        apply_text = (_TOOLS / "apply_transcript_edit.py").read_text(encoding="utf-8")
-        self.assertIn("scope: The one get_transcript_text was read with.", apply_text)
+        for name in ("get_transcript_text", "apply_transcript_edit"):          # Edit Transcript has no Range in this PR
+            self.assertNotIn("scope", (_TOOLS / (name + ".py")).read_text(encoding="utf-8"), name)
 
     def test_the_toolcodes_hand_the_argument_on(self):
-        for name in ("add_captions", "level_voice", "remove_silences", "get_transcript_text", "apply_transcript_edit"):
+        for name in ("add_captions", "level_voice", "remove_silences"):
             tool = (_TOOLS / (name + "_toolcode.py")).read_text(encoding="utf-8")
             self.assertIn("params.scope", tool, name)
 
@@ -679,59 +673,11 @@ class TestAutoCaptionsRange(unittest.TestCase):
             CAPS._file_need(self.scene, "x.mp4", [self.a])
         self.assertEqual(seen, [(1000, 2000), None])
 
-    def test_the_captions_are_made_only_inside_the_range(self):
-        text = (_ROOT / "addon" / "bfa_coworker" / "captions_ops.py").read_text(encoding="utf-8")
-        self.assertIn("frame_range=span, **self._look(scene, sources)", text)
-        self.assertIn('"frame_range": span', text)
-        self.assertIn('frame_range=p.get("frame_range")', text)
-
     def test_the_tool_checks_the_argument(self):
         with mock.patch.object(CAPS, "seq_scene", return_value=self.scene):
             out = CAPS.tool_add_captions(scope="sideways")
         self.assertEqual(out["status"], "error")
         self.assertIn("whole_edit", out["message"])
-
-
-# -- Edit Transcript ----------------------------------------------------------------------------------------
-
-def _load_transcript_ops():
-    sys.modules.pop(W._PKG + ".transcript_edit_ops", None)
-    return None
-
-
-class TestEditTranscriptRange(unittest.TestCase):
-
-    def setUp(self):
-        self.TE = W._import("transcript_edit")
-        self.words = [{"text": "w%d" % i, "start": float(i), "end": float(i) + 0.5} for i in range(20)]
-
-    def _module(self):
-        try:
-            import test_transcript_edit_ops as TO
-            return TO._load(TO._fake_bpy())
-        except Exception:  # pylint: disable=broad-exception-caught
-            return None
-
-    def test_the_view_keeps_only_the_words_inside_the_windows(self):
-        mod = self._module()
-        if mod is None:
-            self.skipTest("transcript_edit_ops does not load with the stand-in bpy")
-        occ = [{"i": i, "frame": i * 30, "piece": "p"} for i in range(20)]
-        state = {"windows": json.dumps([[5.0, 9.0], [15.0, 16.0]])}
-        got = mod._in_windows(state, self.words, occ, 30.0)
-        self.assertEqual([o["i"] for o in got], [5, 6, 7, 8, 15])
-        self.assertEqual(mod._in_windows({}, self.words, occ, 30.0), occ)
-
-
-class TestSourcesOfTheTranscript(unittest.TestCase):
-
-    def test_text_checks(self):
-        text = (_ROOT / "addon" / "bfa_coworker" / "transcript_edit_ops.py").read_text(encoding="utf-8")
-        self.assertIn("scope: Any = None", text)
-        self.assertIn("open_transcript(scene, strip, self.transcript_path, self.scope)", text)
-        self.assertIn('default=_scope.EDIT, options={\'SKIP_SAVE\'}', text)
-        self.assertRegex(text, r"def tool_get_transcript_text\(strip: str \| None = None, scope: Any = None\)")
-        self.assertIn("_RANGE_MEMORY.remember(scene, _scope.with_range({}, self.scope))", text)
 
 
 if __name__ == "__main__":

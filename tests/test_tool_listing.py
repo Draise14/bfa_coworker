@@ -88,7 +88,7 @@ EXPECTED_TOOLS = [
 "            word_easing: The same for each word's motion (word_animation POP, SCALE, RISE, FADE_IN).\n"
 "            speed: How long the ways in and out take: FAST, NORMAL (the default) or SLOW; never more\n"
 "                than a third of a caption in, a quarter out.\n"
-"            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
 "\n"
 "        Returns:\n"
 "            ``lines_created``, ``channel``, ``first_frame`` / ``last_frame``, the style,\n"
@@ -383,7 +383,6 @@ EXPECTED_TOOLS = [
 "                check as ``version``, line by line).\n"
 "            confirm_large_cut: An edit that cuts more than half of the words or the time is\n"
 "                ``refused`` (``needs_confirm``) unless this is true: only after the user agreed.\n"
-"            scope: The one get_transcript_text was read with.\n"
 "\n"
 "        Returns:\n"
 "            ``status`` (ok / nothing / refused / error), ``message``, ``cut_words``,\n"
@@ -470,11 +469,6 @@ EXPECTED_TOOLS = [
                     "default": False,
                     "title": "Confirm Large Cut",
                     "type": "boolean"
-                },
-                "scope": {
-                    "default": "",
-                    "title": "Scope",
-                    "type": "string"
                 }
             },
             "title": "apply_transcript_editArguments",
@@ -1680,7 +1674,6 @@ EXPECTED_TOOLS = [
 "        Args:\n"
 "            strip: The sound or movie strip (none: the active strip, or the only clip\n"
 "                with a transcript).\n"
-"            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.\n"
 "\n"
 "        Returns:\n"
 "            ``lines`` ([{line, time, frame, text}]), ``text`` (the whole text, each line\n"
@@ -1700,11 +1693,6 @@ EXPECTED_TOOLS = [
                     ],
                     "default": None,
                     "title": "Strip"
-                },
-                "scope": {
-                    "default": "",
-                    "title": "Scope",
-                    "type": "string"
                 }
             },
             "title": "get_transcript_textArguments",
@@ -2038,7 +2026,7 @@ EXPECTED_TOOLS = [
 "            raise_to_target: False: no whole-strip gain, only the sentences evened out.\n"
 "            action: ``\"level\"`` or ``\"remove\"``.\n"
 "            headroom_db: No sound is raised past this far under full scale (0.5..12; 3 or 6 for more room).\n"
-"            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
         "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``preview``, ``levelled``, ``keys``, ``overall_gain_db``,\n"
@@ -2932,7 +2920,7 @@ EXPECTED_TOOLS = [
 "                (and the preview range).\n"
 "            mode: ``\"cut\"`` (default: the quiet parts go) or ``\"speed_up\"`` (they play faster; the gaps always close).\n"
 "            speed: With ``speed_up``: 2, 4 or 8 times as fast.\n"
-"            scope: ``selected``, ``scene_range`` (the scene's frame range, or the preview range) or ``whole_edit``. None: as before.\n"
+"            scope: selected | scene_range | whole_edit (left out: the named or selected strips).\n"
 "\n"
 "        Returns:\n"
 "            ``status`` (ok / refused / error), ``message``, ``cuts``, ``seconds_removed``,\n"

@@ -620,7 +620,8 @@ def _caption_job(job: dict[str, Any], results: list) -> str:
     try:
         result = add_captions(scene, sources, p.get("style", "CLEAN"), p.get("language"), "",
                               int(p.get("max_chars", 0) or 0), int(p.get("max_lines", 0) or 0),
-                              bool(p.get("replace_edited", False)), frame_range=p.get("frame_range"), **_look_params(p))
+                              bool(p.get("replace_edited", False)), frame_range=p.get("frame_range"),
+                              keep_straddling=p.get("frame_range") is not None, **_look_params(p))
     except CaptionsError as ex:
         # #693: a transcription that failed is what went wrong; "hasn't been transcribed yet: ask Coworker to
         # transcribe it" is only its consequence (and wrong advice), so the cause comes first and alone.
@@ -1501,7 +1502,7 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
            animation: str = cap.ANIM_STYLE, lanes: dict[str, dict] | None = None,
            font: Any = None, animate: Any = None, line_animation: Any = None,
            word_animation: Any = None, line_easing: Any = None, word_easing: Any = None,
-           speed: Any = None) -> dict[str, Any]:
+           speed: Any = None, keep_edges: tuple[int, int] | None = None) -> dict[str, Any]:
     """Text strips for framed captions: one per caption (and the word strips), on the
     *Captions* channel above *above*; the earlier captions of the same sources go.
 
@@ -1529,11 +1530,19 @@ def _place(scene: Any, groups: list[tuple[str, list[dict]]], style: dict, chars:
     doomed_lines, kept = cap.replace_plan(
         [{"name": s.name, "key": (tag_of(s) or {}).get("source"), "left": _left(s), "right": _right(s),
           "edited": _edited(s)} for s in old], targets, present, replace_edited)
-    kept_spans = [(_left(s), _right(s)) for s in old if s.name in kept]
+    held: set[str] = set()
+    if keep_edges is not None:
+        # #750: a caption that straddles an edge of the Scene Frame Range stays as it is, whole, and no new caption is
+        # put over its frames; the ones wholly inside the range are replaced as usual
+        lo, hi = keep_edges
+        held = {s.name for s in old if s.name in doomed_lines and _left(s) < hi and _right(s) > lo
+                and (_left(s) < lo or _right(s) > hi)}
+        doomed_lines = doomed_lines - held
+    kept_spans = [(_left(s), _right(s)) for s in old if s.name in kept or s.name in held]
     if lanes is not None:       # a channel per speaker (#542): a speaker's edited caption only holds their own place
         kept_by: dict[str, list[tuple[float, float]]] = {}
         for s in old:
-            if s.name in kept:
+            if s.name in kept or s.name in held:
                 kept_by.setdefault((tag_of(s) or {}).get("source"), []).append((_left(s), _right(s)))
     framed_all = [c for _key, framed in groups for c in framed]
     under_kept = [c for key, framed in groups for c in framed
@@ -1723,7 +1732,7 @@ def add_captions(scene: Any, sources: list, style: str = "CLEAN", language: str 
                  speaker_labels: bool = False, choices: dict[str, Any] | None = None, animate: Any = None,
                  line_animation: Any = None, word_animation: Any = None, line_easing: Any = None,
                  word_easing: Any = None, speed: Any = None,
-                 frame_range: tuple[int, int] | None = None) -> dict[str, Any]:
+                 frame_range: tuple[int, int] | None = None, keep_straddling: bool = False) -> dict[str, Any]:
     """Caption *sources* (sound / movie strips) in *style*; the result for the artist / the tool.
 
     *frame_range* (#615): ``(first, end)`` timeline frames, end exclusive.  Only the speech inside them is
@@ -1865,7 +1874,8 @@ def add_captions(scene: Any, sources: list, style: str = "CLEAN", language: str 
                and outcome.get(it["name"]) in ("captioned", cap.SKIP_NO_SPEECH)]
     above = max(s.channel for s in _media_strips(sources))      # above every selected clip, kept or not
     result = _place(scene, groups, st, chars, lines, above, targets, replace_edited, animation, lanes, font,
-                    animate, line_animation, word_animation, *ease_args)
+                    animate, line_animation, word_animation, *ease_args,
+                    keep_edges=(int(frame_range[0]), int(frame_range[1])) if keep_straddling and frame_range else None)
     firsts = [next(it["name"] for it in items if it["key"] == k) for k, _f in groups]
     result.update(sources=firsts, language=next((x for x in langs if x), None), max_chars=chars, max_lines=lines,
                   strips_captioned=captioned, strips_skipped=skipped)
@@ -2709,10 +2719,9 @@ def tool_add_captions(strips: Any = None, style: str = "CLEAN", language: str | 
         if choice is not None:
             found, span, _chosen = range_sources(scene, choice, found if names else None)
             if not found:
-                raise CaptionsError("No sound or movie strip plays inside the scene's frame range." if span is not None
-                                    else "The edit has no sound or movie strip to caption.")
+                raise CaptionsError(_scope.nothing_message(choice, "sound or movie strip", "caption") + ".")
         result = add_captions(scene, found, key, lang, transcript_path or "", replace_edited=bool(replace_edited),
-                              frame_range=span,
+                              frame_range=span, keep_straddling=span is not None,
                               animation=anim, position=pos, margin=margin_frac, speakers=per_speaker,
                               speaker_settings=settings, speaker_labels=bool(speaker_labels), choices=choices,
                               animate=animate_k, line_animation=line_k, word_animation=word_k,
@@ -2976,14 +2985,9 @@ def _forget_session(*_args: Any) -> None:
     cm.MEMORY.forget_session()
 
 
-def _values(op: Any) -> dict[str, Any]:
-    """What a run remembers: the dialog's options, and Scene Frame Range when that was the Range chosen (#750)."""
-    return _scope.with_range(cm.values_of(op), getattr(op, "scope", None))
-
-
 def _remember(scene: Any, op: Any) -> None:
     """A run made captions: its options are the next dialog's."""
-    cm.MEMORY.remember(scene, _values(op))
+    cm.MEMORY.remember(scene, cm.values_of(op))
 
 
 def range_sources(scene: Any, scope: Any, named: list | None = None) -> tuple[list, tuple[int, int] | None, str]:
@@ -3014,7 +3018,11 @@ def _range_line(context: Any, scope: str) -> str:
     try:
         scene = seq_scene(context)
         sources, span, choice = range_sources(scene, scope)
-        return _scope.covers_line(choice, _media_strips(sources), span, _fps(scene), _scope.frame_range(scene)[2])
+        media = _media_strips(sources)
+        ed = scene.sequence_editor
+        items = [_strip_item(ed, s, p) for s, p in ((s, media_path(s)) for s in media) if p]
+        clips = len(media) - len(cap.plan_strips(items)[2])          # a movie heard through its sound is one clip
+        return _scope.covers_line(choice, media, span, _fps(scene), _scope.frame_range(scene)[2], count=clips)
     except (AttributeError, TypeError, ValueError):
         return ""
 
@@ -3147,17 +3155,15 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         _DIALOG.clear()                 # transcribed or set up since the last time: look again
         scene = seq_scene(context)
         every = list(_top(scene.sequence_editor))
-        if not _given(self, "scope"):   # the default follows the selection; Scene Frame Range is remembered (#750)
+        if not _given(self, "scope"):   # the default follows the selection; the Range is chosen per run (#750)
             _DIALOG["quiet"] = True
             try:
-                self.scope = (_scope.remembered(cm.MEMORY.recall(scene))
-                              or _scope.default(every, lambda s: s.type in {'SOUND', 'MOVIE'}))
+                self.scope = _scope.default(every, lambda s: s.type in {'SOUND', 'MOVIE'})
             finally:
                 _DIALOG.pop("quiet", None)
         picked = range_sources(scene, self.scope)[0]
         if not picked:
-            self.report({'WARNING'}, "No sound or movie strip plays inside the scene's frame range" if
-                        self.scope == _scope.SCENE else "The edit has no sound or movie strip to caption")
+            self.report({'WARNING'}, _scope.nothing_message(self.scope, "sound or movie strip", "caption"))
             return {'CANCELLED'}
         _recall_into(self, scene, picked)
         _fill_speakers(self, scene, picked)
@@ -3174,7 +3180,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         layout.prop(self, "reset_defaults", toggle=True)
         # Range: which part of the edit (the same choice in every video tool).
         box = layout.box()
-        box.label(text="Range: which clips and frames", icon=safe_icon("RESTRICT_SELECT_OFF"))
+        box.label(text="Range: which part of the edit", icon=safe_icon("RESTRICT_SELECT_OFF"))
         box.prop(self, "scope", expand=True)
         for n, text in enumerate(_scope.wrap(_range_line(context, getattr(self, "scope", None)) or " ", 50)):
             box.label(text=text, icon=safe_icon("INFO") if n == 0 else 'BLANK1')
@@ -3295,6 +3301,9 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         scene = seq_scene(context)
         sources, span, _choice = range_sources(scene, getattr(self, "scope", None))
         language = None if self.language == "auto" else self.language
+        if not sources and getattr(self, "scope", None):
+            self.report({'ERROR'}, _scope.nothing_message(self.scope, "sound or movie strip", "caption"))
+            return {'CANCELLED'}
         todo = [] if self.transcript_path else untranscribed(sources, language, scene, span)
         if todo:
             problem = transcription_problem(language)
@@ -3307,7 +3316,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
         try:
             result = add_captions(scene, sources, self.style, language,
                                   self.transcript_path, self.max_chars, _lines_value(self.lines), self.replace_edited,
-                                  frame_range=span, **self._look(scene, sources))
+                                  frame_range=span, keep_straddling=span is not None, **self._look(scene, sources))
         except CaptionsError as ex:
             self.report({'ERROR'}, str(ex))
             return {'CANCELLED'}
@@ -3377,7 +3386,7 @@ class BFACW_OT_auto_captions(Operator):  # type: ignore[misc]
             return {'CANCELLED'}
         params = dict({"style": self.style, "language": language, "max_chars": self.max_chars,
                        "max_lines": _lines_value(self.lines), "replace_edited": self.replace_edited,
-                       "remember": _values(self), "frame_range": span}, **look)     # kept on the job's scene when its captions are made
+                       "remember": cm.values_of(self), "frame_range": span}, **look)     # kept on the job's scene when its captions are made
         # options.is_repeat: the redo panel.  Not Operator.is_repeat(), which is true whenever the
         # last operator run was Auto Captions too.
         options = getattr(self, "options", None)

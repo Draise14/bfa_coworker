@@ -105,15 +105,19 @@ def recall(scene: Any) -> dict[str, Any]:
     return _MEMORY.recall(scene)
 
 
-def has_levelling(scene: Any, whole_edit: bool = False) -> bool:
+def has_levelling(scene: Any, whole_edit: bool = False, limit: tuple[int, int] | None = None) -> bool:
     """True when a selected sound strip (or the sound of a selected movie or picture) carries Level Voice's tag; with
     *whole_edit*, when any sound strip of the edit does.  Cheap (Remove Levelling's poll runs on every redraw): reads the
-    tag, not the curves, and looks for partners only among the tagged sounds."""
+    tag, not the curves, and looks for partners only among the tagged sounds.  *limit* (#750): only the strips that play
+    inside these frames ``(first, end)`` count (Scene Frame Range)."""
     editor = getattr(scene, "sequence_editor", None)
     if editor is None:
         return False
     strips, _channels = seq._level(editor)  # pylint: disable=protected-access
     tagged = [s for s in strips if s.type == "SOUND" and _tag(s) is not None]
+    if limit is not None:
+        from . import scope as _scope
+        tagged = _scope.overlapping(tagged, limit)
     if not tagged or whole_edit:
         return bool(tagged)
     if any(s.select for s in tagged):

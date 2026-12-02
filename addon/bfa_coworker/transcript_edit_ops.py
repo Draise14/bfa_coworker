@@ -50,15 +50,13 @@ import time
 from typing import Any
 
 import bpy  # pylint: disable=import-error
-from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty  # pylint: disable=import-error
+from bpy.props import BoolProperty, IntProperty, StringProperty  # pylint: disable=import-error
 from bpy.types import Operator, Panel  # pylint: disable=import-error
 
 from . import transcript_edit as te
 from .shared import icon as safe_icon
 from .strip_file import movie_filepath
 from .wand import scene as _seq_scene
-from .wand import scope as _scope
-from .wand.settings_memory import Memory
 from .wand.spec import agent_line
 
 CATEGORY = "Coworker"
@@ -70,8 +68,6 @@ CHECK_PAUSE_S = 0.4         # the panel's preview of the edit, this long after t
 _TICK_S = 0.25
 NOT_TRANSCRIBED = ("“{:s}” hasn't been transcribed yet: run Auto Captions on it (it transcribes first) or ask "
                    "Coworker to transcribe it, then Edit Transcript again")
-
-_RANGE_MEMORY = Memory("bfacw_transcript_range")     # Scene Frame Range, once chosen, is the next open's (#750)
 
 # Per text (by name): what the timer last saw and the preview of the pending edit.
 _SEEN: dict[str, dict[str, Any]] = {}
@@ -168,16 +164,15 @@ def _fallback_dir() -> str:
         return ""
 
 
-def find_transcript(media: str, strips: Any = None, windows: Any = None) -> str:
+def find_transcript(media: str, strips: Any = None) -> str:
     """The cached transcript file of the media file *media* ("" when it was never transcribed).  *strips*
-    (#739): the strips that play it, so of several transcripts the one that covers their parts is found; *windows*
-    (#750): the seconds of the file the Range choice asks for, instead of the strips' own."""
+    (#739): the strips that play it, so of several transcripts the one that covers their parts is found."""
     from . import transcripts
     try:
         key, _size = transcripts.media_key(media)
     except OSError:
         return ""
-    windows = [tuple(w) for w in windows] if windows else _windows_of(strips)
+    windows = _windows_of(strips)
     found = transcripts.find_cached_both(key, None, None, bpy.data.filepath or "", _fallback_dir(), windows or None)
     return str(found) if found else ""
 
@@ -199,77 +194,14 @@ def _windows_of(strips: Any) -> list[tuple[float, float]]:
     return out
 
 
-def range_windows(scene: Any, strip: Any, scope: Any) -> tuple[list[list[float]] | None, tuple[int, int] | None, list]:
-    """``(windows, span, strips)`` for the Range *scope* (:mod:`wand.scope`) of the clip *strip* plays: the seconds of
-    its file the document covers (``None``: every strip of the file, as the document always was), the frames limiting
-    them (Scene Frame Range) and the strips of the file the choice stands for.  Selected Strips: the selected strips of
-    the file (the strip itself when none is); Scene Frame Range: those, or all of them when none is selected, over the
-    scene's frames.  Raises :class:`_Problem` when nothing of the file plays inside the frames."""
-    from . import transcripts
-    choice = _scope.normal(scope)
-    pieces = source_strips(scene, _norm(strip_path(strip)))
-    if choice in (None, _scope.EDIT):
-        return None, None, pieces
-    picked = [p for p in pieces if p.select]
-    span = None
-    if choice == _scope.SELECTED:
-        pieces = picked or [strip]
-    else:
-        pieces = picked or pieces
-        first, end, _preview = _scope.frame_range(scene)
-        span = (first, end)
-    fps = _fps(scene)
-    windows: list[list[float]] = []
-    for p in pieces:
-        left, right = int(p.left_handle), int(p.right_handle)
-        if span is not None:
-            left, right = max(left, span[0]), min(right, span[1])
-        if right <= left:
-            continue
-        w = transcripts.strip_span(left, right, float(p.content_start),
-                                   float(getattr(p, "sound_offset", 0.0) or 0.0) if p.type == 'SOUND' else 0.0, fps)
-        if w is not None:
-            windows.append([float(w[0]), float(w[1])])
-    if not windows:
-        raise _Problem("No part of “{:s}” plays inside the scene's frame range".format(strip.name))
-    windows.sort()
-    merged = [windows[0]]
-    for a, b in windows[1:]:           # touching windows are one (a clip cut into many pieces gives a short list)
-        if a <= merged[-1][1] + 1e-6:
-            merged[-1][1] = max(merged[-1][1], b)
-        else:
-            merged.append([a, b])
-    windows = merged
-    return windows, span, _scope.overlapping(pieces, span)
-
-
-def _in_windows(state: dict, words: list, occ: list[dict[str, Any]], fps: float) -> list[dict[str, Any]]:
-    """The occurrences *occ* inside the seconds of the file the document covers (the Range choice, #750; none stored:
-    every one).  A word counts by its start, as a piece does (half a frame of slack: a frame is rounded onto its piece)."""
-    windows = _j(state, "windows", [])
-    if not windows:
-        return occ
-    slack = 0.5 / (fps or 24.0)
-    out = []
-    for o in occ:
-        start = te._start(words[o["i"]])  # pylint: disable=protected-access
-        if any(a - slack <= start < b - slack for a, b in windows):
-            out.append(o)
-    return out
-
-
-def covered_problem(scene: Any, strip: Any, path: str, windows: Any = None) -> str:
+def covered_problem(scene: Any, strip: Any, path: str) -> str:
     """"" when the transcript *path* has the words *strip* plays (the shared test, ``speech.strip_covered``), else the
-    sentence for "not transcribed yet" (#739).  *windows* (#750): the seconds of the file the Range choice asks for; the
-    transcript has to hold those instead of the strip's own part."""
-    from . import speech, transcripts
+    sentence for "not transcribed yet" (#739)."""
+    from . import speech
     try:
         doc = load_doc(path)
     except (OSError, ValueError):
         return NOT_TRANSCRIBED.format(strip.name)
-    if windows:
-        ok = transcripts.doc_spans(doc) is None or all(transcripts.covers(doc, a, b) for a, b in windows)
-        return "" if ok else NOT_TRANSCRIBED.format(strip.name)
     return "" if speech.strip_covered(scene, strip, doc) else NOT_TRANSCRIBED.format(strip.name)
 
 
@@ -390,7 +322,6 @@ def view_now(state: dict) -> dict[str, Any]:
             raise _Problem("Part of “{:s}” is on the timeline twice: {:s} needs each part of the clip once".format(
                 os.path.basename(state.get("path", "")), WHAT))
         seen.add(o["i"])
-    occ = _in_windows(state, words, occ, fps)
     view = te.render(occ, words, _j(state, "retext", {}), fps)
     return {"scene": scene, "words": words, "pieces": pieces, "strips": strips, "occ": occ, "view": view,
             "fps": fps, "rev": transcripts.revision(doc)}
@@ -477,22 +408,17 @@ def text_for(scene: Any, source: str) -> Any:
     return None
 
 
-def open_transcript(scene: Any, strip: Any, transcript_path: str = "", scope: Any = None) -> tuple[Any, str]:
+def open_transcript(scene: Any, strip: Any, transcript_path: str = "") -> tuple[Any, str]:
     """The transcript text of *strip* (made, or brought up to date with the timeline when it has
-    no edits pending); ``(text, note)``.  Raises :class:`_Problem`.
-
-    *scope* (#750): the Range choice (:mod:`wand.scope`) that says which strips of the clip's file the text covers:
-    Selected Strips, Scene Frame Range or Whole Edit (every strip of the file).  Left out: a text that exists keeps what
-    it covers, a new one covers every strip of the file (as it always did)."""
+    no edits pending); ``(text, note)``.  Raises :class:`_Problem`."""
     media = strip_path(strip)
     if not media:
         raise _Problem("“{:s}” isn't a sound or movie strip with a file".format(strip.name))
-    windows = range_windows(scene, strip, scope)[0] if _scope.normal(scope) else None
-    path = bpy.path.abspath(transcript_path) if transcript_path else find_transcript(media, [strip], windows)
+    path = bpy.path.abspath(transcript_path) if transcript_path else find_transcript(media, [strip])
     if not path or not os.path.isfile(path):
         raise _Problem(NOT_TRANSCRIBED.format(strip.name))
     if not transcript_path:
-        why = covered_problem(scene, strip, path, windows)
+        why = covered_problem(scene, strip, path)
         if why:
             raise _Problem(why)
     source = _norm(media)
@@ -507,12 +433,6 @@ def open_transcript(scene: Any, strip: Any, transcript_path: str = "", scope: An
         if pending(text, state):
             note = "It has edits not applied yet: they are kept (Apply them, or Refresh from Timeline)"
             return text, note
-    if _scope.normal(scope):
-        if windows:
-            state["windows"] = json.dumps(windows)
-        else:
-            state.pop("windows", None)
-        state["scope"] = _scope.normal(scope)
     state["transcript"] = os.path.normpath(path)
     got = view_now(state)
     _store(text, state, got, write=True)
@@ -621,7 +541,7 @@ def _moves(scene: Any, state: dict, words: list, target: list[int], fps: float, 
     count = 0
     for _step in range(200):
         pieces = [_piece(s) for s in source_strips(scene, state["source"])]
-        occ = _in_windows(state, words, te.timeline_words(words, pieces, fps, scene.frame_start), fps)
+        occ = te.timeline_words(words, pieces, fps, scene.frame_start)
         current = [o["i"] for o in occ]
         on = set(current)
         blocks = te.plan_moves(current, [w for w in target if w in on])
@@ -987,8 +907,6 @@ def _named_text(name: str, context: Any) -> Any:
 
 
 def _source_strip(context: Any) -> Any:
-    """The clip to open: the active strip, else the first selected one; with nothing selected (Whole Edit needs no
-    selection, #750) the only clip of the edit, when it has just one file."""
     scene = _seq_scene.sequencer_scene(context)
     ed = getattr(scene, "sequence_editor", None)
     if ed is None:
@@ -997,22 +915,7 @@ def _source_strip(context: Any) -> Any:
     if active is not None and active.type in {'SOUND', 'MOVIE'}:
         return active
     chosen = [s for s in ed.strips if s.select and s.type in {'SOUND', 'MOVIE'}]
-    if chosen:
-        return chosen[0]
-    media = [s for s in ed.strips if s.type in {'SOUND', 'MOVIE'}]
-    files = {_norm(strip_path(s)) for s in media}
-    return media[0] if media and len(files) == 1 else None
-
-
-def range_line(scene: Any, strip: Any, scope: Any) -> str:
-    """What the Range choice covers for *strip*'s clip, in the words every video tool's dialog uses (``""`` when it can't
-    be told)."""
-    try:
-        choice = _scope.normal(scope) or _scope.EDIT
-        _windows, span, pieces = range_windows(scene, strip, choice)
-        return _scope.covers_line(choice, pieces, span, _fps(scene), _scope.frame_range(scene)[2])
-    except (_Problem, AttributeError, TypeError, ValueError):
-        return ""
+    return chosen[0] if chosen else None
 
 
 class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
@@ -1028,64 +931,33 @@ class BFACW_OT_open_transcript(Operator):  # type: ignore[misc]
                                                 "the clip's own")
     strip: StringProperty(name="Strip", options={'SKIP_SAVE'},  # type: ignore[valid-type]
                           description="The strip (empty: the active one)")
-    scope: EnumProperty(  # type: ignore[valid-type]
-        name="Range", description="Which strips of the clip the text covers: the selected ones, the scene's frame range, "
-                                  "or every strip of the clip's file (a script that leaves it out gets Whole Edit)",
-        items=_scope.items(safe_icon), default=_scope.EDIT, options={'SKIP_SAVE'})
 
     @classmethod
     def poll(cls, context):
         if not _seq_scene.poll(cls, context):
             return False
         if _source_strip(context) is None:
-            cls.poll_message_set("Select a sound or movie strip that has been transcribed (the edit has more than one clip)")
+            cls.poll_message_set("Select a sound or movie strip that has been transcribed")
             return False
         return True
-
-    def invoke(self, context, _event):
-        """From a menu or a button: Selected Strips when a clip is selected, else Whole Edit; Scene Frame Range when
-        that was the last choice.  The redo panel (Adjust Last Operation) offers the other two."""
-        scene = _seq_scene.sequencer_scene(context) or context.scene
-        try:
-            given = bool(self.properties.is_property_set("scope"))
-        except (AttributeError, TypeError, ReferenceError):
-            given = False
-        if not given:
-            every = list(scene.sequence_editor.strips)
-            self.scope = (_scope.remembered(_RANGE_MEMORY.recall(scene))
-                          or _scope.default(every, lambda s: s.type in {'SOUND', 'MOVIE'}))
-        return self.execute(context)
-
-    def draw(self, context):
-        layout = self.layout
-        layout.use_property_split = False
-        layout.prop(self, "scope", expand=True)
-        scene = _seq_scene.sequencer_scene(context) or context.scene
-        strip = scene.sequence_editor.strips.get(self.strip) if self.strip else _source_strip(context)
-        if strip is not None:
-            for n, text in enumerate(_scope.wrap(range_line(scene, strip, self.scope) or " ", 40)):
-                layout.label(text=text, icon=safe_icon("INFO") if n == 0 else 'BLANK1')
 
     def execute(self, context):
         scene = _seq_scene.sequencer_scene(context) or context.scene
         strip = scene.sequence_editor.strips.get(self.strip) if self.strip else _source_strip(context)
         if strip is None:
-            self.report({'WARNING'}, "No strip named “{:s}”".format(self.strip) if self.strip else
-                        "Select a sound or movie strip: the edit has more than one clip")
+            self.report({'WARNING'}, "No strip named “{:s}”".format(self.strip))
             return {'CANCELLED'}
         try:
-            text, note = open_transcript(scene, strip, self.transcript_path, self.scope)
+            text, note = open_transcript(scene, strip, self.transcript_path)
         except _Problem as ex:
             self.report({'WARNING'}, str(ex))
             return {'CANCELLED'}
-        _RANGE_MEMORY.remember(scene, _scope.with_range({}, self.scope))
         shown = show_text(context, text)
         lines = len(_j(state_of(text) or {}, "lines", []))
         msg = "“{:s}”: {:s}. Edit the text, then Apply (Text Editor header)".format(text.name, _plural(lines, "line"))
         if shown is None and getattr(context, "screen", None) is not None:
             msg += "; open it in a Text Editor"
-        covers = range_line(scene, strip, self.scope)
-        self.report({'INFO'}, msg + (". " + note if note else "") + (". " + covers if covers else ""))
+        self.report({'INFO'}, msg + (". " + note if note else ""))
         return {'FINISHED'}
 
 
@@ -2002,46 +1874,27 @@ def _tool_strip(scene: Any, name: str | None) -> tuple[Any, str]:
         ", ".join("“{:s}”".format(s.name) for s in found[:5])))
 
 
-def _tool_range(scene: Any, s: Any, scope: Any) -> tuple[str | None, list | None]:
-    """``(choice, windows)`` of a chat tool's ``scope`` (#750): ``(None, None)`` when left out; raises :class:`_Problem`."""
-    choice, why = _scope.choice_for_tool(scope)
-    if why:
-        raise _Problem(why)
-    if choice is None:
-        return None, None
-    return choice, range_windows(scene, s, choice)[0]
-
-
-def tool_get_transcript_text(strip: str | None = None, scope: Any = None) -> dict[str, Any]:
+def tool_get_transcript_text(strip: str | None = None) -> dict[str, Any]:
     """``get_transcript_text`` (MCP): the transcript of a clip as it plays on the timeline now,
     one line per sentence, with line numbers and times (the same lines ``cut_lines`` of
     :func:`tool_apply_transcript_edit` counts) and a ``version`` (a hash of the text: ``cut_lines``
-    must come with it, so a cut never lands on lines that moved).  Changes nothing.  *scope* (#750): ``selected``,
-    ``scene_range`` or ``whole_edit``: which strips of the clip's file the text covers (left out: as the text is open, else
-    the whole file); pass the same to ``apply_transcript_edit``."""
+    must come with it, so a cut never lands on lines that moved).  Changes nothing."""
     scene = _tool_scene()
     try:
         s, _note = _tool_strip(scene, strip)
         media = strip_path(s)
         source = _norm(media)
         text = text_for(scene, source)
-        choice, windows = _tool_range(scene, s, scope)
         if text is not None:
             state = dict(state_of(text))
-            if choice is not None:
-                state.pop("windows", None)
-                if windows:
-                    state["windows"] = json.dumps(windows)
         else:
-            path = find_transcript(media, [s]) if not windows else find_transcript(media, [s], windows)
+            path = find_transcript(media, [s])
             if not path:
                 raise _Problem(NOT_TRANSCRIBED.format(s.name))
-            why = covered_problem(scene, s, path) if not windows else covered_problem(scene, s, path, windows)
+            why = covered_problem(scene, s, path)
             if why:
                 raise _Problem(why)
             state = {"source": source, "path": media, "scene": scene.name, "transcript": path, "retext": "{}"}
-            if windows:
-                state["windows"] = json.dumps(windows)
         got = view_now(state)
         body = got["view"]["text"]
         fps, start = got["fps"], scene.frame_start
@@ -2072,15 +1925,14 @@ def _stale(body: str, block_name: str, why: str) -> dict[str, Any]:
 
 def tool_apply_transcript_edit(strip: str | None = None, text: str | None = None, cut_lines: Any = None,
                                dry_run: bool = False, version: str | None = None, lines: Any = None,
-                               confirm_large_cut: bool = False, scope: Any = None) -> dict[str, Any]:
+                               confirm_large_cut: bool = False) -> dict[str, Any]:
     """``apply_transcript_edit`` (MCP): edit the clip by editing its transcript text, one undo step.
 
     ``cut_lines`` (or ``lines``) cut whole lines and must come with what the caller saw: the
     ``version`` ``get_transcript_text`` returned, or ``lines`` = ``[{"line", "text"}]`` for the
     lines to cut; if the text isn't the one they were read from the answer is ``refused`` with the
     current text.  ``cut_lines`` with ``text`` is refused.  A dry run creates nothing and writes
-    nothing.  An edit that cuts more than half the clip needs ``confirm_large_cut``.  *scope* (#750): the same choice
-    ``get_transcript_text`` was given, so the line numbers are the ones read."""
+    nothing.  An edit that cuts more than half the clip needs ``confirm_large_cut``."""
     if (cut_lines or lines) and text is not None:
         return {"status": "error", "message": "Give either the edited text (text) or the lines to cut (cut_lines / "
                 "lines), not both: nothing was changed"}
@@ -2094,24 +1946,17 @@ def tool_apply_transcript_edit(strip: str | None = None, text: str | None = None
                            "the Text Editor first".format(block.name))
         # the text as the timeline shows it now, in memory only: everything is checked on it first, so a call
         # that is refused creates, refreshes and drops nothing (the artist's text block stays as it is)
-        choice, windows = _tool_range(scene, s, scope)
         if block is not None:
             state = dict(state_of(block))
-            if choice is not None:
-                state.pop("windows", None)
-                if windows:
-                    state["windows"] = json.dumps(windows)
         else:
-            path = find_transcript(media, [s]) if not windows else find_transcript(media, [s], windows)
+            path = find_transcript(media, [s])
             if not path:
                 raise _Problem(NOT_TRANSCRIBED.format(s.name))
-            why = covered_problem(scene, s, path) if not windows else covered_problem(scene, s, path, windows)
+            why = covered_problem(scene, s, path)
             if why:
                 raise _Problem(why)
             state = {"source": _norm(media), "path": media, "scene": scene.name, "transcript": path,
                      "retext": "{}"}
-            if windows:
-                state["windows"] = json.dumps(windows)
         got = view_now(state)
         _state_from_view(state, got)
         target: Any = _Virtual(block.name if block is not None else "", state, got["view"]["text"])
@@ -2170,7 +2015,7 @@ def tool_apply_transcript_edit(strip: str | None = None, text: str | None = None
         if block is not None:
             snapshot = (block, block.as_string(), dict(state_of(block)))
         try:
-            target, _note = open_transcript(scene, s) if choice is None else open_transcript(scene, s, scope=choice)
+            target, _note = open_transcript(scene, s)
         except _Problem as ex:
             return {"status": "error", "message": str(ex)}
     out = apply_text(target, body, keep_text=False, dry_run=bool(dry_run), confirm=bool(confirm_large_cut))

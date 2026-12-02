@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """
-The **Range** choice of the video tools (#750), defined once: Auto Captions, Edit Transcript, Level Voice and Remove
-Silences (and their chat tools) offer the same three ways to say which part of the edit they work on, with the same
+The **Range** choice of the video tools (#750), defined once: Auto Captions, Level Voice and Remove
+Silences (and their chat tools; the transcript editing will take it too) offer the same three ways to say which part of the edit they work on, with the same
 words in the same order.
 
 * **Selected Strips** (``"SELECTED"``): the selected strips, each over the part it shows.
@@ -13,9 +13,8 @@ words in the same order.
 * **Whole Edit** (``"EDIT"``): every strip of the right kind in the edit, over the part it shows; needs no selection.
 
 The identifiers are the ones Level Voice always had (``SELECTED``, ``EDIT``) plus ``SCENE``, so stored files and callers
-keep working.  Which choice a dialog opens with: :func:`default` (Selected Strips when something fitting is selected,
-else Whole Edit); Scene Frame Range, once chosen, is remembered by the tool's settings memory (:func:`remembered`,
-:func:`with_range`).
+keep working.  Which choice a dialog opens with: :func:`default` (Selected Strips when something fitting is selected, else Whole
+Edit); the choice is made per run and is not remembered.
 
 No ``bpy``: strips and scenes are read by attribute, so the same code runs in Blender and Bforartists and in the tests.
 """
@@ -27,7 +26,6 @@ __all__ = (
     "EDIT",
     "ITEMS",
     "LABELS",
-    "MEMORY_KEY",
     "Pick",
     "SCENE",
     "SELECTED",
@@ -42,8 +40,7 @@ __all__ = (
     "normal",
     "overlapping",
     "pick",
-    "remembered",
-    "with_range",
+    "nothing_message",
     "wrap",
 )
 
@@ -64,7 +61,6 @@ _TIPS = {
 _ICONS = {SELECTED: "RESTRICT_SELECT_OFF", SCENE: "TIME", EDIT: "SEQUENCE"}
 ORDER = (SELECTED, SCENE, EDIT)
 ITEMS = tuple((i, LABELS[i], _TIPS[i], _ICONS[i], n) for n, i in enumerate(ORDER))
-MEMORY_KEY = "range"        # the key a tool's remembered settings hold when Scene Frame Range was its last choice
 
 # What the chat tools take (one optional argument, the same for all of them).
 TOOL_ARG = "scope"
@@ -194,13 +190,13 @@ def _union_frames(strips: Iterable[Any], span: tuple[int, int] | None) -> int:
 
 
 def covers_line(scope: str, strips: list, span: tuple[int, int] | None, fps: float, preview: bool = False,
-                noun: str = "strip") -> str:
-    """The line every dialog shows before running, in plain words: ``"Selected Strips: 3 strips, 2:41 long"`` and
-    ``"Scene Frame Range 0:10 to 0:45 (frames 240 to 1,080): 2 strips, 0:35 long"``.  The length is the time of the edit the
+                noun: str = "clip", count: int | None = None) -> str:
+    """The line every dialog shows before running, in plain words: ``"Selected Strips: 3 clips, 2:41 long"`` and
+    ``"Scene Frame Range 0:10 to 0:45 (frames 240 to 1,080): 2 clips, 0:35 long"``.  The length is the time of the edit the
     strips take, each stretch once (a movie and its sound count as one)."""
     fps = fps if fps and fps > 0 else 24.0
     frames = _union_frames(strips, span)
-    n = len(strips)
+    n = len(strips) if count is None else count          # *count*: the clips, when a movie and its sound are one
     label = LABELS.get(scope, "")
     if scope == SCENE and span is not None:
         where = " {:s} to {:s} (frames {:,d} to {:,d}{:s})".format(
@@ -233,17 +229,14 @@ def wrap(text: str, width: int = 46) -> list[str]:
     return [row for line in lines for row in (textwrap.wrap(line, width) or [""])]
 
 
-# -- what is remembered -----------------------------------------------------------------------------------
+# -- messages ----------------------------------------------------------------------------------------------
 
-def with_range(values: dict[str, Any], scope: Any) -> dict[str, Any]:
-    """*values* (a tool's remembered settings) with Scene Frame Range kept when it is what was chosen; the other two
-    are not remembered (the next dialog follows the selection)."""
-    out = {k: v for k, v in values.items() if k != MEMORY_KEY}
-    if normal(scope) == SCENE:
-        out[MEMORY_KEY] = SCENE
-    return out
-
-
-def remembered(values: dict[str, Any] | None) -> str | None:
-    """``"SCENE"`` when the remembered settings say Scene Frame Range was chosen last, else ``None``."""
-    return SCENE if isinstance(values, dict) and values.get(MEMORY_KEY) == SCENE else None
+def nothing_message(scope: Any, noun: str, verb: str) -> str:
+    """The sentence for a choice that stands for no strip: ``"Nothing is selected: ..."``, ``"No sound strip plays inside
+    the scene's frame range"``, ``"The edit has no sound strip to level"``."""
+    choice = normal(scope)
+    if choice == SELECTED:
+        return "Nothing is selected: select a {:s}, or choose Whole Edit".format(noun)
+    if choice == SCENE:
+        return "No {:s} plays inside the scene's frame range".format(noun)
+    return "The edit has no {:s} to {:s}".format(noun, verb)

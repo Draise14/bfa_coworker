@@ -113,6 +113,21 @@ Everything starts from inside Bforartists / Blender: no external processes to ma
 
 ---
 
+## Build From Source
+
+`python build_addon.py` builds the zip into `releases/`; `--install` installs it into your Blender / Bforartists and `--enable` also switches it on. Set `BLENDER_BIN` (or pass `--blender <path>`) to the binary to use.
+
+What it does to your profile:
+
+- **The build** runs with factory settings and a throwaway profile folder (removed afterwards): it reads and writes nothing of yours.
+- **`--install`** runs `extension install-file` with **your own preferences loaded** (no factory settings), so what is saved is your preferences plus Coworker. `--enable` saves the preferences so Coworker is listed as enabled; without it nothing is saved. A broken add-on of yours may print a traceback during that step; the install goes on.
+- **A copy first:** before the install the script copies `userpref.blend` to `userpref.blend.before-coworker-install` in the same `config` folder (one copy, overwritten every run, never deleted by the script) and prints where. If the file is less than half its size afterwards it prints a warning with the command that puts the copy back.
+- The stale installed Coworker is removed only in the version folder being installed into.
+
+Tests that start Blender run with `BLENDER_USER_RESOURCES` pointed at a temporary folder (`tests/utils/blender_profile.py`), so no test can write your preferences.
+
+---
+
 ## Get Involved
 
 Coworker is open source under GPL-3.0. Contributions are welcome: bug reports, feature ideas,

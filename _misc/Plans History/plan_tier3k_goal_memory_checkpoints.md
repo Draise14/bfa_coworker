@@ -1,6 +1,6 @@
 # Tier 3k — Goal & Plan Memory, Reliable Checkpoints, Long Requests
 
-**Status**: ✅ Complete — Phases 1–6 and the 2026-10-06 follow-ups shipped. The in-Blender checks in §6 are covered by use: Plan mode, the Plan panel and Auto mode have shipped in every release since 1.1.40 (status updated 2026-12-19).
+**Status**: ✅ Done — Phases 1–6 and the 2026-10-06 follow-ups shipped (1.1.37–1.1.40); the §6/§7 in-Blender checks were not re-run one by one (status updated 2026-12-19).
 **Branch**: `fix/goal-memory-checkpoint-hardening`
 **Scope**: local mode first (small windows), and therefore remote mode too.
 External Harness mode is untouched (the external client owns the loop).

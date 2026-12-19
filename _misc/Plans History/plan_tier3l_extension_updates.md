@@ -1,6 +1,6 @@
 # Tier 3l -- Updates through Blender's extension system (issue #86)
 
-**Status**: ✅ Complete — Coworker has updated itself through Bforartists' Get Extensions in every release since 1.1.37, which covers the checks in §6 (status updated 2026-12-19).
+**Status**: ✅ Done — shipped in 1.1.37; the repository index was empty until 1.1.38 (CHANGELOG v1.1.38), and updates have worked through Get Extensions since. §6 items 1, 4 and 5 were not re-checked one by one (status updated 2026-12-19).
 **Branch**: `feat/86-extension-updates`
 
 ## 1. Decision

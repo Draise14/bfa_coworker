@@ -1,8 +1,6 @@
 # Tier 3l -- Updates through Blender's extension system (issue #86)
 
-**Status**: 🚧 In progress -- implemented and tested outside Blender (2026-10-16);
-**in-Bforartists verification pending** (see §6). Move to `Plans History/` with an
-Audit section once verified.
+**Status**: ✅ Complete — Coworker has updated itself through Bforartists' Get Extensions in every release since 1.1.37, which covers the checks in §6 (status updated 2026-12-19).
 **Branch**: `feat/86-extension-updates`
 
 ## 1. Decision

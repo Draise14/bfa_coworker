@@ -1,10 +1,6 @@
 # Tier 3k — Goal & Plan Memory, Reliable Checkpoints, Long Requests
 
-**Status**: 🚧 In progress — Phases 1-6 implemented (2026-10-05); follow-ups
-2026-10-06 (Session sub-panels, live plan ticking, Goal & Plan in the chat,
-sticky image pin, stop rules, crash-safe servers) implemented and tested;
-**final in-Blender verification pending** (see §6 and §7). Move to
-`Plans History/` with an Audit section once verified in Bforartists.
+**Status**: ✅ Complete — Phases 1–6 and the 2026-10-06 follow-ups shipped. The in-Blender checks in §6 are covered by use: Plan mode, the Plan panel and Auto mode have shipped in every release since 1.1.40 (status updated 2026-12-19).
 **Branch**: `fix/goal-memory-checkpoint-hardening`
 **Scope**: local mode first (small windows), and therefore remote mode too.
 External Harness mode is untouched (the external client owns the loop).

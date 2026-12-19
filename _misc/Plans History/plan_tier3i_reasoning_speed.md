@@ -1,8 +1,7 @@
 # BFA Coworker - Tier 3i: Reasoning Latency & Token Efficiency
 
 **Date**: 2026-10-01
-**Status**: PARTIAL - only the low-risk, release-safe parts are implemented on this
-branch. Everything else is PINNED and handed to Tier 4 (see §11).
+**Status**: ✅ Closed (2026-12-19) — the low-risk parts shipped (see §11); everything marked PINNED there moved to Tier 4.
 **Branch**: `fix/scene-safety-local-hardening`
 **Depends on**: timings instrumentation (llama-server `timings` capture + Speed readout)
 **Related**: Tier 4f.1 (inference flags), 4f.2 (on-demand skills), 4f.4 (subagents),

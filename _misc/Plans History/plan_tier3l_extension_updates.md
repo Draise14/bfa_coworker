@@ -1,8 +1,6 @@
 # Tier 3l -- Updates through Blender's extension system (issue #86)
 
-**Status**: 🚧 In progress -- implemented and tested outside Blender (2026-10-16);
-**in-Bforartists verification pending** (see §6). Move to `Plans History/` with an
-Audit section once verified.
+**Status**: ✅ Done — shipped in 1.1.37; the repository index was empty until 1.1.38 (CHANGELOG v1.1.38), and updates have worked through Get Extensions since. §6 items 1, 4 and 5 were not re-checked one by one (status updated 2026-12-19).
 **Branch**: `feat/86-extension-updates`
 
 ## 1. Decision

@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [ ] **Add Model Generator** locally, Ultrashape, Hunyuan, similar to here: https://github.com/ahujasid/blender-mcp
 - [x] **Add CC0 resource downloader** from Polyhaven, AmbientC00, Sketchfab, etc — Polyhaven tools implemented in v1.1.37.
 
-## [v1.1.45] - 2026-11-29
+## [v1.1.45] - 2026-12-19
 
 Highlights, and a smarter Make Vertical. Coworker finds the best short pieces of a long talking
 edit, builds each as its own vertical scene, and Follow Subject finds faces, people and the pointer.

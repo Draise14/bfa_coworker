@@ -6,7 +6,7 @@
       "id": "bfa_coworker",
       "schema_version": "1.0.0",
       "name": "Coworker",
-      "version": "1.1.44",
+      "version": "1.1.45",
       "tagline": "Chat based coworker -- an MCP-powered agent with LLM support",
       "maintainer": "Bforartists",
       "type": "add-on",
@@ -21,9 +21,9 @@
         "SPDX:GPL-3.0-or-later"
       ],
       "website": "https://github.com/bforartists/bfa_coworker",
-      "archive_url": "https://github.com/Draise14/bfa_coworker/releases/download/v1.1.44/bfa_coworker-1.1.44.zip",
-      "archive_size": 26870271,
-      "archive_hash": "sha256:4db8ef510ecbba200b0c98e37b53f656adf139e117f74e5c7434e2e4bdfe0a6c"
+      "archive_url": "https://github.com/Draise14/bfa_coworker/releases/download/v1.1.45/bfa_coworker-1.1.45.zip",
+      "archive_size": 27459400,
+      "archive_hash": "sha256:6853bc4151b2167da3bc825bc3e5705afb3dcec037a280b9f0d9b8377e579529"
     }
   ]
 }

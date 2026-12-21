@@ -3,7 +3,7 @@
 ## ✅ Done
 
 **Date**: 2026-08-14
-**Status**: Ready for Execution — Items Cross-Referenced with Code Audit
+**Status**: ✅ Done — every item in the checklist is ticked and shipped in v1.1.37 (status line updated 2026-12-19).
 **Scope**: v1.1.37 stability fixes + tool system optimization for local models
 **Cross-References**: CHANGELOG.md v1.1.37, `_misc/plan_tier4_editor_integration.md`, `_misc/plan_tier5_generative_local_systems.md`
 

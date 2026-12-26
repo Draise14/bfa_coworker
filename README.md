@@ -25,22 +25,24 @@ build it, with every change one undo away. You choose the model:
 - **Safe by default.** Permissions (Strict / Permissive / Auto) ask before changes. Every turn is one undo step you can **Revert**. Local servers only answer your own programs.
 - **Actually useful.** 40+ tools to inspect scenes, run and check code, render previews, browse assets and Poly Haven, wire node groups and more, plus plans that tick off as Coworker works.
 
-## What's new in 1.1.44
+## What's new in 1.1.45
 
-Video tools in the Sequencer, and chats side by side:
+Highlights, and a smarter Make Vertical:
 
-- **Captions for any clip.** **Transcribe** speech on your own computer (and export an SRT from it, no captions needed), then **Auto Captions** in four looks, with motion, easing, position and a channel per speaker. **SRT** in and out.
-- **Remove Silences**, **Edit by Transcript** (it transcribes the clip first if needed; delete a line of text, the video follows) and **Make Vertical** with **Reframe layouts**: a 9:16 short in a few clicks, no agent needed.
-- **Chats side by side,** and **helper chats** that take parts of a job. Remote API and Claude Code work at the same time; Local takes turns by default.
-- **Node trees as code,** a safer agent (the co-work lock, steps that wait while you drag, one undo per turn) and a more reliable Local engine.
-- **New icons**, **Magic Wording**, and **Blender / Bforartists 5.2** as the minimum version.
+- **Highlights.** Find short pieces in a long talking edit, **Preview** them, and **Make Short** builds each as its own vertical scene, with its strips cut to the pick plus 2 s on each side, with captions and a hook title. Also from the chat. Tried by agents on Local models and one real 2-hour video; not yet judged by hand.
+- **Follow Subject** finds faces, people and the mouse pointer, **Track All** is no longer greyed out, **Frame Inside** pans and zooms inside each part of a split, and a plain **Centre Crop** no longer needs a compositor modifier.
+- **For tutorials and talks:** **Make Chapters** writes a chapter list, **Remove Silences** can speed the quiet parts up, **Zoom To** zooms into a corner, and **Level Voice** evens out how loud each sentence is (not listened to yet).
+- **Long videos:** Make Short cuts its strips to the pick, the sound is read in short slices with progress and Esc, a failed transcription keeps its work, Translate Captions works on thousands of captions in batches (one undo step), and Find Highlights, Make Chapters and Translate show a moving status line.
+- **A quieter chat:** tools that only look no longer ask for a card, and a plan step that ran says so.
+- **Local on small cards:** skills and tools load on demand, so the first message is lighter.
+- **Fixes:** names with quotes no longer break the material and keyframe tools (and, not yet tried, Poly Haven downloads), searching assets by tag finds assets on a library that was never indexed (checked in background mode), a script with `exit()` no longer closes Blender, a long video no longer reads as silent, the drag guard holds much more often, and wands no longer leave the chat on Ask.
 
 | | |
 |---|---|
 | ![Sidebar chat in the 3D View](docs/images/v1.1.40/sidebar_3d_view.png) | **The Coworker tab in every editor.** The same chat in each editor's sidebar, with Queue, Plan, History and Status. *Use Editor Context Only* keeps Coworker to what that editor shows. |
 | ![Approval card](docs/images/v1.1.40/permissions.png) | **Permissions and approvals.** A card asks before a tool runs: *Allow once*, *Allow this turn* or *Deny*. Switch between Strict, Permissive and Auto at any time. |
 
-See the [release notes](https://github.com/Draise14/bfa_coworker/releases/tag/v1.1.44) and the [CHANGELOG](CHANGELOG.md).
+See the [release notes](https://github.com/Draise14/bfa_coworker/releases/tag/v1.1.45) and the [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -86,7 +88,7 @@ Full guides: [Wiki](https://github.com/Draise14/bfa_coworker/wiki) ·
 
 | | |
 |---|---|
-| **Latest release** | [Download v1.1.44](https://github.com/Draise14/bfa_coworker/releases/latest) |
+| **Latest release** | [Download v1.1.45](https://github.com/Draise14/bfa_coworker/releases/latest) |
 | **All releases** | [GitHub Releases](https://github.com/Draise14/bfa_coworker/releases) |
 | **Update repository** | `https://raw.githubusercontent.com/Draise14/bfa_coworker/main/extensions/index.json` |
 | **Source code** | [Clone this repo](https://github.com/Draise14/bfa_coworker) |

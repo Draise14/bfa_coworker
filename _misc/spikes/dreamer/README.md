@@ -313,6 +313,46 @@ between each result and the reprojected previous result, 0 to 255, lower is stea
 
 Results: `results/stability_results.json`.
 
+### Stability ladder, rung 1: depth guidance from Blender
+
+![Top: no guidance. Bottom: Blender's depth as guidance](results/stability_no_guidance_vs_depth.jpg)
+
+*Five consecutive steps of the orbit. Top: SD-Turbo from the capture alone. Bottom: the same with
+Blender's depth buffer fed to a depth ControlNet.*
+
+`streamdiffusion/stream_worker_dd.py` on the Daydream fork of StreamDiffusion (Apache-2.0), which
+adds ControlNet. Blender sends its own depth as the guidance picture (the fork's "passthrough"
+option), so no model has to guess depth. ControlNet: `thibaud/controlnet-sd21-depth-diffusers` at
+strength 0.6. Same poke, same score as above.
+
+| Run | No guidance (earlier run) | With depth guidance |
+|---|---|---|
+| No feedback | 5.8 (worst 8.8) | **4.3** (worst 6.1) |
+| 30 % feedback | 10.3 | 6.1 |
+| 50 % feedback | 9.9 | 5.0 |
+| 70 % feedback | 20.1 | 8.1 |
+| Camera still | 0.0 | 0.0 |
+| Floor (EEVEE capture) | 1.5 | 1.5 |
+
+- **Depth guidance helps: about a quarter less unsteadiness**, and the vase keeps one shape from
+  step to step (no handle appearing). The painted pattern still changes every step.
+- **It tames feedback but does not make it a win.** With guidance, 50 % feedback no longer runs
+  away the way it did, yet it still scores a little worse than no feedback.
+- Whether the guided shape matches the mesh outline was not checked; in the strip the vase looks
+  somewhat squatter than the model.
+- Step time about 110 ms here against 150 ms in the unguided run, on the same busy machine, so
+  no speed conclusion; the worker reported about 56 ms per picture with the ControlNet.
+- The ControlNet's model card gives its licence as "other", pointing at the preprocessors'
+  licences. Unclear; measuring only.
+
+Three things had to be worked around to run the fork without TensorRT (state of 2026-12-29):
+the ControlNet was left on the CPU and every call then failed quietly, giving unguided pictures
+that looked like a result; the model folder needs files without the `.fp16` name part; and the
+"cached attention" option (the StreamV2V feature bank, rung 5) imports the TensorRT and
+IP-Adapter extras even when TensorRT is off. **Rung 5 is therefore not tested yet.**
+
+Results: `results/stability_results_depth.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

@@ -349,7 +349,9 @@ Three things had to be worked around to run the fork without TensorRT (state of 
 the ControlNet was left on the CPU and every call then failed quietly, giving unguided pictures
 that looked like a result; the model folder needs files without the `.fp16` name part; and the
 "cached attention" option (the StreamV2V feature bank, rung 5) imports the TensorRT and
-IP-Adapter extras even when TensorRT is off. **Rung 5 is therefore not tested yet.**
+IP-Adapter extras even when TensorRT is off. After installing the IP-Adapter extra and
+`polygraphy` and pinning `onnx` to 1.17, it still stops at `import tensorrt`. **Rung 5 is
+therefore not tested: in this fork it needs the TensorRT install**, which was not done unasked.
 
 Results: `results/stability_results_depth.json`.
 

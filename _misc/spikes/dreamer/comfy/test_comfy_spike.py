@@ -51,8 +51,10 @@ class ComfySpikeTest(unittest.TestCase):
         with self.assertRaises(ComfyStopped):
             client.wait(prompt_id, should_stop=lambda: time.monotonic() - start > 0.2)
         # The server must record the interrupt before the job would have ended.
-        with self.assertRaises(ComfyError):
+        with self.assertRaises(ComfyError) as caught:
             client.wait(prompt_id, timeout=0.5)
+        # A timeout raises ComfyError too; only a recorded failure carries the status.
+        self.assertEqual((caught.exception.details or {}).get("status_str"), "error")
         self.assertLess(time.monotonic() - start, 1.0)
 
     def test_draft_workflow_uses_core_nodes(self):

@@ -4,8 +4,17 @@
 ComfyUI plumbing is written and tested against a stand-in server only. Pokes 1, 4, 5, 6, 7 and 8
 need a real ComfyUI with a model and are **not run yet**.
 
-Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md`. Throwaway code: nothing
-here is imported by the add-on and nothing in `addon/` or `mcp/` changed.
+Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md`. That file does not yet
+hold the poke list or the engine options (they were worked out on the planning whiteboard), so
+they are repeated here. Throwaway code: nothing here is imported by the add-on and nothing in
+`addon/` or `mcp/` changed.
+
+**The pokes**: 1 round trip of one EEVEE picture plus depth through ComfyUI · 2 engine stub with
+overlays on top · 3 EEVEE's picture under our Rendered view · 4 keeping objects apart with ID masks ·
+5 48 frames through a video model · 6 preview and final from the same seed · 7 time per frame at
+512 px · 8 stability with a fixed seed while the camera moves.
+**Engine options**: A an add-on engine with EEVEE underneath · B render normally, then Dreamer ·
+C a native hook in Bforartists.
 
 ## 🔭 Overview
 
@@ -14,7 +23,7 @@ a ComfyUI workflow turns that into the final look, and the result is shown in th
 gizmos, outlines and the grid still on top. The biggest unknown on the Blender side was whether an
 add-on can do this at all without a C++ change. **It can.** An add-on engine draws its own image
 in the Rendered view, Blender draws its overlays over it, and the same add-on can grab the scene as
-EEVEE draws it (colour and depth) fast enough to not be the slow part. What is still unproven is
+EEVEE draws it (colour and depth) in a few milliseconds for a small still scene. What is still unproven is
 everything that needs a real model: the actual round trip, the speed per frame, and how stable the
 picture stays while the camera moves.
 
@@ -32,11 +41,11 @@ Dreamer the diffusion result takes the place of this picture. Outline and gizmo 
 
 | # | Question | Answer | How sure |
 |---|---|---|---|
-| 2 | Does an add-on engine keep gizmos, outlines and wireframes? | ✅ Yes, Blender draws them over the engine's image | Seen in the screenshot, two versions |
+| 2 | Does an add-on engine keep the gizmo, selection outline, grid and 3D cursor? | ✅ Yes, Blender draws them over the engine's image | Seen on 5.3.1 and 5.2.3; only the 5.3.1 pictures are kept. Wireframe overlay and Edit Mode were **not** tried |
 | 3 | Can we get EEVEE's picture while our engine owns the Rendered view? | ✅ Yes, colour and depth, from a timer | Measured, two versions |
 | 3 | Can we get it from inside the engine's own draw call? | ❌ No: `Nested off-screen drawing not supported` | Same error on both versions |
 | 3 | Do we have to flip the visible view to Material Preview to capture? | ❌ No, a second 3D View can do it (see the catch below) | Measured |
-| 7 | Is Blender's side fast enough for a live preview? | ✅ Capture and read-back take about 4 to 30 ms at 512 px | Noisy, see numbers |
+| 7 | Is Blender's side fast enough for a live preview? | 🟡 Likely: capture plus colour read-back took about 4 to 34 ms at 512 px | Still camera, three objects, noisy. See limits under Numbers |
 | – | Is the ComfyUI plumbing itself slow? | Probably not: about 4 ms on loopback against a stand-in server | **Not** a real ComfyUI |
 | 1, 4–8 | Round trip, masks, video, consistency, real speed, stability | ⏳ Not run | Needs a model |
 
@@ -54,21 +63,26 @@ So **engine option A** from the plan (an add-on engine with EEVEE underneath) wo
   flipping the visible view. Not solved here.
 - **Flipping the visible view works but restarts our engine every time.** 20 capture loops created
   40 engine instances. Anything the engine keeps (connection, last picture) must live outside it.
-- **Overlays are not hidden by the picture.** Our engine gives Blender no depth, so grid lines and
-  outlines draw across everything, including objects that should cover them. Whether the engine can
-  hand over the captured depth so overlays are covered correctly is untested.
+- **Overlays follow the real geometry, not the picture.** In both screenshots the axis line and
+  grid are hidden behind the cube and floor, so Blender covers overlays with the scene's own
+  geometry without help from us. Good for a picture that matches the scene. Untested: a diffusion
+  result whose shapes drift away from the geometry, where outlines would no longer sit on what
+  the artist sees.
 - **A crash at quit, twice.** The first two runs ended with an access violation while quitting
   (EEVEE freeing its Material Preview world, `MEM_CacheLimiter_unmanage`). After the script was
   changed to free its off-screen buffer, textures and images before quitting, three runs quit
-  cleanly. The cause is not pinned down: it may be our clean-up order or a bug in these alpha
+  cleanly. This was watched by hand (run log and process list); the kept JSON cannot show it,
+  since it is written before the quit call. The cause is not pinned down: it may be our clean-up order or a bug in these alpha
   builds. Worth watching, because a crash at quit is the kind of thing that loses trust.
-- **Our own engine cannot be captured this way.** Capturing the view while it is in Rendered mode
-  gives a black picture and empty depth. Fine for Dreamer, it never needs its own output back.
+- **`draw_view3d` does not call our engine.** Capturing the view while it is in Rendered mode
+  gives a black picture and empty depth, and our `view_draw` is never asked. Fine for Dreamer, it
+  never needs its own output back.
 - **Colour is unchecked.** The capture is 8-bit and already has the view transform applied
   (`do_color_management=True`), which is what an image model wants. The engine then draws its
   texture through `bind_display_space_shader`, which expects scene-linear input, so a returned
-  picture may get the view transform a second time. The spike did not compare colours, so this is
-  a suspicion to test, not a finding.
+  picture may get the view transform a second time. The kept pictures fit that: the cube is about
+  (221, 76, 59) in the capture and about (200, 85, 64) once drawn back, the floor goes from about
+  179 to 165. That is a hint, not a proof.
 
 ## 🔬 Numbers
 
@@ -80,24 +94,39 @@ once, so treat the ranges as rough. Only the last 5.3.1 run and the 5.2.3 run ar
 | Step | Time | Note |
 |---|---|---|
 | Engine draws its texture, per redraw of the window | 13 to 24 ms | Whole window redraw, likely held by the display's refresh |
-| First EEVEE capture | 93 to 261 ms | One-off: shaders and Material Preview lighting load |
+| First timed EEVEE capture in a view | 84 to 261 ms | Not the true cold cost (one untimed capture runs before it), and not one-off: the second view paid it again |
 | EEVEE capture after that | 2.6 to 12.7 ms | `GPUOffScreen.draw_view3d`, overlays off |
 | Solid (Workbench) capture | 0.4 to 1.5 ms | Cheap fallback source |
 | Read colour back to memory | 1.1 to 21 ms | `read_color`, 8-bit; very noisy between runs |
 | Read depth back to memory | 0.8 to 9.6 ms | `read_depth`, float |
-| PNG encode and write through `bpy.data.images` | 16 to 45 ms | Slowest Blender-side step; a real build should encode in memory |
-| Loop: flip view, capture, flip back, redraw | 40 to 57 ms (18 to 25 per second) | Restarts the engine twice per loop |
-| Loop: capture through second view, read colour, redraw | 27 to 55 ms (18 to 37 per second) | Engine is not restarted |
+| Saving the passes through `bpy.data.images` | 16 to 45 ms | Covers two PNGs (colour and depth) plus preparing the depth picture, so it overstates one encode. A real build should encode in memory |
+| Loop: flip view, capture, flip back, redraw | 40 to 57 ms (18 to 25 per second) | Restarts the engine twice per loop. No read-back in this loop |
+| Loop: capture through second view, read colour, redraw | 27 to 55 ms (18 to 37 per second) | Engine is not restarted. Includes read-back, so not like for like with the row above |
+
+**Limits of these numbers**
+
+- The scene is three objects and the camera never moves. Nothing changes between captures.
+- Neither loop uploads a new picture to the GPU; both redraw the old one. The cost of putting a
+  returned picture on screen is missing.
+- Capture and read-back may not split cleanly (drawing can finish during the read), so trust the
+  sum more than the parts.
+- The second view is itself a visible EEVEE view, and its own redraw may be inside the loop time.
+  It was faster than flipping on 5.3.1 (26.8 against 48.9 ms) and slower on 5.2.3 (49.6 against
+  40.2 ms).
+- The outer ends of the ranges come from runs whose JSON was not kept and cannot be re-checked.
 
 The maintainer's own measurement of a fast image model at 512 px is 5 to 10 pictures per second,
-so 100 to 200 ms each. Against that, Blender's side is a small part **if** the PNG step is replaced.
-This is an estimate from separate measurements, not a measured end-to-end frame.
+so 100 to 200 ms each. Against that, Blender's side looks like the smaller part. This is an
+estimate from separate measurements, not a measured end-to-end frame.
 
 Stand-in server (`comfy/results/overhead_fake_server.json`, loopback, no image generation, 30 runs):
-upload, submit, wait and fetch add up to about 4 ms. That number leaves out three things: the 50 ms
-polling wait a real job would hit, a second upload for depth, and realistic image sizes.
+upload, submit, wait and fetch add up to about 4 ms. This ran in the cloud workspace, not on the
+RTX 4090 machine. It leaves out the 50 ms polling wait a real job would hit and a second upload
+for depth. The test picture (239 KB at 512 px) was larger than the real capture (145 KB).
 
-Raw results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json`.
+Results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json` (local
+folder paths trimmed after the run; the 5.2.3 file is from the script one commit before the
+splash fix, same measurements).
 Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_capture_512.png`.
 
 ## 🧰 What is in this folder
@@ -105,7 +134,7 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | Path | Runs in | What it is |
 |---|---|---|
 | `viewport_engine_spike.py` | Bforartists, in a window | Pokes 2 and 3 plus Blender-side timing. Builds its own small scene, writes JSON and screenshots, quits itself |
-| `comfy/comfy_client.py` | plain Python, standard library only | Upload, submit, poll, fetch, interrupt, "which nodes are missing" check, timed round trip |
+| `comfy/comfy_client.py` | plain Python, standard library only | Upload, submit, poll, fetch, interrupt, "which nodes are missing" check, timed round trip. Known gaps: connection errors are not wrapped, interrupt is global, the server's upload name is ignored, a timed-out job keeps running |
 | `comfy/fake_comfy_server.py` | plain Python | Stand-in for ComfyUI's HTTP routes, echoes the uploaded picture back |
 | `comfy/test_comfy_spike.py` | plain Python | 5 tests of the client against the stand-in |
 | `comfy/measure_overhead.py` | plain Python | Times the plumbing against the stand-in |
@@ -160,6 +189,9 @@ and no inherited `OCIO` or `BLENDER_*` variables) so it cannot touch a working s
 
 **Models and licences** (weights are licensed separately from code)
 
+Read on 2026-12-29 from the model pages on Hugging Face and stability.ai; check again before
+anything ships.
+
 - SDXL base 1.0: CreativeML Open RAIL++-M, commercial use allowed with use restrictions.
 - SDXL Turbo: Stability's own licence. Free for research and non-commercial use, and under the
   Community Licence for people and organizations below 1 M USD yearly revenue. Above that it needs
@@ -181,7 +213,8 @@ ComfyUI Desktop 0.37.2 is installed but was not running, and its shared model fo
 2. **Websocket return path**: replace polling with `SaveImageWebsocket` and measure the difference.
 3. **Where the capturing view lives**: tiny area, extra window, or flipping. Pick one by trying
    them with a person at the mouse (orbiting, Edit Mode, playback).
-4. **Depth hand-over and colour**: let overlays be covered by objects, and draw the returned
-   picture without the second view transform.
+4. **Colour and drift**: draw the returned picture without a second view transform, and look at
+   how outlines sit on a picture whose shapes differ from the geometry. Also try the wireframe
+   overlay and Edit Mode.
 5. **Poke 8** (stability while orbiting with a fixed seed), then 4, 6 and 5.
 6. Reproduce or rule out the quit crash on a release build.

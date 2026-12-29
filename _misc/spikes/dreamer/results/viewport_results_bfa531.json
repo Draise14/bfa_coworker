@@ -1,6 +1,6 @@
 {
  "app": "5.4.0 Alpha",
- "binary": "C:\\3D_Stuff\\Bforartists 5.3.1\\bforartists.exe",
+ "binary": "bforartists.exe",
  "gpu_backend": "VULKAN",
  "steps": {
   "setup": {

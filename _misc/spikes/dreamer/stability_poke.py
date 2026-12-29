@@ -146,6 +146,7 @@ def set_orbit(i):
     rv3d.view_location = (0.0, 0.0, 1.25)
     rv3d.view_distance = 9.0
     rv3d.view_rotation = Euler((math.radians(68), 0.0, 2 * math.pi * i / ORBIT_STEPS)).to_quaternion()
+    rv3d.update()                            # the matrices are otherwise only refreshed at the next redraw
 
 
 def capture():
@@ -162,10 +163,10 @@ def capture():
             vp = np.array(rv3d.window_matrix, dtype=np.float64) @ np.array(rv3d.view_matrix, dtype=np.float64)
             ofs.draw_view3d(S["win"].scene, S["win"].view_layer, space, S["region"], rv3d.view_matrix, rv3d.window_matrix,
                             do_color_management=True)
+            with ofs.bind():                 # colour and depth in separate binds: read together, depth came back empty
+                col = gpu.state.active_framebuffer_get().read_color(0, 0, S["w"], S["h"], 4, 0, 'UBYTE')
             with ofs.bind():
-                fb = gpu.state.active_framebuffer_get()
-                col = fb.read_color(0, 0, S["w"], S["h"], 4, 0, 'UBYTE')
-                dep = fb.read_depth(0, 0, S["w"], S["h"])
+                dep = gpu.state.active_framebuffer_get().read_depth(0, 0, S["w"], S["h"])
     finally:
         space.overlay.show_overlays = True
         space.shading.type = 'RENDERED'

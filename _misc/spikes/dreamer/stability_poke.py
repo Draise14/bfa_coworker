@@ -44,7 +44,7 @@ ORBIT_STEPS = 60
 RUNS = [("baseline", 0.0), ("feedback_30", 0.3), ("feedback_50", 0.5), ("feedback_70", 0.7), ("still_camera", 0.0)]
 R = {"app": bpy.app.version_string, "errors": [], "runs": {}}
 S = {"tex": None, "offscreen": None, "sock": None, "w": SIZE, "h": SIZE, "win": None, "area": None, "region": None, "space": None,
-     "phase": "wait", "run": 0, "depth_is_half_range": True, "depth_mode": "same_draw"}
+     "phase": "wait", "run": 0, "depth_is_half_range": True, "depth_mode": "same_draw", "depth_via_list": False}
 
 
 def save():
@@ -171,11 +171,12 @@ def capture():
                                 do_color_management=False)
             with ofs.bind():
                 dep = gpu.state.active_framebuffer_get().read_depth(0, 0, S["w"], S["h"])
+                depth = np.array(dep.to_list(), dtype=np.float32).reshape(S["h"], S["w"]) if S["depth_via_list"] else \
+                    np.frombuffer(dep, dtype=np.float32).reshape(S["h"], S["w"]).copy()
     finally:
         space.overlay.show_overlays = True
         space.shading.type = 'RENDERED'
     rgb = np.frombuffer(col, dtype=np.uint8).reshape(S["h"], S["w"], 4)[:, :, :3].copy()
-    depth = np.frombuffer(dep, dtype=np.float32).reshape(S["h"], S["w"]).copy()
     return rgb, depth, vp
 
 
@@ -248,17 +249,20 @@ def pick_depth_convention():
     factory = vs.view_transform
     d = None
     for transform in (factory, 'Standard'):          # which settings give a depth buffer at all?
-        for mode in ("same_draw", "second_draw"):
+        for mode in ("same_draw", "second_draw", "same_draw_list"):
             vs.view_transform = transform
-            S["depth_mode"] = mode
+            S["depth_mode"] = mode.replace("_list", "")
+            S["depth_via_list"] = mode.endswith("_list")
             _rgb, dd, _vp = capture()
             probe["%s / %s" % (transform, mode)] = [float(dd.min()), float(dd.max()), "colour mean %.1f" % float(_rgb.mean())]
             if d is None and dd.max() > dd.min():
-                d, picked = dd, (transform, mode)
+                d, picked, via_list = dd, (transform, S["depth_mode"]), S["depth_via_list"]
     out["depth_min_max_by_setting"] = probe
     if d is None:
         raise RuntimeError("no usable depth from the off-screen draw: %s" % probe)
     vs.view_transform, S["depth_mode"] = picked
+    S["depth_via_list"] = via_list
+    out["depth_via_list"] = via_list
     out["used"] = "%s / %s" % picked
     for flag in (True, False):
         S["depth_is_half_range"] = flag

@@ -44,7 +44,7 @@ ORBIT_STEPS = 60
 RUNS = [("baseline", 0.0), ("feedback_30", 0.3), ("feedback_50", 0.5), ("feedback_70", 0.7), ("still_camera", 0.0)]
 R = {"app": bpy.app.version_string, "errors": [], "runs": {}}
 S = {"tex": None, "offscreen": None, "sock": None, "w": SIZE, "h": SIZE, "win": None, "area": None, "region": None, "space": None,
-     "phase": "wait", "run": 0, "depth_is_half_range": True}
+     "phase": "wait", "run": 0, "depth_is_half_range": True, "depth_mode": "same_draw"}
 
 
 def save():
@@ -165,6 +165,9 @@ def capture():
                             do_color_management=True)
             with ofs.bind():                 # colour and depth in separate binds: read together, depth came back empty
                 col = gpu.state.active_framebuffer_get().read_color(0, 0, S["w"], S["h"], 4, 0, 'UBYTE')
+            if S["depth_mode"] == "second_draw":     # depth did not survive the colour-managed draw: draw once more without
+                ofs.draw_view3d(S["win"].scene, S["win"].view_layer, space, S["region"], rv3d.view_matrix, rv3d.window_matrix,
+                                do_color_management=False)
             with ofs.bind():
                 dep = gpu.state.active_framebuffer_get().read_depth(0, 0, S["w"], S["h"])
     finally:
@@ -239,6 +242,17 @@ def pick_depth_convention():
     """The depth buffer may hold the projection's z as it is or squeezed into half range, depending
     on the graphics backend.  Try both on two nearby views and keep the one that reprojects."""
     out = {}
+    probe = {}
+    for mode in ("same_draw", "second_draw"):
+        S["depth_mode"] = mode
+        _rgb, d, _vp = capture()
+        probe[mode] = [float(d.min()), float(d.max())]
+        if d.max() > d.min():
+            break
+    out["depth_min_max_by_mode"] = probe
+    out["depth_mode"] = S["depth_mode"]
+    if not d.max() > d.min():
+        raise RuntimeError("no usable depth from the off-screen draw: %s" % probe)
     for flag in (True, False):
         S["depth_is_half_range"] = flag
         set_orbit(0)

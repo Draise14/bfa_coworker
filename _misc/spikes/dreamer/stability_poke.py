@@ -36,13 +36,14 @@ from mathutils import Euler
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = ARGS[0] if ARGS else os.path.join(os.path.expanduser("~"), "dreamer_stability")
 PORT = int(ARGS[1]) if len(ARGS) > 1 else 8765
+SEND_DEPTH = len(ARGS) > 2 and ARGS[2] == "depth"      # also send a depth picture as guidance (needs stream_worker_dd.py)
 os.makedirs(OUT, exist_ok=True)
 RESULTS = os.path.join(OUT, "stability_results.json")
 
 SIZE = 512
 ORBIT_STEPS = 60
 RUNS = [("baseline", 0.0), ("feedback_30", 0.3), ("feedback_50", 0.5), ("feedback_70", 0.7), ("still_camera", 0.0)]
-R = {"app": bpy.app.version_string, "errors": [], "runs": {}}
+R = {"app": bpy.app.version_string, "errors": [], "runs": {}, "depth_guidance_sent": SEND_DEPTH}
 S = {"tex": None, "offscreen": None, "sock": None, "w": SIZE, "h": SIZE, "win": None, "area": None, "region": None, "space": None,
      "phase": "wait", "run": 0, "depth_is_half_range": True, "depth_mode": "same_draw", "depth_via_list": False}
 
@@ -220,9 +221,20 @@ def reproject(prev_img, prev_world, prev_depth, prev_vp, depth, vp):
     return prev_img[iy, ix], ok
 
 
-def dream(rgb_bottom_up):
+def depth_picture(depth):
+    """Depth as a guidance picture: near is white, empty background black (normalised disparity)."""
+    near = float(depth.min())
+    disp = np.clip((1.0 - depth) / max(1e-9, 1.0 - near), 0.0, 1.0)
+    disp[depth >= 0.99999] = 0.0
+    g = (disp * 255.0).astype(np.uint8)
+    return np.stack([g, g, g], axis=-1)
+
+
+def dream(rgb_bottom_up, depth=None):
     w, h = S["w"], S["h"]
     data = np.ascontiguousarray(rgb_bottom_up[::-1]).tobytes()
+    if SEND_DEPTH and depth is not None:
+        data += np.ascontiguousarray(depth_picture(depth)[::-1]).tobytes()
     S["sock"].sendall(struct.pack("<III", w, h, len(data)) + data)
     head = b""
     while len(head) < 12:
@@ -305,7 +317,7 @@ def do_run(name, mix):
                 blend = (rgb.astype(np.float32) * (1.0 - mix) + warped.astype(np.float32) * mix).astype(np.uint8)
                 src = np.where(valid[..., None], blend, rgb)
         t2 = time.perf_counter()
-        out = dream(src)
+        out = dream(src, depth)
         t3 = time.perf_counter()
         show(out)
         t4 = time.perf_counter()

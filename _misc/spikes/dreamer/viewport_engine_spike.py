@@ -1,0 +1,351 @@
+"""Dreamer spike: can an add-on render engine own the 3D viewport, and get EEVEE's picture too?
+
+Throwaway measuring script (not shipped, nothing imports it).  Run it in a window, not
+in background mode, because it needs the GPU and a 3D View:
+
+    bforartists --factory-startup --python viewport_engine_spike.py -- <out_dir>
+
+It answers, with numbers and two screenshots:
+
+* Poke 2: a custom ``RenderEngine`` draws its own texture in the Rendered view.  Are
+  Blender's overlays (grid, selection outline, gizmos) still drawn on top?
+* Poke 3: while that engine owns the Rendered view, can we get the scene as EEVEE (Material
+  Preview) or Workbench (Solid) draws it, as pixels?  Tried two ways: from inside
+  ``view_draw``, and from a timer with the view's shading switched for the capture.
+* Poke 7 (Blender side only): how long capture, read-back and PNG encoding take at 512 px.
+
+Everything is written to ``<out_dir>/viewport_results.json`` after every step, so a crash
+still leaves the steps before it.  The app quits itself at the end.
+"""
+
+import json
+import os
+import sys
+import time
+import traceback
+
+import bpy
+import gpu
+from gpu_extras.presets import draw_texture_2d
+
+OUT = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.join(os.path.expanduser("~"), "dreamer_spike")
+os.makedirs(OUT, exist_ok=True)
+RESULTS_PATH = os.path.join(OUT, "viewport_results.json")
+
+SIZE = 512
+R = {"app": bpy.app.version_string, "binary": bpy.app.binary_path, "gpu_backend": "", "steps": {}, "errors": []}
+S = {
+    "inits": 0, "updates": 0, "draws": 0,
+    "mode": "checker",          # checker | capture_in_draw | passthrough
+    "in_capture": False, "checker": None, "captured": None, "offscreen": None,
+    "in_draw_result": None,
+    "win": None, "area": None, "region": None, "space": None,
+}
+
+
+def save():
+    with open(RESULTS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(R, fh, indent=1, default=str)
+
+
+def note_error(where):
+    R["errors"].append({"where": where, "trace": traceback.format_exc()[-1500:]})
+    save()
+
+
+def checker_texture():
+    """A loud magenta / teal checker, so it can't be mistaken for anything Blender draws."""
+    if S["checker"] is None:
+        n = 64
+        data = []
+        for y in range(n):
+            for x in range(n):
+                on = ((x // 8) + (y // 8)) % 2
+                data.extend((1.0, 0.0, 1.0, 1.0) if on else (0.0, 0.6, 0.6, 1.0))
+        buf = gpu.types.Buffer('FLOAT', n * n * 4, data)
+        S["checker"] = gpu.types.GPUTexture((n, n), format='RGBA16F', data=buf)
+    return S["checker"]
+
+
+def offscreen():
+    if S["offscreen"] is None:
+        S["offscreen"] = gpu.types.GPUOffScreen(SIZE, SIZE)
+    return S["offscreen"]
+
+
+def capture(context_space, context_region, scene, view_layer):
+    """Draw the 3D view into the off-screen buffer with whatever shading the space has now."""
+    ofs = offscreen()
+    rv3d = context_space.region_3d
+    ofs.draw_view3d(scene, view_layer, context_space, context_region,
+                    rv3d.view_matrix, rv3d.window_matrix, do_color_management=True)
+    return ofs
+
+
+def read_color(ofs):
+    with ofs.bind():
+        fb = gpu.state.active_framebuffer_get()
+        return fb.read_color(0, 0, SIZE, SIZE, 4, 0, 'UBYTE')
+
+
+def read_depth(ofs):
+    with ofs.bind():
+        fb = gpu.state.active_framebuffer_get()
+        return fb.read_depth(0, 0, SIZE, SIZE)
+
+
+def to_numpy(buf, dtype):
+    import numpy as np
+    try:
+        arr = np.frombuffer(buf, dtype=dtype)
+        how = "frombuffer"
+    except Exception:
+        arr = np.array(buf.to_list(), dtype=dtype).ravel()
+        how = "to_list"
+    return arr, how
+
+
+def color_stats(buf):
+    import numpy as np
+    arr, how = to_numpy(buf, np.uint8)
+    px = arr.reshape(-1, 4)[:, :3].astype(np.int32)
+    magenta = np.all(np.abs(px - np.array([255, 0, 255])) < 40, axis=1).mean()
+    teal = np.all(np.abs(px - np.array([0, 153, 153])) < 40, axis=1).mean()
+    return {
+        "read_via": how,
+        "mean_rgb": [round(float(v), 1) for v in px.mean(axis=0)],
+        "std_rgb": [round(float(v), 1) for v in px.std(axis=0)],
+        "distinct_colors": int(len(np.unique(px.reshape(-1, 3), axis=0))),
+        "share_checker_colors": round(float(magenta + teal), 4),
+        "share_black": round(float(np.all(px < 4, axis=1).mean()), 4),
+    }
+
+
+class DREAMER_SPIKE_engine(bpy.types.RenderEngine):
+    bl_idname = "DREAMER_SPIKE"
+    bl_label = "Dreamer Spike"
+    bl_use_preview = False
+    bl_use_eevee_viewport = True  # Material Preview and Solid stay Blender's own.
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        S["inits"] += 1
+
+    def view_update(self, context, depsgraph):
+        S["updates"] += 1
+
+    def view_draw(self, context, depsgraph):
+        S["draws"] += 1
+        region = context.region
+        tex = checker_texture()
+        if S["mode"] == "passthrough" and S["captured"] is not None:
+            tex = S["captured"]
+        elif S["mode"] == "capture_in_draw" and not S["in_capture"] and S["in_draw_result"] is None:
+            S["in_capture"] = True
+            try:
+                t0 = time.perf_counter()
+                ofs = capture(context.space_data, region, depsgraph.scene, context.view_layer)
+                ms = (time.perf_counter() - t0) * 1000.0
+                stats = color_stats(read_color(ofs))
+                S["in_draw_result"] = {"ok": True, "ms": round(ms, 2), "stats": stats}
+            except Exception as ex:
+                S["in_draw_result"] = {"ok": False, "error": "%s: %s" % (type(ex).__name__, ex)}
+            finally:
+                S["in_capture"] = False
+        gpu.state.blend_set('ALPHA_PREMULT')
+        self.bind_display_space_shader(depsgraph.scene)
+        draw_texture_2d(tex, (0, 0), region.width, region.height)
+        self.unbind_display_space_shader()
+        gpu.state.blend_set('NONE')
+
+
+def override():
+    return bpy.context.temp_override(window=S["win"], screen=S["win"].screen, area=S["area"], region=S["region"])
+
+
+def redraw(times=1):
+    for _ in range(times):
+        S["area"].tag_redraw()
+        with override():
+            bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
+
+
+def screenshot(name):
+    path = os.path.join(OUT, name + ".png")
+    with override():
+        bpy.ops.screen.screenshot(filepath=path)
+    small = os.path.join(OUT, name + "_small.jpg")
+    img = bpy.data.images.load(path)
+    w, h = img.size
+    img.scale(480, max(1, int(480 * h / w)))
+    img.filepath_raw = small
+    img.file_format = 'JPEG'
+    img.save()
+    bpy.data.images.remove(img)
+    return {"png": path, "small": small, "window_size": [w, h],
+            "region": [S["region"].x, S["region"].y, S["region"].width, S["region"].height]}
+
+
+# ---------------------------------------------------------------------------------- steps
+
+def step_setup():
+    win = bpy.context.window_manager.windows[0]
+    area = next(a for a in win.screen.areas if a.type == 'VIEW_3D')
+    region = next(r for r in area.regions if r.type == 'WINDOW')
+    S.update(win=win, area=area, region=region, space=area.spaces.active)
+    R["gpu_backend"] = gpu.platform.backend_type_get()
+    R["gpu"] = gpu.platform.renderer_get()
+    bpy.utils.register_class(DREAMER_SPIKE_engine)
+    scene = win.scene
+    R["steps"]["setup"] = {"engine_before": scene.render.engine, "shading_before": S["space"].shading.type,
+                           "region_px": [region.width, region.height]}
+    scene.render.engine = "DREAMER_SPIKE"
+    S["space"].shading.type = 'RENDERED'
+    S["space"].overlay.show_overlays = True
+    S["space"].show_gizmo = True
+
+
+def step_poke2_draw():
+    before = S["draws"]
+    t0 = time.perf_counter()
+    redraw(10)
+    ms = (time.perf_counter() - t0) * 1000.0
+    R["steps"]["poke2_engine_draws"] = {
+        "engine_instances": S["inits"], "view_update_calls": S["updates"],
+        "view_draw_calls_for_10_redraws": S["draws"] - before, "ms_per_redraw": round(ms / 10.0, 2),
+        "shading": S["space"].shading.type, "engine": S["win"].scene.render.engine,
+    }
+    R["steps"]["poke2_screenshot"] = screenshot("poke2_checker_under_overlays")
+
+
+def step_poke3a_in_draw():
+    S["mode"] = "capture_in_draw"
+    redraw(2)
+    S["mode"] = "checker"
+    R["steps"]["poke3a_capture_inside_view_draw"] = S["in_draw_result"] or {"ok": False, "error": "view_draw never ran the capture"}
+
+
+def _timed_capture(shading, repeats=10):
+    space, scene = S["space"], S["win"].scene
+    inits_before, draws_before = S["inits"], S["draws"]
+    out = {"shading": shading}
+    try:
+        space.shading.type = shading
+        cap, rd, dp = [], [], []
+        with override():
+            for i in range(repeats):
+                t0 = time.perf_counter()
+                ofs = capture(space, S["region"], scene, S["win"].view_layer)
+                t1 = time.perf_counter()
+                col = read_color(ofs)
+                t2 = time.perf_counter()
+                dep = read_depth(ofs)
+                t3 = time.perf_counter()
+                cap.append((t1 - t0) * 1000.0)
+                rd.append((t2 - t1) * 1000.0)
+                dp.append((t3 - t2) * 1000.0)
+        import numpy as np
+        darr, _how = to_numpy(dep, np.float32)
+        out.update({
+            "ok": True,
+            "capture_ms_first": round(cap[0], 2), "capture_ms_median_rest": round(sorted(cap[1:])[len(cap[1:]) // 2], 2),
+            "read_color_ms_median": round(sorted(rd)[len(rd) // 2], 2),
+            "read_depth_ms_median": round(sorted(dp)[len(dp) // 2], 2),
+            "color": color_stats(col),
+            "depth": {"min": round(float(darr.min()), 5), "max": round(float(darr.max()), 5),
+                      "share_at_far_plane": round(float((darr >= 0.99999).mean()), 4)},
+        })
+        # Keep the picture as a texture for the pass-through step, and as a PNG.
+        if shading == 'MATERIAL':
+            carr, _h = to_numpy(col, np.uint8)
+            fl = (carr.astype(np.float32) / 255.0)
+            img = bpy.data.images.new("dreamer_capture", SIZE, SIZE, alpha=True)
+            img.pixels.foreach_set(fl)
+            t0 = time.perf_counter()
+            img.filepath_raw = os.path.join(OUT, "poke3_eevee_capture.png")
+            img.file_format = 'PNG'
+            img.save()
+            out["png_encode_and_write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            out["png_bytes"] = os.path.getsize(img.filepath_raw)
+            S["captured"] = gpu.texture.from_image(img)
+    except Exception as ex:
+        out.update({"ok": False, "error": "%s: %s" % (type(ex).__name__, ex)})
+        note_error("capture " + shading)
+    finally:
+        space.shading.type = 'RENDERED'
+    out["engine_instances_created_by_the_switch"] = S["inits"] - inits_before
+    out["view_draw_calls_during"] = S["draws"] - draws_before
+    return out
+
+
+def step_poke3b_material():
+    R["steps"]["poke3b_capture_from_timer_material_preview"] = _timed_capture('MATERIAL')
+
+
+def step_poke3c_solid():
+    R["steps"]["poke3c_capture_from_timer_solid"] = _timed_capture('SOLID')
+
+
+def step_poke3d_rendered():
+    # Control: the same capture with the view left in Rendered (our own engine).
+    R["steps"]["poke3d_capture_from_timer_rendered_control"] = _timed_capture('RENDERED', repeats=3)
+
+
+def step_passthrough():
+    S["mode"] = "passthrough"
+    redraw(3)
+    R["steps"]["passthrough_screenshot"] = screenshot("passthrough_eevee_capture_under_overlays")
+    inits_before = S["inits"]
+    t0 = time.perf_counter()
+    loops = 20
+    for _ in range(loops):
+        S["space"].shading.type = 'MATERIAL'
+        with override():
+            capture(S["space"], S["region"], S["win"].scene, S["win"].view_layer)
+        S["space"].shading.type = 'RENDERED'
+        redraw(1)
+    ms = (time.perf_counter() - t0) * 1000.0
+    R["steps"]["live_loop_capture_then_draw"] = {
+        "loops": loops, "ms_per_loop": round(ms / loops, 2), "fps": round(1000.0 * loops / ms, 1),
+        "engine_instances_created": S["inits"] - inits_before,
+        "note": "each loop: switch to Material Preview, capture 512 px, switch back, redraw the Rendered view once",
+    }
+    S["mode"] = "checker"
+
+
+def step_finish():
+    scene = S["win"].scene
+    S["space"].shading.type = 'SOLID'
+    scene.render.engine = R["steps"]["setup"]["engine_before"]
+    R["totals"] = {"engine_instances": S["inits"], "view_update_calls": S["updates"], "view_draw_calls": S["draws"]}
+    R["finished"] = True
+    save()
+    bpy.ops.wm.quit_blender()
+
+
+STEPS = [step_setup, step_poke2_draw, step_poke3a_in_draw, step_poke3b_material, step_poke3c_solid,
+         step_poke3d_rendered, step_passthrough, step_finish]
+_i = [0]
+
+
+def _tick():
+    if _i[0] >= len(STEPS):
+        return None
+    step = STEPS[_i[0]]
+    _i[0] += 1
+    try:
+        R["last_step_started"] = step.__name__
+        save()
+        step()
+    except Exception:
+        note_error(step.__name__)
+        if step is step_setup:
+            R["finished"] = False
+            save()
+            bpy.ops.wm.quit_blender()
+            return None
+    save()
+    return 0.6
+
+
+bpy.app.timers.register(_tick, first_interval=3.0)

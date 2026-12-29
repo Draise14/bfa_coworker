@@ -58,6 +58,18 @@ def main():
     wrapper = StreamDiffusionWrapper(**kwargs)
     wrapper.prepare(prompt=args.prompt, negative_prompt="", num_inference_steps=50, guidance_scale=1.0)
 
+    # Without TensorRT the fork (as of 2026-12-29) leaves the ControlNet on the CPU and every call then
+    # fails quietly ("Expected all tensors to be on the same device"), giving unguided pictures.  Move it.
+    moved = 0
+    mod = getattr(wrapper.stream, "_controlnet_module", None)
+    if mod is not None:
+        for value in vars(mod).values():
+            for item in (value if isinstance(value, (list, tuple)) else [value]):
+                if isinstance(item, torch.nn.Module):
+                    item.to(device="cuda", dtype=torch.float16)
+                    moved += 1
+    print("controlnet modules moved to the GPU:", moved, flush=True)
+
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", args.port))

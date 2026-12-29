@@ -1,0 +1,72 @@
+{
+ "torch": "2.1.0+cu121",
+ "gpu": "NVIDIA GeForce RTX 4090",
+ "size": [
+  512,
+  336
+ ],
+ "cpu_count": 16,
+ "frames": 100,
+ "xformers": false,
+ "prompt": "a red wooden toy block and a shiny blue glass marble on a grey concrete floor, studio photo, soft light",
+ "settings": {
+  "1step_t35": {
+   "t_index_list": [
+    35
+   ],
+   "ms_median": 184.97,
+   "ms_p90": 268.49,
+   "ms_max": 359.67,
+   "pictures_per_second": 5.4,
+   "ms_median_picture_to_gpu": 109.61,
+   "ms_median_model": 52.86,
+   "ms_median_gpu_to_picture": 20.34,
+   "model_only_per_second": 18.9,
+   "vram_peak_mb": 2633
+  },
+  "1step_t25": {
+   "t_index_list": [
+    25
+   ],
+   "ms_median": 160.09,
+   "ms_p90": 257.99,
+   "ms_max": 458.43,
+   "pictures_per_second": 6.2,
+   "ms_median_picture_to_gpu": 93.67,
+   "ms_median_model": 45.7,
+   "ms_median_gpu_to_picture": 15.68,
+   "model_only_per_second": 21.9,
+   "vram_peak_mb": 2634
+  },
+  "2step_t22_32": {
+   "t_index_list": [
+    22,
+    32
+   ],
+   "ms_median": 112.67,
+   "ms_p90": 180.3,
+   "ms_max": 307.11,
+   "pictures_per_second": 8.9,
+   "ms_median_picture_to_gpu": 57.57,
+   "ms_median_model": 43.72,
+   "ms_median_gpu_to_picture": 11.03,
+   "model_only_per_second": 22.9,
+   "vram_peak_mb": 2645
+  },
+  "1step_t15_strong": {
+   "t_index_list": [
+    15
+   ],
+   "ms_median": 112.04,
+   "ms_p90": 164.65,
+   "ms_max": 247.16,
+   "pictures_per_second": 8.9,
+   "ms_median_picture_to_gpu": 53.14,
+   "ms_median_model": 41.99,
+   "ms_median_gpu_to_picture": 10.15,
+   "model_only_per_second": 23.8,
+   "vram_peak_mb": 2645
+  }
+ },
+ "load_s": 4.5
+}

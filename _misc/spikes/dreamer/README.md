@@ -195,6 +195,48 @@ Same script, same machine, about an hour later (GPU still shared with desktop pr
 
 Results: `results/round_trip_results_run2.json`.
 
+### StreamDiffusion (second backend, speed only)
+
+![Source capture, then four StreamDiffusion settings](results/stream_sheet.jpg)
+
+*Top row: the EEVEE capture, 1 step light, 1 step medium. Bottom row: 2 steps, 1 step strong.*
+
+`streamdiffusion/stream_spike.py`: StreamDiffusion (Apache-2.0 code) with SD-Turbo and the tiny
+VAE, image to image on the same capture, 100 pictures per setting, 512 × 336. Own Python 3.10
+environment with torch 2.1 (cu121). **No TensorRT and no xformers**, so this is the slow way to
+run it. No Blender and no transport in the loop: picture in memory to picture in memory.
+
+| Setting | Whole picture | Model only | Picture → GPU | GPU → picture | Per second (whole / model) |
+|---|---|---|---|---|---|
+| 1 step, light (t 35) | 185 ms | 53 ms | 110 ms | 20 ms | 5.4 / 18.9 |
+| 1 step, medium (t 25) | 160 ms | 46 ms | 94 ms | 16 ms | 6.2 / 21.9 |
+| 2 steps (t 22, 32) | 113 ms | 44 ms | 58 ms | 11 ms | 8.9 / 22.9 |
+| 1 step, strong (t 15) | 112 ms | 42 ms | 53 ms | 10 ms | 8.9 / 23.8 |
+
+- **The model runs at about 19 to 24 pictures per second here**, five to seven times the best
+  ComfyUI number above, and uses 2.6 GB of video memory.
+- **The machine was not idle, so these are low readings.** The CPU showed 100 % load from other
+  programs during the run, and the graphics card sat near 10 % use at low clock speed: the model
+  was waiting for the CPU. The two CPU-side steps (turning the picture into a tensor and back)
+  cost more than the model itself and shrank as the run went on, which fits a busy CPU rather
+  than a fixed cost. In Dreamer those steps would be done differently anyway.
+- **Quality is clearly below FLUX.2 klein.** The ball turns lumpy, small artefacts appear, and at
+  the strong setting the floor becomes a slab. This is an SD 2.1-class model at one step.
+- **No depth or other guidance was used.** Upstream StreamDiffusion does not list ControlNet
+  support. A maintained fork (Daydream) and ComfyUI nodes built on it (ComfyStream) add SDXL and
+  ControlNet; neither was tried.
+- SD-Turbo's licence was not read; treat it as restricted until it is. Used to measure only.
+- Installed outside the repo: environment in `Z:\AI\StreamDiffusion_spike`, model files in the
+  maintainer's shared `models\diffusers` folder (`sd-turbo`, `taesd`).
+
+Results: `results/stream_results.json` (second run; a first run without the stage split gave
+7.8, 8.7, 8.8 and 6.9 whole pictures per second).
+
+**Where this leaves the speed question.** Fast and good are in two different places today: klein
+through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
+per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an
+idle machine, the SDXL and ControlNet fork, and klein outside ComfyUI's job queue.
+
 Viewport results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json` (local
 folder paths trimmed after the run; the 5.2.3 file is from the script one commit before the
 splash fix, same measurements).

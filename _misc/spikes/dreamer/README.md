@@ -1,0 +1,187 @@
+# 🌙 Dreamer spike: ComfyUI as a render engine in the viewport
+
+**Status**: 🚧 In progress. Blender-side pokes 2 and 3 are done and measured (2026-12-29). The
+ComfyUI plumbing is written and tested against a stand-in server only. Pokes 1, 4, 5, 6, 7 and 8
+need a real ComfyUI with a model and are **not run yet**.
+
+Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md`. Throwaway code: nothing
+here is imported by the add-on and nothing in `addon/` or `mcp/` changed.
+
+## 🔭 Overview
+
+The idea is a render engine called Dreamer: Blender supplies the picture and depth of the scene,
+a ComfyUI workflow turns that into the final look, and the result is shown in the 3D View with
+gizmos, outlines and the grid still on top. The biggest unknown on the Blender side was whether an
+add-on can do this at all without a C++ change. **It can.** An add-on engine draws its own image
+in the Rendered view, Blender draws its overlays over it, and the same add-on can grab the scene as
+EEVEE draws it (colour and depth) fast enough to not be the slow part. What is still unproven is
+everything that needs a real model: the actual round trip, the speed per frame, and how stable the
+picture stays while the camera moves.
+
+![The spike engine's test pattern with Blender's overlays on top](results/poke2_checker_under_overlays.jpg)
+
+*The pink and teal pattern is drawn by the spike engine. The selection outline, move gizmo, grid
+lines, 3D cursor, navigation gizmo and text are Blender's, drawn on top without any work from us.*
+
+![EEVEE's picture, captured at 512 px and drawn back by the spike engine](results/poke3_eevee_capture_drawn_by_engine.jpg)
+
+*Here the engine draws a 512 × 336 capture of the scene as EEVEE (Material Preview) shows it. In
+Dreamer the diffusion result takes the place of this picture. Outline and gizmo line up with it.*
+
+## 🧭 What we learned
+
+| # | Question | Answer | How sure |
+|---|---|---|---|
+| 2 | Does an add-on engine keep gizmos, outlines and wireframes? | ✅ Yes, Blender draws them over the engine's image | Seen in the screenshot, two versions |
+| 3 | Can we get EEVEE's picture while our engine owns the Rendered view? | ✅ Yes, colour and depth, from a timer | Measured, two versions |
+| 3 | Can we get it from inside the engine's own draw call? | ❌ No: `Nested off-screen drawing not supported` | Same error on both versions |
+| 3 | Do we have to flip the visible view to Material Preview to capture? | ❌ No, a second 3D View can do it (see the catch below) | Measured |
+| 7 | Is Blender's side fast enough for a live preview? | ✅ Capture and read-back take about 4 to 30 ms at 512 px | Noisy, see numbers |
+| – | Is the ComfyUI plumbing itself slow? | Probably not: about 4 ms on loopback against a stand-in server | **Not** a real ComfyUI |
+| 1, 4–8 | Round trip, masks, video, consistency, real speed, stability | ⏳ Not run | Needs a model |
+
+So **engine option A** from the plan (an add-on engine with EEVEE underneath) works on Bforartists
+5.2.3 and 5.3.1. Option C (a native hook in Bforartists) is not needed to get started.
+
+### ⚠️ Catches found on the way
+
+- **Capturing has to happen outside the draw call.** The engine's `view_draw` can only draw. A
+  timer does the capture and hands the picture over. That fits the design anyway (capture, send,
+  wait, show), but it means the picture under the gizmos is always at least one step behind.
+- **The second 3D View is a real editor on screen.** In the spike another editor (the Properties
+  editor) was turned into a 3D View to capture through. A shipping version needs somewhere to put
+  it that the artist does not see or lose: a tiny area, a separate small window, or going back to
+  flipping the visible view. Not solved here.
+- **Flipping the visible view works but restarts our engine every time.** 20 capture loops created
+  40 engine instances. Anything the engine keeps (connection, last picture) must live outside it.
+- **Overlays are not hidden by the picture.** Our engine gives Blender no depth, so grid lines and
+  outlines draw across everything, including objects that should cover them. Whether the engine can
+  hand over the captured depth so overlays are covered correctly is untested.
+- **A crash at quit, twice.** The first two runs ended with an access violation while quitting
+  (EEVEE freeing its Material Preview world, `MEM_CacheLimiter_unmanage`). After the script was
+  changed to free its off-screen buffer, textures and images before quitting, three runs quit
+  cleanly. The cause is not pinned down: it may be our clean-up order or a bug in these alpha
+  builds. Worth watching, because a crash at quit is the kind of thing that loses trust.
+- **Our own engine cannot be captured this way.** Capturing the view while it is in Rendered mode
+  gives a black picture and empty depth. Fine for Dreamer, it never needs its own output back.
+- **Colour is unchecked.** The capture is 8-bit and already has the view transform applied
+  (`do_color_management=True`), which is what an image model wants. The engine then draws its
+  texture through `bind_display_space_shader`, which expects scene-linear input, so a returned
+  picture may get the view transform a second time. The spike did not compare colours, so this is
+  a suspicion to test, not a finding.
+
+## 🔬 Numbers
+
+Machine: RTX 4090, Windows, Vulkan backend. Window 1280 × 800, 3D View 1063 × 693, capture
+512 × 336. Ranges are over three windowed runs with the test scene on Bforartists 5.3.1 (Blender
+5.4.0 alpha) and one on 5.2.3 (Blender 5.3.0 alpha). In one of them both versions were open at
+once, so treat the ranges as rough. Only the last 5.3.1 run and the 5.2.3 run are kept as JSON.
+
+| Step | Time | Note |
+|---|---|---|
+| Engine draws its texture, per redraw of the window | 13 to 24 ms | Whole window redraw, likely held by the display's refresh |
+| First EEVEE capture | 93 to 261 ms | One-off: shaders and Material Preview lighting load |
+| EEVEE capture after that | 2.6 to 12.7 ms | `GPUOffScreen.draw_view3d`, overlays off |
+| Solid (Workbench) capture | 0.4 to 1.5 ms | Cheap fallback source |
+| Read colour back to memory | 1.1 to 21 ms | `read_color`, 8-bit; very noisy between runs |
+| Read depth back to memory | 0.8 to 9.6 ms | `read_depth`, float |
+| PNG encode and write through `bpy.data.images` | 16 to 45 ms | Slowest Blender-side step; a real build should encode in memory |
+| Loop: flip view, capture, flip back, redraw | 40 to 57 ms (18 to 25 per second) | Restarts the engine twice per loop |
+| Loop: capture through second view, read colour, redraw | 27 to 55 ms (18 to 37 per second) | Engine is not restarted |
+
+The maintainer's own measurement of a fast image model at 512 px is 5 to 10 pictures per second,
+so 100 to 200 ms each. Against that, Blender's side is a small part **if** the PNG step is replaced.
+This is an estimate from separate measurements, not a measured end-to-end frame.
+
+Stand-in server (`comfy/results/overhead_fake_server.json`, loopback, no image generation, 30 runs):
+upload, submit, wait and fetch add up to about 4 ms. That number leaves out three things: the 50 ms
+polling wait a real job would hit, a second upload for depth, and realistic image sizes.
+
+Raw results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json`.
+Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_capture_512.png`.
+
+## 🧰 What is in this folder
+
+| Path | Runs in | What it is |
+|---|---|---|
+| `viewport_engine_spike.py` | Bforartists, in a window | Pokes 2 and 3 plus Blender-side timing. Builds its own small scene, writes JSON and screenshots, quits itself |
+| `comfy/comfy_client.py` | plain Python, standard library only | Upload, submit, poll, fetch, interrupt, "which nodes are missing" check, timed round trip |
+| `comfy/fake_comfy_server.py` | plain Python | Stand-in for ComfyUI's HTTP routes, echoes the uploaded picture back |
+| `comfy/test_comfy_spike.py` | plain Python | 5 tests of the client against the stand-in |
+| `comfy/measure_overhead.py` | plain Python | Times the plumbing against the stand-in |
+| `comfy/workflows/img2img_depth_sdxl.json` | – | **Unverified draft** of an image-to-image workflow with depth guidance, core nodes only |
+
+### Rerun
+
+```sh
+# Viewport pokes (use absolute paths; output goes outside the repo). About 15 seconds.
+bforartists --factory-startup --enable-event-simulate \
+  --python _misc/spikes/dreamer/viewport_engine_spike.py -- <out_dir>
+
+# ComfyUI plumbing against the stand-in server
+python -B -m unittest discover -s _misc/spikes/dreamer/comfy -p "test_*.py"
+python -B _misc/spikes/dreamer/comfy/measure_overhead.py
+```
+
+Run the viewport script with a clean profile (`BLENDER_USER_RESOURCES` pointing at an empty folder
+and no inherited `OCIO` or `BLENDER_*` variables) so it cannot touch a working setup.
+
+## 📚 Research notes
+
+**Blender**
+
+- `RenderEngine.view_update` and `view_draw` are the two calls an add-on engine gets for the
+  viewport. Blender composites the engine's image first and its overlays after, which is why
+  gizmos and outlines come for free.
+- `bl_use_eevee_viewport = True` keeps Material Preview as EEVEE while our engine is selected.
+  That is what makes "EEVEE underneath" possible without touching the scene's engine setting.
+- `gpu.types.GPUOffScreen.draw_view3d(scene, view_layer, space, region, view_matrix,
+  projection_matrix, do_color_management=True)` draws a 3D View into a buffer with the shading of
+  the `space` it is given, and any camera matrices. Colour and depth are then read from the bound
+  framebuffer.
+- Not looked at yet: render passes proper (normals, object IDs, motion vectors). The viewport
+  capture gives colour and depth only. IDs for per-object prompts (poke 4) probably need a second
+  capture with flat ID colours, or a real render.
+
+**ComfyUI** (from its server documentation)
+
+- A workflow in "API format" is a plain dictionary of nodes. `POST /prompt` queues it and answers
+  with an id, or with `node_errors` when a node or model is missing.
+- Results can be fetched after the fact (`/history/{id}` then `/view`) or pushed over the
+  websocket. A built-in node, `SaveImageWebsocket`, sends the finished picture straight over the
+  websocket without writing it to disk, which is the better fit for a live preview. The spike
+  client only does the fetch-after way, because Python's standard library has no websocket client.
+  A real build needs a small websocket client of our own or a vendored one (licence to check).
+- `/system_stats` reports free video memory, `/object_info` lists installed node classes (used by
+  the "missing nodes" check), `/interrupt` stops the running job, `/queue` shows what is waiting.
+- Comfy Cloud takes the same workflow format with an API key and needs a paid subscription.
+- Open: interrupt stops the running job only. Jobs already queued behind it need removing
+  separately. For a live view we should never queue more than one job ahead.
+
+**Models and licences** (weights are licensed separately from code)
+
+- SDXL base 1.0: CreativeML Open RAIL++-M, commercial use allowed with use restrictions.
+- SDXL Turbo: Stability's own licence. Free for research and non-commercial use, and under the
+  Community Licence for people and organizations below 1 M USD yearly revenue. Above that it needs
+  a paid licence. We could point to it but should not make it the default Look without saying so.
+- Not checked yet: licences of the fast distillations for SDXL (few-step LoRAs and checkpoints),
+  of depth ControlNets for SDXL, and of the newer fast image models. This has to be done before
+  any model is named as a default.
+
+## 🧪 State of the machine used
+
+ComfyUI Desktop 0.37.2 is installed but was not running, and its shared model folders are empty
+(no checkpoint, ControlNet, VAE or LoRA). That is why the pokes that need a model were not run.
+
+## ➡️ Next
+
+1. **Poke 1 and 7** (round trip and real speed): start ComfyUI, download one fast image model and
+   one depth ControlNet with licences we are fine with, fix the draft workflow against the real
+   node list, and time capture → ComfyUI → picture in the viewport end to end.
+2. **Websocket return path**: replace polling with `SaveImageWebsocket` and measure the difference.
+3. **Where the capturing view lives**: tiny area, extra window, or flipping. Pick one by trying
+   them with a person at the mouse (orbiting, Edit Mode, playback).
+4. **Depth hand-over and colour**: let overlays be covered by objects, and draw the returned
+   picture without the second view transform.
+5. **Poke 8** (stability while orbiting with a fixed seed), then 4, 6 and 5.
+6. Reproduce or rule out the quit crash on a release build.

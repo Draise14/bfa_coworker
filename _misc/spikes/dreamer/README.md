@@ -426,6 +426,38 @@ masks, no ControlNet, the same seed for every frame. 768 × 496, about 0.95 s pe
 
 Results: `results/object_prompts_results.json` (prompts as sent, timings).
 
+### The stills path in the viewport ("paused" state)
+
+| Plain viewport (EEVEE) | Dreamer, photo | Dreamer, watercolor |
+|---|---|---|
+| ![viewport](results/paused_1_viewport.jpg) | ![photo](results/paused_2_photo.jpg) | ![watercolor](results/paused_4_watercolor.jpg) |
+
+*Window screenshots of Bforartists 5.3.1. Same scene, same selection, same move gizmo. In the
+second and third the render engine is the spike's "Dreamer" (see the Render Engine field on the
+right) and the picture in the 3D View came from ComfyUI. Camera turned, oil style:
+`results/paused_5_oil_camera_turned.jpg`.*
+
+`paused_viewport_spike.py` joins the pieces inside Blender: the add-on side captures the view
+as EEVEE draws it, builds the prompt from the objects' own prompts and the view style, sends both
+to ComfyUI (FLUX.2 klein 4B, 4 steps, 768 × 496) with the standard-library client, and the
+custom engine draws the answer in the Rendered view. Blender adds outline, gizmo, grid, cursor.
+
+| Stage | Time |
+|---|---|
+| Capture (includes saving a PNG) | about 37 ms |
+| ComfyUI | 0.9 to 1.1 s (4.4 s the first time, model load) |
+| Result into the viewport | about 10 ms |
+
+- **This is the stills renderer in its smallest form**: stop moving, wait about a second, see
+  the dreamed scene with your gizmos on it.
+- The selection outline sits on the dreamed monkey in these shots, so klein kept the silhouette
+  closely enough here. Not measured, and one scene only.
+- The HTTP call blocks Blender for that second in this spike; a real build does it off the main
+  thread and shows EEVEE meanwhile.
+- The picture is 768 px stretched over the view. Full-size and upscaled stills are not done.
+
+Results: `results/paused_results.json` (timings and the prompts as sent).
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

@@ -38,12 +38,55 @@ engine, and a stability ladder that starts with the data Blender already has.
 - Many usable Look templates.
 - Setup has to be easy, similar to how the local LLM setup is built.
 
+### 0.2a The three workflows (maintainer, 2026-12-29)
+
+Dreamer is three workflows that hand over to each other, not one renderer that has to do
+everything. This takes the hardest demand (a live view as steady as a final render) off the table:
+each workflow gets steadiness from the place best suited to give it.
+
+```mermaid
+flowchart LR
+    S[3D scene, drawing tools] --> W1[1 · 3D to Dream: live view and still]
+    W1 -->|keep it| W2[2 · Dream to 3D: per object, splats for detail]
+    W1 -->|style frame| W3[3 · Dream to Video: video model over a playblast]
+    W2 --> E[EEVEE or Cycles, coherent by construction]
+    W3 --> V[Finished shot]
+    W1 --> C[Passes for compositor, files on disk]
+```
+
+| | 1 · 3D to Dream | 2 · Dream to 3D | 3 · Dream to Video |
+|---|---|---|---|
+| What it is | The scene dreamed in the viewport and as a rendered still. What you see is what renders | The dream made permanent in the scene | A cheap playblast turned into a dreamed shot |
+| For | Finding and controlling the look with 3D and drawing tools | Tumbling, layout, animation that must hold together | Final animation |
+| Input | Viewport or camera view, depth, edges, prompts, Look | A dream from workflow 1 | Playblast or EEVEE/Cycles render, plus one or a few style frames from workflow 1 |
+| Output | Picture in the viewport, still on disk, passes for compositing | Objects in the scene: image-to-3D per object, textures, Gaussian splats for detail that leaves the surface. Shows in EEVEE and Cycles | Video |
+| Steadiness comes from | Guidance and a still camera. Some flicker while moving is accepted | The scene itself: nothing is re-dreamed per frame | The video model, which is built for it |
+| Backend | Streaming worker (live), ComfyUI (paused, still) | ComfyUI (image-to-3D, de-lighting, PBR), then Blender | ComfyUI or a cloud video model |
+| Sub-modes | Viewport, camera frame, F12 still | Per scene, per section, per object; with or without PBR generation and de-lighting for relighting | Guide from viewport, EEVEE or Cycles; one frame or several keyframes; strength |
+
+- **Workflow 1 is the style guide for the other two.** Its job is control and a picture worth
+  keeping, not a finished animation.
+- **Workflow 2 has levels**, built upward only as needed: (a) the whole frame as splats with the
+  light painted in; (b) the same split per object with Blender's object IDs so things can be moved
+  and animated; (c) relightable, with PBR materials from de-lighting. A dreamed object with
+  painted-in light next to a normally lit one looks like two worlds, which is the reason (c) exists.
+- **Workflow 3 moves the consistency problem to video models** and feeds them what they are good
+  with: a steady playblast for motion and a style frame for look. Local video models and hosted
+  ones are both in scope; which ones is open.
+- The backend can stay ComfyUI for everything except the live view.
+- Blender 5.3 and later hold Gaussian splats natively (a point cloud type, shown by Workbench,
+  EEVEE and Cycles), and on Bforartists 5.3.1 an add-on can create one from Python. Checked
+  2026-12-29: creating the data-block and switching its type works; filling and displaying one
+  is not tried yet.
+- Related tools to look at for workflow 3, as references only (nothing copied): Mixar's Blender
+  build and the Pallaidium add-on.
+
 ### 0.3 What was measured (RTX 4090, 512 × 336, busy machine, details in the spike README)
 
 | Question | Result |
 |---|---|
 | Overlays over an add-on engine's picture | Yes: gizmo, outline, grid, cursor. Wireframe overlay and Edit Mode not tried |
-| EEVEE colour and depth under our engine | Yes, from a timer (not from inside `view_draw`). About 5 to 16 ms with depth on a still scene; 10 ms colour only in the live loop |
+| EEVEE colour and depth under our engine | Yes, from a timer (not from inside `view_draw`). About 5 to 16 ms with depth on a still scene; 10 ms colour only in the live loop. Depth needs a second draw with overlays on: with overlays off the depth buffer came back empty |
 | ComfyUI, FLUX.2 klein 4B, 2 steps, capture as reference | 307 ms per picture, good look, layout held without depth (one still picture, 512 × 336) |
 | ComfyUI, SDXL Turbo, 1 to 2 steps, no depth | 328 to 459 ms (471 to 648 ms with depth). A floor near 0.3 s per job is inferred, not broken down |
 | StreamDiffusion + SD-Turbo, 1 to 2 steps, no TensorRT | 42 to 53 ms for the model (44 ms at 2 steps), 112 to 185 ms with the picture conversions of that test; rough look |
@@ -88,14 +131,14 @@ can try, 7 and 8 depend on models.
 
 | Rung | Idea | Cost | Status |
 |---|---|---|---|
-| 1 | Pin the shape: depth and edge guidance (ControlNet) | One more model, some speed. Upstream StreamDiffusion does not list ControlNet support: needs the Daydream fork or ComfyStream, neither tried | Next poke |
+| 1 | Pin the shape: depth and edge guidance (ControlNet) | One more model, some speed. Needs the Daydream fork of StreamDiffusion | **Tested with depth: unsteadiness 5.8 → 4.3 (floor 1.5), shape holds, painted pattern still changes.** Edges (canny, scribble) next, since a pattern is texture and depth cannot hold it |
 | 2 | Same start noise every picture | Free | Done in the spike; not enough alone |
-| 3 | Reproject the last result (depth and camera first, motion vectors later) and feed it in as the start picture; fill newly visible areas from the capture | A warp per frame | Untested |
-| 4 | Move the noise with the surface instead of keeping it fixed on screen (noise warping) | A warp per frame | Untested |
-| 5 | Let each picture look at features of earlier ones (feature bank, as in StreamV2V) | Model-side change | Untested |
-| 6 | Paint in texture space: project results onto the objects, so the surface itself remembers | Large | Idea only |
+| 3 | Reproject the last result with depth and camera and mix it into the input; fill newly visible areas from the capture | A warp per frame | **Tested: alone it drifts away from the scene (9.9 to 20 against 5.8). With depth guidance it no longer runs away but is still no better than none (5.0 against 4.3).** Needs a way that does not compound |
+| 4 | Move the noise with the surface instead of keeping it fixed on screen: render a noise texture mapped to the objects and use it as start noise. Object IDs (Cryptomatte) alone are not enough, noise fixed per object still stands still on screen | A render pass | Untested. Rendered noise gets stretched, which models may not accept |
+| 5 | Let each picture look at features of earlier ones (feature bank, as in StreamV2V; built into the Daydream fork as cached attention) | Model-side | Blocked: in the fork it needs the TensorRT install |
+| 6 | Keep the dream in the scene: workflow 2 (textures, splats) | Large | Now a workflow of its own, see 0.2a |
 | 7 | A model trained for it: G-buffer in, steady picture out (research: FrameDiffuser, RenderFlow; product: DLSS 5, closed) | Needs such a model with open weights | Watch |
-| 8 | A video model for final animation | Slow, heavy | F12 only |
+| 8 | A video model for final animation | Slow, heavy | Now workflow 3, see 0.2a |
 
 Reference points (not dependencies). Read from their public pages and papers on 2026-12-29,
 **not tested by us**:
@@ -169,7 +212,7 @@ Weights are never bundled. Each Look names its licences before download. Licence
 
 `plan_2027_q1.md` keeps a go/no-go for Dreamer in March; step 1 is what feeds it.
 
-1. **Stability pokes**, rungs 1, 3, 5 on the vase scene, plus a poke for motion vectors and
+1. **Stability pokes** for workflow 1 (rungs 1 and 3 done; next edges, surface noise, rung 5) on the vase scene, plus a poke for motion vectors and
    object IDs. Also TensorRT and an idle machine for honest speed. These run on SD-Turbo before
    the live model is chosen, so results may not carry over to another model; shortlist models
    alongside. Decision point: is the live path steady enough to be worth shipping?
@@ -181,8 +224,13 @@ Weights are never bundled. Each Look names its licences before download. Licence
 5. **Looks and UI**: a first set of three to five Looks (many more are wanted), panel,
    per-object prompts with ID masks.
 6. **Setup and Coworker tools.**
-7. **Passes to compositor and Sequencer, animation to disk**, including the video-model route
-   for final animation.
+7. **Passes to compositor and Sequencer, stills to disk.**
+8. **Workflow 2 pokes**: one dreamed frame lifted into splats with Blender's depth, then split per
+   object, then image-to-3D per object. PBR and de-lighting last.
+9. **Workflow 3 pokes**: playblast plus a style frame through a video model in ComfyUI.
+
+Steps 8 and 9 do not depend on steps 3 to 7 and can be poked early, since they decide how steady
+workflow 1 really has to be.
 
 ---
 

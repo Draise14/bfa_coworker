@@ -48,7 +48,7 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, "stream_results.json")
     out = {"torch": torch.__version__, "gpu": torch.cuda.get_device_name(0), "size": [args.width, args.height],
-           "frames": args.frames, "xformers": args.xformers, "prompt": PROMPT, "settings": {}}
+           "cpu_count": os.cpu_count(), "frames": args.frames, "xformers": args.xformers, "prompt": PROMPT, "settings": {}}
 
     def save():
         with open(path, "w", encoding="utf-8") as fh:
@@ -72,17 +72,28 @@ def main():
             stream.prepare(prompt=PROMPT, num_inference_steps=50, guidance_scale=0.0)
             for _ in range(max(4, len(t_index) * 2)):        # fill the pipeline's buffer
                 stream(source)
-            times = []
+            # Three stages, timed apart: picture -> GPU tensor, the model, GPU tensor -> picture.
+            pre, model, post = [], [], []
             for _ in range(args.frames):
-                t = time.perf_counter()
-                x = stream(source)
-                image = postprocess_image(x, output_type="pil")[0]
+                t0 = time.perf_counter()
+                x_in = stream.image_processor.preprocess(source, args.height, args.width).to(device=stream.device, dtype=stream.dtype)
                 torch.cuda.synchronize()
-                times.append((time.perf_counter() - t) * 1000.0)
+                t1 = time.perf_counter()
+                x = stream(x_in)
+                torch.cuda.synchronize()
+                t2 = time.perf_counter()
+                image = postprocess_image(x, output_type="pil")[0]
+                t3 = time.perf_counter()
+                pre.append((t1 - t0) * 1000.0)
+                model.append((t2 - t1) * 1000.0)
+                post.append((t3 - t2) * 1000.0)
             image.save(os.path.join(args.out, name + ".png"))
-            times.sort()
+            times = sorted(a + b + c for a, b, c in zip(pre, model, post))
             rec.update({"ms_median": round(statistics.median(times), 2), "ms_p90": round(times[int(len(times) * 0.9)], 2),
                         "ms_max": round(times[-1], 2), "pictures_per_second": round(1000.0 / statistics.median(times), 1),
+                        "ms_median_picture_to_gpu": round(statistics.median(pre), 2), "ms_median_model": round(statistics.median(model), 2),
+                        "ms_median_gpu_to_picture": round(statistics.median(post), 2),
+                        "model_only_per_second": round(1000.0 / statistics.median(model), 1),
                         "vram_peak_mb": int(torch.cuda.max_memory_allocated() / 2**20)})
         except Exception as ex:  # a spike: record and move on
             rec["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:500])

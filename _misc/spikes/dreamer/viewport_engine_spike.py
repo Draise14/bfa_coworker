@@ -3,9 +3,10 @@
 Throwaway measuring script (not shipped, nothing imports it).  Run it in a window, not
 in background mode, because it needs the GPU and a 3D View:
 
-    bforartists --factory-startup <any.blend> --python viewport_engine_spike.py -- <out_dir>
+    bforartists --factory-startup --enable-event-simulate --python viewport_engine_spike.py -- <out_dir>
 
-(Opening a file keeps the splash screen away, which otherwise covers the screenshots.)
+(``--enable-event-simulate`` lets the script press Escape to close the splash screen, which
+otherwise covers the middle of the screenshots.  Without the flag the rest still runs.)
 
 It answers, with numbers and two screenshots:
 
@@ -262,6 +263,17 @@ def build_scene(scene):
     rv3d.view_rotation = Euler((1.1, 0.0, 0.75)).to_quaternion()
 
 
+def step_splash():
+    win = bpy.context.window_manager.windows[0]
+    try:
+        win.event_simulate(type='MOUSEMOVE', value='NOTHING', x=win.width // 2, y=win.height // 2)
+        win.event_simulate(type='ESC', value='PRESS')
+        win.event_simulate(type='ESC', value='RELEASE')
+        R["splash"] = "escape sent"
+    except Exception as ex:
+        R["splash"] = "not closed: %s" % ex
+
+
 def step_setup():
     prefs = bpy.context.preferences
     prefs.view.show_splash = False
@@ -491,7 +503,7 @@ def step_quit():
     bpy.ops.wm.quit_blender()
 
 
-STEPS = [step_setup, step_poke2_draw, step_poke3a_in_draw, step_poke3b_material, step_poke3c_solid,
+STEPS = [step_splash, step_setup, step_poke2_draw, step_poke3a_in_draw, step_poke3b_material, step_poke3c_solid,
          step_poke3d_rendered, step_passthrough, step_helper_view, step_finish, step_quit]
 _i = [0]
 

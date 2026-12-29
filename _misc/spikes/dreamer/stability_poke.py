@@ -250,7 +250,7 @@ def pick_depth_convention():
             vs.view_transform = transform
             S["depth_mode"] = mode
             _rgb, dd, _vp = capture()
-            probe["%s / %s" % (transform, mode)] = [float(dd.min()), float(dd.max())]
+            probe["%s / %s" % (transform, mode)] = [float(dd.min()), float(dd.max()), "colour mean %.1f" % float(_rgb.mean())]
             if d is None and dd.max() > dd.min():
                 d, picked = dd, (transform, mode)
     out["depth_min_max_by_setting"] = probe
@@ -365,6 +365,11 @@ def _tick():
         S["space"].shading.type = 'RENDERED'
         S["sock"] = socket.create_connection(("127.0.0.1", PORT), timeout=20)
         S["sock"].setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        S["phase"] = "probe"
+        return 0.5
+    if ph == "probe":                           # a tick later, so the window has drawn the new scene once
+        with override():
+            bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=2)
         for _ in range(3):
             capture()
         pick_depth_convention()

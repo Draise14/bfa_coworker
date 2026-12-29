@@ -44,7 +44,7 @@ ORBIT_STEPS = 60
 RUNS = [("baseline", 0.0), ("feedback_30", 0.3), ("feedback_50", 0.5), ("feedback_70", 0.7), ("still_camera", 0.0)]
 R = {"app": bpy.app.version_string, "errors": [], "runs": {}}
 S = {"tex": None, "offscreen": None, "sock": None, "w": SIZE, "h": SIZE, "win": None, "area": None, "region": None, "space": None,
-     "phase": "wait", "run": 0}
+     "phase": "wait", "run": 0, "depth_is_half_range": True}
 
 
 def save():
@@ -180,7 +180,10 @@ def world_points(depth, vp):
     xs = (np.arange(w) + 0.5) / w * 2.0 - 1.0
     ys = (np.arange(h) + 0.5) / h * 2.0 - 1.0
     gx, gy = np.meshgrid(xs, ys)
-    clip = np.stack([gx, gy, depth.astype(np.float64) * 2.0 - 1.0, np.ones_like(gx)], axis=-1)
+    z = depth.astype(np.float64)
+    if S["depth_is_half_range"]:           # depth buffer holds (z + 1) / 2 of the matrix's z, the OpenGL way
+        z = z * 2.0 - 1.0
+    clip = np.stack([gx, gy, z, np.ones_like(gx)], axis=-1)
     world = clip @ np.linalg.inv(vp).T
     return world / world[..., 3:4]
 
@@ -231,6 +234,27 @@ def show(rgb_bottom_up):
         bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
 
 
+def pick_depth_convention():
+    """The depth buffer may hold the projection's z as it is or squeezed into half range, depending
+    on the graphics backend.  Try both on two nearby views and keep the one that reprojects."""
+    out = {}
+    for flag in (True, False):
+        S["depth_is_half_range"] = flag
+        set_orbit(0)
+        rgb0, d0, vp0 = capture()
+        set_orbit(1)
+        rgb1, d1, vp1 = capture()
+        w, ok = reproject(rgb0, world_points(d0, vp0), d0, vp0, d1, vp1)
+        err = float(np.abs(w.astype(np.float32) - rgb1.astype(np.float32))[ok].mean()) if ok.any() else None
+        out["half_range" if flag else "as_is"] = {"share_valid": round(float(ok.mean()), 3), "error": None if err is None else round(err, 2)}
+    S["depth_is_half_range"] = out["half_range"]["share_valid"] >= out["as_is"]["share_valid"]
+    out["picked"] = "half_range" if S["depth_is_half_range"] else "as_is"
+    out["backend"] = gpu.platform.backend_type_get()
+    out["depth_min_max"] = [float(d1.min()), float(d1.max())]
+    R["depth_convention"] = out
+    save()
+
+
 def do_run(name, mix):
     still = name == "still_camera"
     steps = 30 if still else ORBIT_STEPS + 10          # 10 extra steps to settle before scoring
@@ -255,11 +279,13 @@ def do_run(name, mix):
         t3 = time.perf_counter()
         show(out)
         t4 = time.perf_counter()
-        if n >= 10 and prev is not None and valid.any():
-            err_out.append(float(np.abs(out.astype(np.float32) - warped.astype(np.float32))[valid].mean()))
-            wc, vc = reproject(prev_cap, prev[1], prev[2], prev[3], depth, vp)
-            err_cap.append(float(np.abs(rgb.astype(np.float32) - wc.astype(np.float32))[vc].mean()))
+        if n >= 10 and prev is not None:
             share.append(float(valid.mean()))
+            if valid.any():
+                err_out.append(float(np.abs(out.astype(np.float32) - warped.astype(np.float32))[valid].mean()))
+                wc, vc = reproject(prev_cap, prev[1], prev[2], prev[3], depth, vp)
+                if vc.any():
+                    err_cap.append(float(np.abs(rgb.astype(np.float32) - wc.astype(np.float32))[vc].mean()))
             times.append((t4 - t0) * 1000.0)
             warp_ms.append((t2 - t1) * 1000.0)
         if n >= 10 or still:
@@ -269,8 +295,9 @@ def do_run(name, mix):
     med = lambda v: round(sorted(v)[len(v) // 2], 2)
     R["runs"][name] = {
         "mix_of_previous_result": mix, "scored_steps": len(err_out),
-        "unsteadiness_result": round(sum(err_out) / len(err_out), 2), "unsteadiness_result_worst": round(max(err_out), 2),
-        "unsteadiness_eevee_capture_floor": round(sum(err_cap) / len(err_cap), 2),
+        "unsteadiness_result": round(sum(err_out) / len(err_out), 2) if err_out else None,
+        "unsteadiness_result_worst": round(max(err_out), 2) if err_out else None,
+        "unsteadiness_eevee_capture_floor": round(sum(err_cap) / len(err_cap), 2) if err_cap else None,
         "share_of_pixels_compared": round(sum(share) / len(share), 3),
         "ms_per_step_median": med(times), "ms_reproject_median": med(warp_ms),
         "pictures_per_second": round(1000.0 / med(times), 1),
@@ -318,6 +345,9 @@ def _tick():
         S["space"].shading.type = 'RENDERED'
         S["sock"] = socket.create_connection(("127.0.0.1", PORT), timeout=20)
         S["sock"].setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for _ in range(3):
+            capture()
+        pick_depth_convention()
         S["phase"] = "run"
         return 0.2
     if ph == "run":

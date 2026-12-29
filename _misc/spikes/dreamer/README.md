@@ -391,6 +391,41 @@ as before.
 
 Results: `results/stability_results_depth_edges.json`.
 
+### Per-object prompts and view styles (the stills path)
+
+![Viewport on top, then four styles; three steps of an object move, two of a camera move](results/object_prompts_sheet.jpg)
+
+*Top row: what the viewport shows. Below: the same frames as photo, pencil, oil and watercolor.
+Columns 1 to 3: the monkey head slides and turns with the camera still. Columns 4 and 5: the
+camera orbits 50°.*
+
+`object_prompt_poke.py` and `comfy/object_prompt_round_trip.py`. Three plainly coloured objects
+each carry a prompt in a custom property ("fluffy pink fur, soft plush toy", "polished chrome
+metal, mirror reflections", "glossy translucent plastic") and the view carries a style. The
+prompt is put together from those: style first, then "The red object is made of …" per object.
+FLUX.2 klein 4B (fp8, 4 steps) through ComfyUI takes the EEVEE capture as its reference; no
+masks, no ControlNet, the same seed for every frame. 768 × 496, about 0.95 s per picture.
+
+- **Per-object prompts work by pointing at the viewport colour.** Fur lands on the monkey,
+  chrome on the ball, translucent plastic on the block, in all four styles. Without the object
+  sentences the same picture stays flat red, blue and green
+  (`results/object_prompts_with_and_without.jpg`).
+- **The view style holds across the whole sequence**: paper, brush strokes and wash stay the
+  same kind from frame to frame, though they are re-drawn each time, not locked.
+- **Moving an object holds well.** Over eight frames the monkey stays the same pink plush toy as
+  it slides and turns; only its face changes a little.
+- **Moving the camera holds until objects overlap.** In the last camera frame the monkey is
+  mostly hidden behind the block; the photo style then invents a large pink fur ball and turns
+  the monkey shiny. The other three styles kept all three objects in that frame.
+- **This is not a mask.** Binding by colour will fail when two objects share a colour or the
+  wanted look needs the real materials in the capture. Blender can supply true object-ID masks
+  (the poke already saves them next to each capture); using them for regional prompts is the
+  next step and was not tried.
+- Where the object's prompt comes from is open: typed by the artist, taken from the object or
+  material name, or suggested by Coworker from a look at the viewport. Only the first was used.
+
+Results: `results/object_prompts_results.json` (prompts as sent, timings).
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

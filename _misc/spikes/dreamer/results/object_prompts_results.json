@@ -1,0 +1,43 @@
+{
+ "model": "flux-2-klein-4b-fp8.safetensors",
+ "steps": 4,
+ "size": [
+  768,
+  496
+ ],
+ "seed": 7,
+ "prompts": {
+  "photo": "Redraw this picture as: A studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "pencil": "Redraw this picture as: A loose graphite pencil sketch on cream paper, visible hatching. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "oil": "Redraw this picture as: A thick impasto oil painting, visible brush strokes, rich colour. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "watercolor": "Redraw this picture as: A light watercolor painting on textured paper, soft washes and bleeding edges. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "photo_no_object_prompts": "Redraw this picture as: A studio product photograph, soft light, shallow depth of field. The grey ground stays a plain floor. Keep every object's position, size and shape exactly."
+ },
+ "ms": {
+  "photo": {
+   "first": null,
+   "median": 945.2,
+   "jobs": 16
+  },
+  "pencil": {
+   "first": null,
+   "median": 951.2,
+   "jobs": 16
+  },
+  "oil": {
+   "first": null,
+   "median": 947.2,
+   "jobs": 16
+  },
+  "watercolor": {
+   "first": null,
+   "median": 948.7,
+   "jobs": 16
+  },
+  "photo_no_object_prompts": {
+   "first": 1191.0,
+   "median": 1191.0,
+   "jobs": 1
+  }
+ }
+}

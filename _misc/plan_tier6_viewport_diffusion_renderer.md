@@ -5,9 +5,165 @@
 > `plan_tier6_moodboard_storyboarding.md`). "Tier 5a/5b" references below mean those. See master §0.1.
 
 **Date**: 2026-08-27
-**Status**: Planning - Architecture Revised (Render Engine, Dreamer branding, compositor)
+**Status**: 📝 Draft, revised 2026-12-29 after the first spike. Section 0 is current; sections 1 to 11 are the August design and are not yet rewritten to match
 **Depends on**: Tier 5a (Gen Plugin Foundation), Tier 4b (Viewport Overlays)
 **Inspiration**: Krea Unbound.o, NVIDIA DiffusionRenderer, ComfyUI Live, Cycles/EEVEE pass system
+
+---
+
+## 0. Revision 2026-12-29: what the first spike changed 🌙
+
+> Read this section first. Where it disagrees with the sections below, this one is newer.
+> Spike code, numbers and pictures: `_misc/spikes/dreamer/` (PR #787).
+
+### 0.1 Overview
+
+Dreamer is no longer a guess. A throwaway add-on engine drew a diffusion picture in the Rendered
+view of Bforartists 5.2.3 and 5.3.1 with the gizmo, selection outline and grid on top, fed from
+EEVEE's own picture, at about 15 pictures per second while the camera orbited. No C++ was needed.
+What the spike also showed is where the real work is: the fast picture flickers and drifts from
+the geometry, and the good-looking picture is slow. So the plan now has two backends behind one
+engine, and a stability ladder that starts with the data Blender already has.
+
+### 0.2 What is decided (maintainer, 2026-12-20 and 2026-12-29)
+
+- Live viewport first; F12 is the stable fallback. Fast feedback beats quality in the viewport.
+- An add-on for Blender and Bforartists. A native hook only as a last resort.
+- Local first. ComfyUI local and Comfy Cloud both stay possible for the slow path.
+- Coworker writes prompts only when asked; everything is also manual.
+- Animation locked or loose is the artist's choice, locked by default.
+- The look may be "dreamy": we are not chasing photoreal fidelity the way DLSS 5 does, but we
+  want its steadiness.
+- Setup has to be as easy as the local LLM setup (one button, hardware check).
+
+### 0.3 What was measured (RTX 4090, 512 × 336, busy machine, details in the spike README)
+
+| Question | Result |
+|---|---|
+| Overlays over an add-on engine's picture | Yes: gizmo, outline, grid, cursor. Wireframe overlay and Edit Mode not tried |
+| EEVEE colour and depth under our engine | Yes, from a timer (not from inside `view_draw`), about 10 ms |
+| ComfyUI, FLUX.2 klein 4B, 2 steps, capture as reference | 307 ms per picture, good look, layout held without depth |
+| ComfyUI, SDXL Turbo, 1 to 2 steps | 328 to 459 ms; ComfyUI has a floor near 0.3 s per job |
+| StreamDiffusion + SD-Turbo, 2 steps, no TensorRT | 42 to 53 ms for the model; rough look |
+| Whole live loop in the viewport (capture, model, show) | 64 ms, 15.5 per second |
+| Steadiness in that loop | Poor: pattern changes every step, shape drifts off the outline |
+
+### 0.4 Architecture: one engine, two backends
+
+```mermaid
+flowchart LR
+    B[Blender scene] --> C[Capture: colour, depth, later normals, IDs, motion]
+    C --> L[Live backend: streaming worker, 1 to 2 steps]
+    C --> Q[Quality backend: ComfyUI workflow, klein or video model]
+    L --> E[Dreamer engine draws the picture]
+    Q --> E
+    E --> V[Rendered view + Blender overlays]
+    Q --> P[Render passes for compositor and Sequencer]
+```
+
+| State | Backend | Target |
+|---|---|---|
+| Live (moving, editing) | Streaming worker on a local socket | 10+ per second at about 512 px |
+| Paused (view at rest) | ComfyUI, few-step model, full view size | under 2 s, then cached |
+| F12 still | ComfyUI, full size plus upscale | quality first |
+| F12 animation | ComfyUI, video model or the locked pipeline of 0.5 | steadiness first |
+
+- The engine itself holds no state: Blender restarts it whenever the view's shading changes.
+  Connection, last picture and cache live in a module-level service.
+- Capture runs on a timer. Either flip the view to Material Preview for one draw, or capture
+  through a second 3D View; which one ships is open (0.9).
+- The streaming worker is a separate process with its own Python environment, managed like
+  llama-server. Blender sends raw pixels, gets raw pixels.
+
+### 0.5 Stability: the ladder
+
+We have something video restylers do not: exact depth, exact motion and exact object IDs for
+every pixel, for free. The ladder goes from cheap to expensive; each rung is a poke.
+
+| Rung | Idea | Cost | Status |
+|---|---|---|---|
+| 1 | Pin the shape: depth and edge guidance (ControlNet) | One more model, some speed | Next poke |
+| 2 | Same start noise every picture | Free | Done in the spike; not enough alone |
+| 3 | Reproject the last result with Blender's motion vectors and feed it in as the start picture; fill newly visible areas from the capture | A warp per frame | Untested |
+| 4 | Move the noise with the surface instead of keeping it fixed on screen (noise warping) | A warp per frame | Untested |
+| 5 | Let each picture look at features of earlier ones (feature bank, as in StreamV2V) | Model-side change | Untested |
+| 6 | Paint in texture space: project results onto the objects, so the surface itself remembers | Large | Idea only |
+| 7 | A model trained for it: G-buffer in, steady picture out (FrameDiffuser, RenderFlow, DLSS 5) | Needs such a model with open weights | Watch |
+| 8 | A video model for final animation | Slow, heavy | F12 only |
+
+Reference points (not dependencies):
+
+- **DLSS 5** is the closest in goal: a one-step diffusion stage fed with the rendered frame, the
+  engine's motion vectors, carried state from the last frame and art-direction values, made to be
+  deterministic. Closed, NVIDIA only, photoreal. It confirms rungs 3 and 7 as the direction.
+- **FrameDiffuser** and **RenderFlow** are research versions of rung 7: conditioned on G-buffers,
+  FrameDiffuser also on its own previous output.
+- **StreamV2V** is rung 5 on top of StreamDiffusion, built to stop exactly the flicker we saw.
+- **Krea Realtime** is the video-model route (a 14-billion-parameter model): too heavy for the
+  live path on consumer cards, interesting for F12.
+
+Test scene for every rung: the orbiting patterned vase from the spike, same camera path, scored
+on (a) does the outline still sit on the shape, (b) frame-to-frame change with the camera still,
+(c) frame-to-frame change while orbiting, (d) pictures per second.
+
+### 0.6 Art direction: Looks
+
+A Look is a small package, not a workflow the artist has to read:
+
+- a prompt template with slots, default strength (how far from the scene) and guidance settings;
+- one recipe per backend (live worker settings, ComfyUI workflow from core nodes only);
+- the model files it needs, with their licences;
+- a thumbnail and three words on what it is good for.
+
+On top of a Look the artist has: positive and negative text, per-object prompts through object or
+material properties (need ID masks, poke 4), a strength slider, a seed lock, and "match scene" to
+"dream" as one dial. Some models ignore negative text; the UI says so per Look.
+
+### 0.7 Packaging and Coworker
+
+- Same pattern as the local LLM setup: detect hardware, offer a preset, one button to download
+  the worker and the model, progress, cancel, disk check, health check.
+- ComfyUI is optional and only for the quality backend. If it is installed we use it; we pin
+  workflows to core nodes.
+- Coworker's part: set Dreamer up on request, pick a Look for a described mood, write prompts
+  when asked, explain why a picture drifts. It does not touch the picture unasked.
+- Privacy and cost: local by default; anything that leaves the machine is named before it does.
+
+### 0.8 Licences decide the defaults
+
+| Piece | Licence | Use |
+|---|---|---|
+| StreamDiffusion (code) | Apache-2.0 | Fine. Separate process |
+| ComfyUI (code) | GPL-3 | Fine. Separate process |
+| FLUX.2 klein 4B | Apache-2.0 | Candidate default for the quality backend |
+| SDXL base 1.0 | CreativeML Open RAIL++-M | Usable, with its use restrictions |
+| SDXL Turbo | Stability Community Licence (revenue limit) | Not a default |
+| SD-Turbo | Not read yet, likely the same family | Measuring only until read |
+| Fast model for the live backend | **Open** | Must be found: few-step, small, commercially usable |
+
+Weights are never bundled. Each Look names its licences before download.
+
+### 0.9 Open questions
+
+1. Which fast model is the live default, licence included?
+2. Does depth or edge guidance fix the drift at a speed we can live with?
+3. Where does the capturing view live (flip, tiny area, second window)?
+4. Is klein fast enough outside ComfyUI's job queue to serve the live path too?
+5. Colour: scene view transforms other than Standard, and 8-bit against scene-linear for passes.
+6. Minimum hardware: what runs on 8 GB, and on the 6 GB AMD laptop (probably nothing live)?
+7. The crash at quit seen twice in the spike: ours or the alpha builds'?
+
+### 0.10 Order of work (replaces the phase order in section 11 until that is rewritten)
+
+1. **Stability pokes**, rungs 1, 3, 5 on the vase scene. Also TensorRT and an idle machine for
+   honest speed. Decision point: is the live path steady enough to be worth shipping?
+2. **Model and licence pick** for the live default.
+3. **Engine proper**: service outside the engine, capture, worker management, failure fallback
+   (show EEVEE when the worker is gone), pause state.
+4. **Quality backend**: ComfyUI klein workflow for paused and F12, cache by recipe and frame.
+5. **Looks and UI**: three to five Looks, panel, per-object prompts.
+6. **Setup and Coworker tools.**
+7. **Passes to compositor and Sequencer, animation to disk.**
 
 ---
 

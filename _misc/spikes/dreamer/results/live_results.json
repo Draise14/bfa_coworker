@@ -1,0 +1,34 @@
+{
+ "app": "5.4.0 Alpha",
+ "errors": [],
+ "steps": {
+  "material": "wave pattern",
+  "live_loop_orbit": {
+   "capture": 10.2,
+   "dream": 38.1,
+   "to_texture": 4.5,
+   "redraw": 9.5,
+   "total": 64.4,
+   "pictures_per_second": 15.5,
+   "slowest_ms": 87.7
+  },
+  "same_loop_without_the_model": {
+   "capture": 10.3,
+   "dream": 0.0,
+   "to_texture": 4.7,
+   "redraw": 9.7,
+   "total": 25.6,
+   "pictures_per_second": 39.1,
+   "slowest_ms": 30.4
+  }
+ },
+ "capture_px": [
+  512,
+  336
+ ],
+ "region_px": [
+  1063,
+  693
+ ],
+ "finished": true
+}

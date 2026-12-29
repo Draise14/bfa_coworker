@@ -1,8 +1,8 @@
 # 🌙 Dreamer spike: ComfyUI as a render engine in the viewport
 
 **Status**: 🚧 In progress. Done and measured on 2026-12-29: pokes 2 and 3 (Blender side), poke 1
-(a real round trip through ComfyUI) and a first, untuned reading for poke 7 (speed). Not run yet:
-pokes 4, 5, 6 and 8, and the two halves joined into one live loop.
+(a real round trip through ComfyUI), poke 7 (speed, three backends) and both halves joined into
+one live loop in the viewport. Not run yet: pokes 4, 5, 6 and 8 (stability was only looked at).
 
 Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md`. That file does not yet
 hold the poke list or the engine options (they were worked out on the planning whiteboard), so
@@ -231,6 +231,42 @@ run it. No Blender and no transport in the loop: picture in memory to picture in
 
 Results: `results/stream_results.json` (second run; a first run without the stage split gave
 7.8, 8.7, 8.8 and 6.9 whole pictures per second).
+
+### Both halves joined: a live picture in the viewport
+
+![StreamDiffusion's picture in the Rendered view, with Blender's overlays](results/live_stream_in_viewport.jpg)
+
+*The vase is painted by StreamDiffusion from the EEVEE capture; the outline, move gizmo, grid,
+cursor and all of the interface are Blender's. For comparison, the capture it was made from:
+`results/live_source_in_viewport.jpg`. Six steps of the orbit: `results/live_orbit_six_frames.jpg`.*
+
+`live_viewport_spike.py` with `streamdiffusion/stream_worker.py`: the spike engine owns the
+Rendered view, a timer orbits the view around a patterned vase and for each step captures EEVEE
+at 512 × 336, sends the pixels over a local socket to the worker (SD-Turbo, 2 steps, no TensorRT),
+and shows the answer. One full turn in 60 steps, Bforartists 5.3.1, same machine, CPU still busy.
+
+| Stage | Median |
+|---|---|
+| Capture (flip to Material Preview, draw, read back) | 10.2 ms |
+| Worker (send, model, receive) | 38.1 ms |
+| Picture to GPU texture | 4.5 ms |
+| Redraw | 9.5 ms |
+| **Whole step** | **64.4 ms, 15.5 per second** (slowest step 88 ms) |
+| Same loop without the model | 25.6 ms, 39 per second |
+
+- **This is the first end-to-end number, and it is above the 5 to 10 per second target.**
+- **It is not steady.** The pattern on the vase changes from step to step, and once a handle
+  appears. Same start noise every picture, no other measure against flicker.
+- **The shape drifts from the geometry.** The painted vase is squatter than the real one, so the
+  selection outline no longer sits on it. No depth or edge guidance was used.
+- **The picture is behind the gizmo** by at least one step (two-step pipeline), more while orbiting fast.
+- Colour: the scene was set to the Standard view transform and the returned picture converted to
+  linear before drawing, so it is shown once-transformed. With other view transforms this needs
+  real handling.
+- A 60-frame clip was made from the screenshots (`streamdiffusion/make_clip.py`); at 5 MB it is
+  not kept in the repo.
+
+Results: `results/live_results.json`.
 
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24

@@ -160,6 +160,8 @@ def capture():
         with override():
             rv3d = space.region_3d
             vp = np.array(rv3d.window_matrix, dtype=np.float64) @ np.array(rv3d.view_matrix, dtype=np.float64)
+            with ofs.bind():                 # without this clear the depth buffer reads back as all zero
+                gpu.state.active_framebuffer_get().clear(color=(0.0, 0.0, 0.0, 1.0), depth=1.0)
             ofs.draw_view3d(S["win"].scene, S["win"].view_layer, space, S["region"], rv3d.view_matrix, rv3d.window_matrix,
                             do_color_management=True)
             with ofs.bind():                 # colour and depth in separate binds: read together, depth came back empty

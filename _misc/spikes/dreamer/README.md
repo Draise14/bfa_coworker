@@ -355,6 +355,42 @@ therefore not tested: in this fork it needs the TensorRT install**, which was no
 
 Results: `results/stability_results_depth.json`.
 
+### Stability ladder, rung 1 continued: depth plus edges
+
+![Top: no guidance. Bottom: depth and edges](results/stability_no_guidance_vs_depth_and_edges.jpg)
+
+*Five consecutive steps of the orbit. Top: no guidance. Bottom: Blender's depth plus edges found
+in the EEVEE capture (canny), each through its own ControlNet.*
+
+Same worker with a second ControlNet (`thibaud/controlnet-sd21-canny-diffusers`, strength 0.5,
+edges detected in the colour capture by the fork's canny step). The idea: the painted pattern is
+texture, not shape, so depth cannot hold it, but its lines show up as edges. Run on an idle
+machine this time (CPU load 3 %); the depth-only run was repeated first and gave the same scores
+as before.
+
+| Run | No guidance | Depth | Depth + edges |
+|---|---|---|---|
+| No feedback | 5.8 (worst 8.8) | 4.3 (worst 6.1) | **4.1** (worst 5.7) |
+| 30 % feedback | 10.3 | 6.1 | **4.2** (worst 5.6) |
+| 50 % feedback | 9.9 | 5.0 | 4.7 |
+| 70 % feedback | 20.1 | 8.1 | 5.4 |
+| Floor (EEVEE capture) | 1.5 | 1.5 | 1.5 |
+
+- **Edges add a little on their own (4.3 → 4.1) and a lot for feedback** (30 % feedback: 6.1 →
+  4.2). With both guides, feeding the last picture back no longer drifts, though it still does
+  not beat no feedback.
+- **In the pictures the pattern is now the same kind of pattern from step to step** (wavy bands
+  every time, where the unguided run jumped between zigzags, stripes and diamonds), but its
+  lines still move. Not yet steady.
+- We are at 4.1 with a floor of 1.5. The remaining gap is the model re-rolling fine detail.
+- Step time about 110 ms with two ControlNets against 97 ms with one, including two draws and
+  two CPU reprojections per step that a real build would not do this way; the worker reported
+  about 65 ms per picture. No TensorRT.
+- Canny thresholds and strengths are first guesses, not tuned. Edges from Blender itself
+  (outlines, creases, material borders) were not tried.
+
+Results: `results/stability_results_depth_edges.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

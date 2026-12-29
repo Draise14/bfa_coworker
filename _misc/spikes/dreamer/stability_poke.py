@@ -166,9 +166,13 @@ def capture():
                             do_color_management=True)
             with ofs.bind():                 # colour and depth in separate binds: read together, depth came back empty
                 col = gpu.state.active_framebuffer_get().read_color(0, 0, S["w"], S["h"], 4, 0, 'UBYTE')
-            if S["depth_mode"] == "second_draw":     # depth did not survive the colour-managed draw: draw once more without
+            if S["depth_mode"] == "second_draw":     # draw once more without colour management
                 ofs.draw_view3d(S["win"].scene, S["win"].view_layer, space, S["region"], rv3d.view_matrix, rv3d.window_matrix,
                                 do_color_management=False)
+            elif S["depth_mode"] == "overlay_draw":  # draw once more with overlays on (colour of this draw is not used)
+                space.overlay.show_overlays = True
+                ofs.draw_view3d(S["win"].scene, S["win"].view_layer, space, S["region"], rv3d.view_matrix, rv3d.window_matrix,
+                                do_color_management=True)
             with ofs.bind():
                 dep = gpu.state.active_framebuffer_get().read_depth(0, 0, S["w"], S["h"])
                 depth = np.array(dep.to_list(), dtype=np.float32).reshape(S["h"], S["w"]) if S["depth_via_list"] else \
@@ -249,7 +253,7 @@ def pick_depth_convention():
     factory = vs.view_transform
     d = None
     for transform in (factory, 'Standard'):          # which settings give a depth buffer at all?
-        for mode in ("same_draw", "second_draw", "same_draw_list"):
+        for mode in ("same_draw", "second_draw", "overlay_draw", "same_draw_list"):
             vs.view_transform = transform
             S["depth_mode"] = mode.replace("_list", "")
             S["depth_via_list"] = mode.endswith("_list")

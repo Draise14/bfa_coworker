@@ -162,6 +162,39 @@ a new seed each. Colour and depth go up as PNG files, the result is fetched afte
 
 Results: `results/round_trip_results.json`.
 
+### Second run: FLUX.2 klein 4B and one-step Turbo
+
+![Source capture, Turbo one step, then FLUX.2 klein](results/poke1_round_trip_sheet_klein.jpg)
+
+*Top row: the EEVEE capture, SDXL Turbo 1 step, the same with depth. Bottom row: FLUX.2 klein 4B
+(fp8) 2 steps, fp8 4 steps, full precision 4 steps. klein gets the capture as a reference picture
+and no depth map.*
+
+Same script, same machine, about an hour later (GPU still shared with desktop programs).
+
+| Recipe | Median per picture | Fastest | Per second |
+|---|---|---|---|
+| SDXL Turbo, 1 step | 328 ms | 321 | 3.0 |
+| SDXL Turbo, 1 step, depth | 471 ms | 440 | 2.1 |
+| SDXL Turbo, 2 steps | 459 ms | 448 | 2.2 |
+| FLUX.2 klein 4B fp8, 2 steps, reference | 307 ms | 296 | 3.3 |
+| FLUX.2 klein 4B fp8, 4 steps, reference | 671 ms | 475 | 1.5 |
+| FLUX.2 klein 4B, 4 steps, reference | 579 ms | 555 | 1.7 |
+
+- **klein is the better fit so far.** In 2 steps it turns the flat capture into a believable
+  studio picture and keeps the cube and ball where they are, without a depth map and without a
+  ControlNet. It is Apache-2.0. One still picture only; nothing here says how steady it is from
+  frame to frame.
+- **One-step Turbo barely changes the picture** at this setting, so its speed is not worth much.
+- **ComfyUI has a floor of roughly 0.3 s per job here.** Going from 2 steps to 1 saved about
+  130 ms for Turbo, yet one step still costs 328 ms. The rest is per-job work around the sampling
+  (reading the uploads, encoding, decoding, saving a PNG, bookkeeping). That floor, more than the
+  model, is what keeps this path from 5 to 10 pictures per second. Not broken down further.
+- klein needs much more memory: about 19 GB of video memory was in use after the run (several
+  models were loaded by then), against 1.5 GB at the start.
+
+Results: `results/round_trip_results_run2.json`.
+
 Viewport results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json` (local
 folder paths trimmed after the run; the 5.2.3 file is from the script one commit before the
 splash fix, same measurements).

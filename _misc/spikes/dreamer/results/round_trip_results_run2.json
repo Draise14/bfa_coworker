@@ -1,0 +1,234 @@
+{
+ "url": "http://127.0.0.1:8199",
+ "comfyui": "0.37.2",
+ "device": [
+  {
+   "name": "cuda:0 NVIDIA GeForce RTX 4090 : cudaMallocAsync",
+   "vram_total": 25756696576,
+   "vram_free": 24154996736
+  }
+ ],
+ "source_bytes": 145395,
+ "depth_bytes": 13541,
+ "prompt": "a red wooden toy block and a shiny blue glass marble on a grey concrete floor, studio photo, soft light",
+ "runs": 8,
+ "recipes": {
+  "turbo_1step": {
+   "checkpoint": "sd_xl_turbo_1.0_fp16.safetensors",
+   "steps": 1,
+   "cfg": 1.0,
+   "sampler": "euler_ancestral",
+   "scheduler": "normal",
+   "denoise": 0.5,
+   "depth": false,
+   "warmup_ms": 4032.5,
+   "ms_median": {
+    "upload": 4.2,
+    "submit": 1.8,
+    "wait": 316.8,
+    "fetch": 5.7,
+    "total": 328.4
+   },
+   "ms_total_min": 320.7,
+   "ms_total_max": 643.7,
+   "pictures_per_second": 3.0,
+   "result_bytes": 148874,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 21.9
+  },
+  "turbo_1step_depth": {
+   "checkpoint": "sd_xl_turbo_1.0_fp16.safetensors",
+   "steps": 1,
+   "cfg": 1.0,
+   "sampler": "euler_ancestral",
+   "scheduler": "normal",
+   "denoise": 0.5,
+   "depth": true,
+   "warmup_ms": 1875.3,
+   "ms_median": {
+    "upload": 6.8,
+    "submit": 2.4,
+    "wait": 443.5,
+    "fetch": 6.0,
+    "total": 471.0
+   },
+   "ms_total_min": 440.0,
+   "ms_total_max": 785.9,
+   "pictures_per_second": 2.1,
+   "result_bytes": 149274,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 89.0
+  },
+  "turbo_2step": {
+   "checkpoint": "sd_xl_turbo_1.0_fp16.safetensors",
+   "steps": 2,
+   "cfg": 1.0,
+   "sampler": "euler_ancestral",
+   "scheduler": "normal",
+   "denoise": 0.5,
+   "depth": false,
+   "warmup_ms": 789.8,
+   "ms_median": {
+    "upload": 3.7,
+    "submit": 1.9,
+    "wait": 446.3,
+    "fetch": 6.2,
+    "total": 459.1
+   },
+   "ms_total_min": 448.4,
+   "ms_total_max": 783.1,
+   "pictures_per_second": 2.2,
+   "result_bytes": 143956,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 18.4
+  },
+  "turbo_2step_depth": {
+   "checkpoint": "sd_xl_turbo_1.0_fp16.safetensors",
+   "steps": 2,
+   "cfg": 1.0,
+   "sampler": "euler_ancestral",
+   "scheduler": "normal",
+   "denoise": 0.5,
+   "depth": true,
+   "warmup_ms": 1973.3,
+   "ms_median": {
+    "upload": 25.1,
+    "submit": 2.5,
+    "wait": 625.1,
+    "fetch": 6.1,
+    "total": 647.7
+   },
+   "ms_total_min": 637.0,
+   "ms_total_max": 961.8,
+   "pictures_per_second": 1.5,
+   "result_bytes": 141130,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 40.4
+  },
+  "turbo_4step_depth_strong": {
+   "checkpoint": "sd_xl_turbo_1.0_fp16.safetensors",
+   "steps": 4,
+   "cfg": 1.0,
+   "sampler": "euler_ancestral",
+   "scheduler": "normal",
+   "denoise": 0.75,
+   "depth": true,
+   "warmup_ms": 1306.1,
+   "ms_median": {
+    "upload": 9.8,
+    "submit": 2.4,
+    "wait": 968.7,
+    "fetch": 6.3,
+    "total": 998.0
+   },
+   "ms_total_min": 967.1,
+   "ms_total_max": 1597.7,
+   "pictures_per_second": 1.0,
+   "result_bytes": 142075,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 35.5
+  },
+  "lightning_2step_depth": {
+   "checkpoint": "sd_xl_lightning_2step.safetensors",
+   "steps": 2,
+   "cfg": 1.0,
+   "sampler": "euler",
+   "scheduler": "sgm_uniform",
+   "denoise": 0.6,
+   "depth": true,
+   "warmup_ms": 3221.7,
+   "ms_median": {
+    "upload": 5.8,
+    "submit": 2.4,
+    "wait": 624.7,
+    "fetch": 6.0,
+    "total": 649.4
+   },
+   "ms_total_min": 627.3,
+   "ms_total_max": 956.5,
+   "pictures_per_second": 1.5,
+   "result_bytes": 192654,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 75.0
+  },
+  "klein4b_fp8_4step_ref": {
+   "model": "flux-2-klein-4b-fp8.safetensors",
+   "steps": 4,
+   "reference_image": true,
+   "depth": false,
+   "size": [
+    512,
+    336
+   ],
+   "warmup_ms": 8075.1,
+   "ms_median": {
+    "upload": 5.6,
+    "submit": 3.4,
+    "wait": 612.9,
+    "fetch": 7.6,
+    "total": 670.9
+   },
+   "ms_total_min": 474.5,
+   "ms_total_max": 727.0,
+   "pictures_per_second": 1.5,
+   "result_bytes": 211583,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 34.2
+  },
+  "klein4b_fp8_2step_ref": {
+   "model": "flux-2-klein-4b-fp8.safetensors",
+   "steps": 2,
+   "reference_image": true,
+   "depth": false,
+   "size": [
+    512,
+    336
+   ],
+   "warmup_ms": 309.7,
+   "ms_median": {
+    "upload": 3.9,
+    "submit": 2.7,
+    "wait": 293.6,
+    "fetch": 6.4,
+    "total": 306.8
+   },
+   "ms_total_min": 296.3,
+   "ms_total_max": 362.6,
+   "pictures_per_second": 3.3,
+   "result_bytes": 211914,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 19.6
+  },
+  "klein4b_4step_ref": {
+   "model": "flux-2-klein-4b.safetensors",
+   "steps": 4,
+   "reference_image": true,
+   "depth": false,
+   "size": [
+    512,
+    336
+   ],
+   "warmup_ms": 3143.4,
+   "ms_median": {
+    "upload": 3.7,
+    "submit": 2.7,
+    "wait": 562.1,
+    "fetch": 6.1,
+    "total": 578.7
+   },
+   "ms_total_min": 554.7,
+   "ms_total_max": 607.1,
+   "pictures_per_second": 1.7,
+   "result_bytes": 211704,
+   "same_seed_identical": true,
+   "same_seed_repeat_ms": 24.4
+  }
+ },
+ "skipped": {},
+ "device_after": [
+  {
+   "vram_total": 25756696576,
+   "vram_free": 5144178472
+  }
+ ]
+}

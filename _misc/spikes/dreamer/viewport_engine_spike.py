@@ -24,8 +24,10 @@ import sys
 import time
 import traceback
 
+import bmesh
 import bpy
 import gpu
+from mathutils import Euler
 from gpu_extras.presets import draw_texture_2d
 
 OUT = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.join(os.path.expanduser("~"), "dreamer_spike")
@@ -38,7 +40,7 @@ S = {
     "inits": 0, "updates": 0, "draws": 0,
     "mode": "checker",          # checker | capture_in_draw | passthrough
     "in_capture": False, "checker": None, "captured": None, "offscreen": None,
-    "in_draw_result": None,
+    "in_draw_result": None, "helper_area": None, "helper_old_type": None,
     "win": None, "area": None, "region": None, "space": None,
 }
 
@@ -73,10 +75,17 @@ def offscreen():
     return S["offscreen"]
 
 
-def capture(context_space, context_region, scene, view_layer):
+def clear_offscreen(ofs):
+    """Fill with pure green first, so a capture that draws nothing is seen as stale."""
+    with ofs.bind():
+        gpu.state.active_framebuffer_get().clear(color=(0.0, 1.0, 0.0, 1.0), depth=1.0)
+
+
+def capture(context_space, context_region, scene, view_layer, rv3d=None):
     """Draw the 3D view into the off-screen buffer with whatever shading the space has now."""
     ofs = offscreen()
-    rv3d = context_space.region_3d
+    clear_offscreen(ofs)
+    rv3d = rv3d or context_space.region_3d
     ofs.draw_view3d(scene, view_layer, context_space, context_region,
                     rv3d.view_matrix, rv3d.window_matrix, do_color_management=True)
     return ofs
@@ -118,6 +127,8 @@ def color_stats(buf):
         "distinct_colors": int(len(np.unique(px.reshape(-1, 3), axis=0))),
         "share_checker_colors": round(float(magenta + teal), 4),
         "share_black": round(float(np.all(px < 4, axis=1).mean()), 4),
+        "share_stale_green": round(float(np.all(np.abs(px - np.array([0, 255, 0])) < 6, axis=1).mean()), 4),
+        "share_red_material": round(float(((px[:, 0] > 110) & (px[:, 1] < 70) & (px[:, 2] < 70)).mean()), 4),
     }
 
 
@@ -188,7 +199,57 @@ def screenshot(name):
 
 # ---------------------------------------------------------------------------------- steps
 
+def build_scene(scene):
+    """Grey floor, red cube, blue metal ball.  The colours live in the node materials only, so
+    Solid shading (viewport colour, grey) and Material Preview (EEVEE, coloured) look different."""
+    for ob in list(scene.objects):
+        if ob.type == 'MESH':
+            bpy.data.objects.remove(ob)
+
+    def mat(name, rgba, metallic=0.0, rough=0.5):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        bsdf = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+        bsdf.inputs["Base Color"].default_value = rgba
+        bsdf.inputs["Metallic"].default_value = metallic
+        bsdf.inputs["Roughness"].default_value = rough
+        return m
+
+    def add(name, make, loc, material):
+        bm = bmesh.new()
+        make(bm)
+        me = bpy.data.meshes.new(name)
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new(name, me)
+        ob.location = loc
+        me.materials.append(material)
+        scene.collection.objects.link(ob)
+        return ob
+
+    add("Floor", lambda bm: bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=6.0), (0, 0, 0), mat("floor", (0.5, 0.5, 0.5, 1)))
+    cube = add("RedCube", lambda bm: bmesh.ops.create_cube(bm, size=2.0), (0, 0, 1), mat("red", (1.0, 0.01, 0.01, 1)))
+    add("BlueBall", lambda bm: bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=1.0), (2.6, 0.4, 1),
+        mat("blue_metal", (0.02, 0.1, 1.0, 1), metallic=1.0, rough=0.25))
+    for ob in scene.objects:
+        ob.select_set(False)
+    cube.select_set(True)
+    bpy.context.view_layer.objects.active = cube
+    rv3d = S["space"].region_3d
+    rv3d.view_perspective = 'PERSP'
+    rv3d.view_location = (0.8, 0.0, 0.8)
+    rv3d.view_distance = 11.0
+    rv3d.view_rotation = Euler((1.1, 0.0, 0.75)).to_quaternion()
+
+
 def step_setup():
+    prefs = bpy.context.preferences
+    prefs.view.show_splash = False
+    prefs.use_preferences_save = False
+    try:
+        prefs.view.use_save_prompt = False
+    except Exception:
+        pass
     win = bpy.context.window_manager.windows[0]
     area = next(a for a in win.screen.areas if a.type == 'VIEW_3D')
     region = next(r for r in area.regions if r.type == 'WINDOW')
@@ -197,6 +258,7 @@ def step_setup():
     R["gpu"] = gpu.platform.renderer_get()
     bpy.utils.register_class(DREAMER_SPIKE_engine)
     scene = win.scene
+    build_scene(scene)
     R["steps"]["setup"] = {"engine_before": scene.render.engine, "shading_before": S["space"].shading.type,
                            "region_px": [region.width, region.height]}
     scene.render.engine = "DREAMER_SPIKE"
@@ -231,6 +293,10 @@ def _timed_capture(shading, repeats=10):
     out = {"shading": shading}
     try:
         space.shading.type = shading
+        with override():
+            ofs = capture(space, S["region"], scene, S["win"].view_layer)
+            out["color_with_overlays_on"] = color_stats(read_color(ofs))
+        space.overlay.show_overlays = False
         cap, rd, dp = [], [], []
         with override():
             for i in range(repeats):
@@ -263,6 +329,13 @@ def _timed_capture(shading, repeats=10):
             img.pixels.foreach_set(fl)
             t0 = time.perf_counter()
             img.filepath_raw = os.path.join(OUT, "poke3_eevee_capture.png")
+            dimg = bpy.data.images.new("dreamer_depth", SIZE, SIZE, alpha=True)
+            near = float(darr.min())
+            dn = np.clip((darr - near) / max(1e-9, 1.0 - near), 0.0, 1.0)
+            dimg.pixels.foreach_set(np.stack([1.0 - dn, 1.0 - dn, 1.0 - dn, np.ones_like(dn)], axis=1).ravel())
+            dimg.filepath_raw = os.path.join(OUT, "poke3_depth_capture.png")
+            dimg.file_format = 'PNG'
+            dimg.save()
             img.file_format = 'PNG'
             img.save()
             out["png_encode_and_write_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -272,6 +345,7 @@ def _timed_capture(shading, repeats=10):
         out.update({"ok": False, "error": "%s: %s" % (type(ex).__name__, ex)})
         note_error("capture " + shading)
     finally:
+        space.overlay.show_overlays = True
         space.shading.type = 'RENDERED'
     out["engine_instances_created_by_the_switch"] = S["inits"] - inits_before
     out["view_draw_calls_during"] = S["draws"] - draws_before
@@ -300,8 +374,10 @@ def step_passthrough():
     loops = 20
     for _ in range(loops):
         S["space"].shading.type = 'MATERIAL'
+        S["space"].overlay.show_overlays = False
         with override():
             capture(S["space"], S["region"], S["win"].scene, S["win"].view_layer)
+        S["space"].overlay.show_overlays = True
         S["space"].shading.type = 'RENDERED'
         redraw(1)
     ms = (time.perf_counter() - t0) * 1000.0
@@ -313,7 +389,55 @@ def step_passthrough():
     S["mode"] = "checker"
 
 
+def step_helper_view():
+    """Avoid switching the visible view: turn another editor into a second 3D View that stays
+    in Material Preview with overlays off, and capture through it with the visible view's camera."""
+    out = {}
+    R["steps"]["poke3e_capture_through_second_view"] = out
+    win = S["win"]
+    others = [a for a in win.screen.areas if a.type != 'VIEW_3D']
+    area = max(others, key=lambda a: a.width * a.height)
+    S["helper_area"], S["helper_old_type"] = area, area.ui_type
+    out["helper_was"] = area.ui_type
+    area.ui_type = 'VIEW_3D'
+    hspace = area.spaces.active
+    hspace.shading.type = 'MATERIAL'
+    hspace.overlay.show_overlays = False
+    hspace.show_gizmo = False
+    hregion = next(r for r in area.regions if r.type == 'WINDOW')
+    redraw(2)
+    main_rv3d = S["space"].region_3d
+    S["mode"] = "passthrough"
+    inits_before, loops = S["inits"], 20
+    cap, rd = [], []
+    t_all = time.perf_counter()
+    for _ in range(loops):
+        with bpy.context.temp_override(window=win, screen=win.screen, area=area, region=hregion):
+            t0 = time.perf_counter()
+            ofs = capture(hspace, hregion, win.scene, win.view_layer, rv3d=main_rv3d)
+            t1 = time.perf_counter()
+            col = read_color(ofs)
+            t2 = time.perf_counter()
+        cap.append((t1 - t0) * 1000.0)
+        rd.append((t2 - t1) * 1000.0)
+        redraw(1)
+    ms = (time.perf_counter() - t_all) * 1000.0
+    out.update({
+        "ok": True, "loops": loops, "ms_per_loop_capture_read_redraw": round(ms / loops, 2), "fps": round(1000.0 * loops / ms, 1),
+        "capture_ms_first": round(cap[0], 2), "capture_ms_median_rest": round(sorted(cap[1:])[len(cap[1:]) // 2], 2),
+        "read_color_ms_median": round(sorted(rd)[len(rd) // 2], 2),
+        "engine_instances_created": S["inits"] - inits_before, "main_view_shading": S["space"].shading.type,
+        "color": color_stats(col),
+    })
+    S["mode"] = "checker"
+
+
 def step_finish():
+    if S["helper_area"] is not None:
+        try:
+            S["helper_area"].ui_type = S["helper_old_type"]
+        except Exception:
+            note_error("restore helper area")
     scene = S["win"].scene
     S["space"].shading.type = 'SOLID'
     scene.render.engine = R["steps"]["setup"]["engine_before"]
@@ -324,7 +448,7 @@ def step_finish():
 
 
 STEPS = [step_setup, step_poke2_draw, step_poke3a_in_draw, step_poke3b_material, step_poke3c_solid,
-         step_poke3d_rendered, step_passthrough, step_finish]
+         step_poke3d_rendered, step_passthrough, step_helper_view, step_finish]
 _i = [0]
 
 

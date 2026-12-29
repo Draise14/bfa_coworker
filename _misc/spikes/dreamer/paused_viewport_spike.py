@@ -179,13 +179,7 @@ def screenshot(name):
     S["area"].tag_redraw()
     with override():
         bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=2)
-        png = os.path.join(OUT, name + ".png")
-        bpy.ops.screen.screenshot(filepath=png)
-    img = bpy.data.images.load(png)
-    img.filepath_raw, img.file_format = os.path.join(OUT, name + ".jpg"), 'JPEG'
-    img.save()
-    bpy.data.images.remove(img)
-    os.remove(png)
+        bpy.ops.screen.screenshot(filepath=os.path.join(OUT, name + ".png"))
 
 
 def tick():

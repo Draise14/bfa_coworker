@@ -38,7 +38,7 @@ engine, and a stability ladder that starts with the data Blender already has.
 - Many usable Look templates.
 - Setup has to be easy, similar to how the local LLM setup is built.
 
-### 0.2a The three workflows (maintainer, 2026-12-29)
+### 0.2a The three workflows and their order (maintainer, 2026-12-29)
 
 Dreamer is three workflows that hand over to each other, not one renderer that has to do
 everything. This takes the hardest demand (a live view as steady as a final render) off the table:
@@ -63,6 +63,22 @@ flowchart LR
 | Steadiness comes from | Guidance and a still camera. Some flicker while moving is accepted | The scene itself: nothing is re-dreamed per frame | The video model, which is built for it |
 | Backend | Streaming worker (live), ComfyUI (paused, still) | ComfyUI (image-to-3D, de-lighting, PBR), then Blender | ComfyUI or a cloud video model |
 | Sub-modes | Viewport, camera frame, F12 still | Per scene, per section, per object; with or without PBR generation and de-lighting for relighting | Guide from viewport, EEVEE or Cycles; one frame or several keyframes; strength |
+
+**Order and scope (maintainer, 2026-12-29):**
+
+- **Workflow 1 first, as a renderer for stills.** It can be offered as "for stills" now: a still
+  renderer with a live viewport whose flicker, per view and per object, is brought down as far
+  as the pokes allow. Workflow 2 comes next. Workflow 3 waits.
+- **The artist stays in the 3D viewport.** ComfyUI and its community nodes already hold the
+  recipes (splats, image-to-3D such as TRELLIS 2, video models), but an artist may not know them
+  and should not have to build or even open a workflow. We ship and maintain the recipes and run
+  them through the add-on; ComfyUI is the engine room, not the interface.
+- **Third-party models are opt-in.** The artist chooses to download a model; we name it and its
+  licence first.
+- **Workflow 3 is a question of where, more than how.** Others have built it (Pallaidium works
+  in the Sequencer; Mixar uses its own node editor and is not local-first). We already have node
+  editors, the compositor and the Sequencer, so the choice is which of those hosts it, or a round
+  trip between them. Their licences are to be checked before anything beyond ideas is taken.
 
 - **Workflow 1 is the style guide for the other two.** Its job is control and a picture worth
   keeping, not a finished animation.
@@ -225,12 +241,11 @@ Weights are never bundled. Each Look names its licences before download. Licence
    per-object prompts with ID masks.
 6. **Setup and Coworker tools.**
 7. **Passes to compositor and Sequencer, stills to disk.**
-8. **Workflow 2 pokes**: one dreamed frame lifted into splats with Blender's depth, then split per
-   object, then image-to-3D per object. PBR and de-lighting last.
-9. **Workflow 3 pokes**: playblast plus a style frame through a video model in ComfyUI.
-
-Steps 8 and 9 do not depend on steps 3 to 7 and can be poked early, since they decide how steady
-workflow 1 really has to be.
+8. **Workflow 2**, after workflow 1 stands: one dreamed frame lifted into splats with Blender's
+   depth, then split per object, then image-to-3D per object through ComfyUI recipes. PBR and
+   de-lighting last.
+9. **Workflow 3**, later: decide where it lives (Sequencer, compositor, node editor), then a
+   playblast plus a style frame through a video model.
 
 ---
 

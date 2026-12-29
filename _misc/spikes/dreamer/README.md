@@ -268,6 +268,51 @@ and shows the answer. One full turn in 60 steps, Bforartists 5.3.1, same machine
 
 Results: `results/live_results.json`.
 
+### Stability ladder, rung 3: feeding the last result back in
+
+![Top: no feedback. Bottom: 50 % of the last result mixed in](results/stability_baseline_vs_feedback50.jpg)
+
+*Five consecutive steps of the orbit. Top row: every picture made from the EEVEE capture alone.
+Bottom row: the previous result, moved into the new view, mixed 50 % into the capture first.
+The same at 70 %: `results/stability_baseline_vs_feedback70.jpg`.*
+
+`stability_poke.py`: same vase and orbit, StreamDiffusion with SD-Turbo at **one** step. The
+previous result is reprojected with the depth buffer and the two camera matrices (numpy), and
+mixed into the capture where the same surface point was visible before. Score: mean difference
+between each result and the reprojected previous result, 0 to 255, lower is steadier, over the
+58 % of pixels that have geometry and were visible in both.
+
+| Run | Unsteadiness (mean) | Worst step |
+|---|---|---|
+| EEVEE capture itself (the floor) | 1.5 | – |
+| No feedback | 5.8 | 8.8 |
+| 30 % feedback | 10.3 | 18.9 |
+| 50 % feedback | 9.9 | 15.8 |
+| 70 % feedback | 20.1 | 25.7 |
+| Camera still, no feedback | 0.0 | 0.0 |
+
+- **With the camera still the picture is perfectly steady** (same input, same start noise, same
+  result). All the flicker comes from the input changing.
+- **Naive feedback makes it worse by this score, and the pictures show why.** Neighbouring
+  pictures do keep their pattern (bottom row), which is what we wanted. But the model re-dreams
+  its own dream every step, so the whole scene walks away from the 3D scene: rings appear on the
+  table, the vase leans, and at 70 % it is a different picture altogether within a second.
+- **So feedback needs an anchor.** Something has to keep pulling the picture back to the
+  geometry: shape guidance (rung 1), a much smaller dose, or feeding back in a way that does not
+  compound. Rung 1 goes first.
+- **The reprojection itself works.** On the raw captures it leaves an error of 1.5 out of 255.
+- **Getting depth was harder than the first run suggested.** With overlays switched off, the
+  off-screen draw returned a depth buffer of all zeros. Depth only came back from a draw with
+  overlays on, so the poke draws twice (colour without overlays, depth with). The earlier
+  "colour and depth in one capture" result only held because an overlays-on draw had happened
+  just before. Whether overlays can change the depth they leave behind is not checked.
+- Not a speed test: the reprojection runs on the CPU in numpy (18 ms a time, twice per step) on
+  a machine that was already at full CPU load; steps took 150 to 280 ms.
+- The view matrices only refresh on redraw; after moving the view from a script,
+  `RegionView3D.update()` is needed before capturing.
+
+Results: `results/stability_results.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

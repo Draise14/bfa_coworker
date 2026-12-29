@@ -3,7 +3,9 @@
 Throwaway measuring script (not shipped, nothing imports it).  Run it in a window, not
 in background mode, because it needs the GPU and a 3D View:
 
-    bforartists --factory-startup --python viewport_engine_spike.py -- <out_dir>
+    bforartists --factory-startup <any.blend> --python viewport_engine_spike.py -- <out_dir>
+
+(Opening a file keeps the splash screen away, which otherwise covers the screenshots.)
 
 It answers, with numbers and two screenshots:
 
@@ -34,13 +36,14 @@ OUT = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.join(o
 os.makedirs(OUT, exist_ok=True)
 RESULTS_PATH = os.path.join(OUT, "viewport_results.json")
 
-SIZE = 512
+SIZE = 512  # long side of the capture; the short side follows the 3D View's shape
 R = {"app": bpy.app.version_string, "binary": bpy.app.binary_path, "gpu_backend": "", "steps": {}, "errors": []}
 S = {
     "inits": 0, "updates": 0, "draws": 0,
     "mode": "checker",          # checker | capture_in_draw | passthrough
     "in_capture": False, "checker": None, "captured": None, "offscreen": None,
     "in_draw_result": None, "helper_area": None, "helper_old_type": None,
+    "w": SIZE, "h": SIZE,
     "win": None, "area": None, "region": None, "space": None,
 }
 
@@ -71,7 +74,7 @@ def checker_texture():
 
 def offscreen():
     if S["offscreen"] is None:
-        S["offscreen"] = gpu.types.GPUOffScreen(SIZE, SIZE)
+        S["offscreen"] = gpu.types.GPUOffScreen(S["w"], S["h"])
     return S["offscreen"]
 
 
@@ -94,13 +97,13 @@ def capture(context_space, context_region, scene, view_layer, rv3d=None):
 def read_color(ofs):
     with ofs.bind():
         fb = gpu.state.active_framebuffer_get()
-        return fb.read_color(0, 0, SIZE, SIZE, 4, 0, 'UBYTE')
+        return fb.read_color(0, 0, S["w"], S["h"], 4, 0, 'UBYTE')
 
 
 def read_depth(ofs):
     with ofs.bind():
         fb = gpu.state.active_framebuffer_get()
-        return fb.read_depth(0, 0, SIZE, SIZE)
+        return fb.read_depth(0, 0, S["w"], S["h"])
 
 
 def to_numpy(buf, dtype):
@@ -193,6 +196,23 @@ def screenshot(name):
     img.file_format = 'JPEG'
     img.save()
     bpy.data.images.remove(img)
+    try:
+        import numpy as np
+        full = bpy.data.images.load(path)
+        px = np.empty(w * h * 4, dtype=np.float32)
+        full.pixels.foreach_get(px)
+        rg = S["region"]
+        crop = px.reshape(h, w, 4)[rg.y:rg.y + rg.height, rg.x:rg.x + rg.width, :]
+        cimg = bpy.data.images.new(name + "_crop", rg.width, rg.height, alpha=True)
+        cimg.pixels.foreach_set(np.ascontiguousarray(crop).ravel())
+        cimg.scale(900, max(1, int(900 * rg.height / rg.width)))
+        cimg.filepath_raw = os.path.join(OUT, name + "_view.jpg")
+        cimg.file_format = 'JPEG'
+        cimg.save()
+        bpy.data.images.remove(cimg)
+        bpy.data.images.remove(full)
+    except Exception:
+        note_error("crop " + name)
     return {"png": path, "small": small, "window_size": [w, h],
             "region": [S["region"].x, S["region"].y, S["region"].width, S["region"].height]}
 
@@ -254,6 +274,11 @@ def step_setup():
     area = next(a for a in win.screen.areas if a.type == 'VIEW_3D')
     region = next(r for r in area.regions if r.type == 'WINDOW')
     S.update(win=win, area=area, region=region, space=area.spaces.active)
+    if region.width >= region.height:
+        S["w"], S["h"] = SIZE, max(8, int(round(SIZE * region.height / region.width / 8.0)) * 8)
+    else:
+        S["w"], S["h"] = max(8, int(round(SIZE * region.width / region.height / 8.0)) * 8), SIZE
+    R["capture_px"] = [S["w"], S["h"]]
     R["gpu_backend"] = gpu.platform.backend_type_get()
     R["gpu"] = gpu.platform.renderer_get()
     bpy.utils.register_class(DREAMER_SPIKE_engine)
@@ -265,6 +290,12 @@ def step_setup():
     S["space"].shading.type = 'RENDERED'
     S["space"].overlay.show_overlays = True
     S["space"].show_gizmo = True
+    try:
+        with override():
+            bpy.ops.wm.tool_set_by_id(name="builtin.move")
+        R["steps"]["setup"]["tool"] = "builtin.move"
+    except Exception as ex:
+        R["steps"]["setup"]["tool"] = "not set: %s" % ex
 
 
 def step_poke2_draw():
@@ -325,11 +356,11 @@ def _timed_capture(shading, repeats=10):
         if shading == 'MATERIAL':
             carr, _h = to_numpy(col, np.uint8)
             fl = (carr.astype(np.float32) / 255.0)
-            img = bpy.data.images.new("dreamer_capture", SIZE, SIZE, alpha=True)
+            img = bpy.data.images.new("dreamer_capture", S["w"], S["h"], alpha=True)
             img.pixels.foreach_set(fl)
             t0 = time.perf_counter()
             img.filepath_raw = os.path.join(OUT, "poke3_eevee_capture.png")
-            dimg = bpy.data.images.new("dreamer_depth", SIZE, SIZE, alpha=True)
+            dimg = bpy.data.images.new("dreamer_depth", S["w"], S["h"], alpha=True)
             near = float(darr.min())
             dn = np.clip((darr - near) / max(1e-9, 1.0 - near), 0.0, 1.0)
             dimg.pixels.foreach_set(np.stack([1.0 - dn, 1.0 - dn, 1.0 - dn, np.ones_like(dn)], axis=1).ravel())
@@ -444,11 +475,24 @@ def step_finish():
     R["totals"] = {"engine_instances": S["inits"], "view_update_calls": S["updates"], "view_draw_calls": S["draws"]}
     R["finished"] = True
     save()
+
+
+def step_quit():
+    # Let go of everything we made on the GPU before quitting.
+    S["checker"] = S["captured"] = None
+    if S["offscreen"] is not None:
+        S["offscreen"].free()
+        S["offscreen"] = None
+    for img in list(bpy.data.images):
+        if img.name.startswith("dreamer_"):
+            bpy.data.images.remove(img)
+    R["quit_requested"] = True
+    save()
     bpy.ops.wm.quit_blender()
 
 
 STEPS = [step_setup, step_poke2_draw, step_poke3a_in_draw, step_poke3b_material, step_poke3c_solid,
-         step_poke3d_rendered, step_passthrough, step_helper_view, step_finish]
+         step_poke3d_rendered, step_passthrough, step_helper_view, step_finish, step_quit]
 _i = [0]
 
 

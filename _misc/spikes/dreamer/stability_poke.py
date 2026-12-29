@@ -137,7 +137,6 @@ def build_scene(scene):
     wood, wb = principled("wood")
     wb.inputs["Base Color"].default_value = (0.32, 0.2, 0.11, 1)
     fme.materials.append(wood)
-    scene.view_settings.view_transform = 'Standard'
 
 
 def set_orbit(i):
@@ -243,16 +242,22 @@ def pick_depth_convention():
     on the graphics backend.  Try both on two nearby views and keep the one that reprojects."""
     out = {}
     probe = {}
-    for mode in ("same_draw", "second_draw"):
-        S["depth_mode"] = mode
-        _rgb, d, _vp = capture()
-        probe[mode] = [float(d.min()), float(d.max())]
-        if d.max() > d.min():
-            break
-    out["depth_min_max_by_mode"] = probe
-    out["depth_mode"] = S["depth_mode"]
-    if not d.max() > d.min():
+    vs = S["win"].scene.view_settings
+    factory = vs.view_transform
+    d = None
+    for transform in (factory, 'Standard'):          # which settings give a depth buffer at all?
+        for mode in ("same_draw", "second_draw"):
+            vs.view_transform = transform
+            S["depth_mode"] = mode
+            _rgb, dd, _vp = capture()
+            probe["%s / %s" % (transform, mode)] = [float(dd.min()), float(dd.max())]
+            if d is None and dd.max() > dd.min():
+                d, picked = dd, (transform, mode)
+    out["depth_min_max_by_setting"] = probe
+    if d is None:
         raise RuntimeError("no usable depth from the off-screen draw: %s" % probe)
+    vs.view_transform, S["depth_mode"] = picked
+    out["used"] = "%s / %s" % picked
     for flag in (True, False):
         S["depth_is_half_range"] = flag
         set_orbit(0)

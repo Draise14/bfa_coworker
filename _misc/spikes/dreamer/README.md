@@ -1,8 +1,8 @@
 # 🌙 Dreamer spike: ComfyUI as a render engine in the viewport
 
-**Status**: 🚧 In progress. Blender-side pokes 2 and 3 are done and measured (2026-12-29). The
-ComfyUI plumbing is written and tested against a stand-in server only. Pokes 1, 4, 5, 6, 7 and 8
-need a real ComfyUI with a model and are **not run yet**.
+**Status**: 🚧 In progress. Done and measured on 2026-12-29: pokes 2 and 3 (Blender side), poke 1
+(a real round trip through ComfyUI) and a first, untuned reading for poke 7 (speed). Not run yet:
+pokes 4, 5, 6 and 8, and the two halves joined into one live loop.
 
 Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md`. That file does not yet
 hold the poke list or the engine options (they were worked out on the planning whiteboard), so
@@ -24,8 +24,8 @@ gizmos, outlines and the grid still on top. The biggest unknown on the Blender s
 add-on can do this at all without a C++ change. **It can.** An add-on engine draws its own image
 in the Rendered view, Blender draws its overlays over it, and the same add-on can grab the scene as
 EEVEE draws it (colour and depth) in a few milliseconds for a small still scene. What is still unproven is
-everything that needs a real model: the actual round trip, the speed per frame, and how stable the
-picture stays while the camera moves.
+speed and stability: one real round trip through ComfyUI worked, but took half a second or more
+per picture on a busy GPU, and nothing has been tried with a moving camera.
 
 ![The spike engine's test pattern with Blender's overlays on top](results/poke2_checker_under_overlays.jpg)
 
@@ -47,7 +47,9 @@ Dreamer the diffusion result takes the place of this picture. Outline and gizmo 
 | 3 | Do we have to flip the visible view to Material Preview to capture? | ❌ No, a second 3D View can do it (see the catch below) | Measured |
 | 7 | Is Blender's side fast enough for a live preview? | 🟡 Likely: capture plus colour read-back took about 4 to 34 ms at 512 px | Still camera, three objects, noisy. See limits under Numbers |
 | – | Is the ComfyUI plumbing itself slow? | Probably not: about 4 ms on loopback against a stand-in server | **Not** a real ComfyUI |
-| 1, 4–8 | Round trip, masks, video, consistency, real speed, stability | ⏳ Not run | Needs a model |
+| 1 | Does a captured picture plus depth go through ComfyUI and come back usable? | ✅ Yes, with SDXL Turbo the layout and colours hold | One still, four recipes, see "Real round trip" |
+| 7 | How fast is one picture? | 🔴 0.5 to 1.1 s here, well short of the 5 to 10 per second target | Untuned, GPU shared with other programs |
+| 4, 5, 6, 8 | Masks, video, preview against final, stability in motion | ⏳ Not run | – |
 
 So **engine option A** from the plan (an add-on engine with EEVEE underneath) works on Bforartists
 5.2.3 and 5.3.1. Option C (a native hook in Bforartists) is not needed to get started.
@@ -124,7 +126,43 @@ upload, submit, wait and fetch add up to about 4 ms. This ran in the cloud works
 RTX 4090 machine. It leaves out the 50 ms polling wait a real job would hit and a second upload
 for depth. The test picture (239 KB at 512 px) was larger than the real capture (145 KB).
 
-Results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json` (local
+### Real round trip (pokes 1 and 7)
+
+![Source capture, then four results](results/poke1_round_trip_sheet.jpg)
+
+*Top row: the EEVEE capture, SDXL Turbo 2 steps, the same with depth guidance. Bottom row: Turbo
+4 steps with stronger change and depth, then SDXL Lightning 2 steps with depth (broken: the
+sampler settings in that recipe are most likely wrong for Lightning, not tuned).*
+
+`comfy/round_trip_real.py` against ComfyUI 0.37.2 on the same RTX 4090, started on its own port
+with its own input and output folders. Picture 512 × 336, one warm-up job, then 8 timed jobs with
+a new seed each. Colour and depth go up as PNG files, the result is fetched after polling.
+
+| Recipe | Median per picture | Range | Per second |
+|---|---|---|---|
+| Turbo, 2 steps, no depth | 503 ms | 472 to 881 | 2.0 |
+| Turbo, 2 steps, depth ControlNet | 684 ms | 655 to 1348 | 1.5 |
+| Turbo, 4 steps, depth, denoise 0.75 | 1121 ms | 1080 to 1482 | 0.9 |
+| Lightning, 2 steps, depth | 691 ms | 662 to 1020 | 1.4 |
+
+- **The plumbing is not the cost.** Upload 4 to 8 ms, submit 2 ms, fetch 6 ms. Nearly all the time
+  is ComfyUI working.
+- **This is slower than it should be, and the reason is not found.** ComfyUI's log showed about
+  5.5 sampling steps per second, low for this card at this size. Other programs were using the
+  GPU (about 6 GB in use before the start, and activity after the server was stopped) and nothing
+  was tuned. The maintainer has seen 5 to 10 pictures per second with SDXL at 512 px, so treat
+  these numbers as a first reading on a busy machine, not as the limit.
+- **Same seed and same inputs give the same bytes back**, in 19 to 65 ms, because ComfyUI answers
+  from its cache. Useful for the paused state; it says nothing about a moving camera.
+- **First job after start** took 7.7 s (model load); the first job of each later recipe 1 to 5 s.
+- **Side effect on the install:** starting ComfyUI this way ran its database upgrade once
+  ("upgraded from None"). Inputs and outputs went to a temp folder, not the install's folders.
+- Model files used were already on the machine. SDXL Turbo's licence limits commercial use (see
+  Models and licences); it is used here to measure, not proposed as a default.
+
+Results: `results/round_trip_results.json`.
+
+Viewport results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json` (local
 folder paths trimmed after the run; the 5.2.3 file is from the script one commit before the
 splash fix, same measurements).
 Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_capture_512.png`.
@@ -138,7 +176,8 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `comfy/fake_comfy_server.py` | plain Python | Stand-in for ComfyUI's HTTP routes, echoes the uploaded picture back |
 | `comfy/test_comfy_spike.py` | plain Python | 5 tests of the client against the stand-in |
 | `comfy/measure_overhead.py` | plain Python | Times the plumbing against the stand-in |
-| `comfy/workflows/img2img_depth_sdxl.json` | – | **Unverified draft** of an image-to-image workflow with depth guidance, core nodes only |
+| `comfy/round_trip_real.py` | plain Python, needs a running ComfyUI | Pokes 1 and 7: four recipes, timed, results as JSON and pictures |
+| `comfy/workflows/img2img_depth_sdxl.json` | – | Early draft, never run. The workflow that did run is built in `round_trip_real.py` (it adds the `vae` input the ControlNet node takes) |
 
 ### Rerun
 
@@ -202,14 +241,15 @@ anything ships.
 
 ## 🧪 State of the machine used
 
-ComfyUI Desktop 0.37.2 is installed but was not running, and its shared model folders are empty
-(no checkpoint, ControlNet, VAE or LoRA). That is why the pokes that need a model were not run.
+ComfyUI 0.37.2 (desktop install) with its models under its base folder: SDXL base, Turbo and
+Lightning checkpoints, an SDXL depth ControlNet, FLUX.2 klein 4B, Qwen Image Edit. It was not
+running; the spike started the server itself on a spare port and stopped it afterwards.
 
 ## ➡️ Next
 
-1. **Poke 1 and 7** (round trip and real speed): start ComfyUI, download one fast image model and
-   one depth ControlNet with licences we are fine with, fix the draft workflow against the real
-   node list, and time capture → ComfyUI → picture in the viewport end to end.
+1. **Find the speed** (poke 7): rerun on an idle GPU, try 1 step, compare FLUX.2 klein 4B, and
+   find what the maintainer's 5 to 10 per second setup does differently. Then join both halves:
+   capture → ComfyUI → picture in the viewport, timed as one loop.
 2. **Websocket return path**: replace polling with `SaveImageWebsocket` and measure the difference.
 3. **Where the capturing view lives**: tiny area, extra window, or flipping. Pick one by trying
    them with a person at the mouse (orbiting, Edit Mode, playback).

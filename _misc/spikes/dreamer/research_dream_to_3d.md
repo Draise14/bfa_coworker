@@ -228,6 +228,18 @@ Their code builds on the original Gaussian-splatting code, whose licence is comm
 | [BvhMesh](https://github.com/sig-pku/BvhMesh) | Generates meshes face by face with clean, artist-like topology from an image or a point cloud, about 15 s each | Every generator tried here returns a dense blob (600 000 faces). Clean topology is what makes a generated prop usable and riggable | Code MIT; weights not stated |
 | [PixRenderer](https://github.com/Enderfga/PixRenderer) | A video model that turns a structure video (grey boxes, depth, lines, semantic maps) into finished video while it streams; built on Wan 2.2 5B; needs 24 GB | This is workflow 3 with the 3D scene as director: our viewport capture **is** its input. The nearest open model found to "3D animation directs the video" | Code and weights Apache-2.0 |
 
+**Three ComfyUI routes to splats** (maintainer's links, each project's own page):
+
+| Route | How it gets the splat | Needs | Licence as reported |
+|---|---|---|---|
+| [TripoSplat](https://docs.comfy.org/tutorials/3d/triposplat), core nodes | One picture straight to Gaussians, with a chosen number of them. Outputs splat (SPZ), optional mesh, renders | Five model files; on the maintainer's machine the FLUX.2 VAE and the background remover are there, the TripoSplat model, its decoder and its vision encoder are not | MIT (per ComfyUI's announcement; the tutorial page names none) |
+| [ComfyUI-InfiniSplat](https://github.com/jKaarlehto/ComfyUI-InfiniSplat) | One picture straight to a splat, default 1.5 million Gaussians; optional camera estimate | NVIDIA GPU; tested on 24 GB | Node code MIT. The model has a registration licence: free for personal, research and teaching use, organisations must register |
+| [ComfyUI-H3-Splat](https://github.com/tazmannner/ComfyUI-H3-Splat) | A video model orbits the subject, cameras are solved, a splat is trained from the frames, then **the splat's own renders are redrawn and it is trained again** | About 24 GB; a cloud video model for the orbit; tested on Linux only, 30 000 steps in about 8 minutes | Node code MIT; the camera solver's weights are non-commercial |
+
+The third one's refine loop is worth remembering whatever makes the views: render the built thing,
+let the image model redraw the render, train on the redrawn views. It is the splat version of the
+second gnome poke's "paint so far" reference.
+
 What this adds to the picture: three ways to get "the other views" from one organised view now sit
 side by side. (1) Dream them one by one with the paint so far as reference (tested, second gnome
 poke). (2) Let a video model orbit and reconstruct a splat (Omnia, untested). (3) Ask a world model

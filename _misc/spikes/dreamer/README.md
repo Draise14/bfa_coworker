@@ -458,6 +458,64 @@ custom engine draws the answer in the Rendered view. Blender adds outline, gizmo
 
 Results: `results/paused_results.json` (timings and the prompts as sent).
 
+### Binding object prompts without colour: names and the object-ID picture
+
+![Grey viewport, object IDs, then three ways of binding in two styles](results/object_ids_sheet.jpg)
+
+*All objects share one grey material, so colour cannot tell them apart. Rows: the grey capture,
+Blender's object-ID picture, then photo and watercolor, each bound three ways. Columns as before
+(three steps of the object move, two of the camera move).*
+
+`object_prompt_poke.py … grey` and `comfy/object_mask_round_trip.py`, klein 4B, 4 steps, 768 × 496.
+
+| Way | How the prompt points at an object | Result | Time |
+|---|---|---|---|
+| `names` | "The monkey head is made of …" on the grey capture | Correct in all 10 pictures, including the overlap frame that failed with colour pointing. Faces keep their detail | 0.8 s |
+| `key` | The ID picture as a second reference: "red marks the monkey head" | Correct in 9 of 10. Key colours leak into the result (green plastic, pinker fur; once the block came out blue metal) | 1.2 s |
+| `key_only_ids` | The ID picture as the only reference | Right materials on the right objects, but the monkey loses its face: without shading it is a blob | 0.8 s |
+
+- **The model recognises shapes well enough to bind by name**, at least for a monkey head, a
+  ball and a cube. That is the cheapest route and it held best here. It will not help when two
+  objects are the same kind of thing, or the shape has no name.
+- **The ID picture as a second reference works as a pointer** and is the fallback for those
+  cases, with colour leaking as its price.
+- **Shading in the capture matters.** The model needs the lit picture for form.
+- This is still pointing by words. True regional prompts, where a mask limits where a prompt
+  applies, are not tried; with klein there is no obvious core-node way to do it.
+- An object's prompt can therefore start from its name or type ("Suzanne", "Sphere"), which
+  Blender has for free, with the artist's own words on top.
+
+Results: `results/object_ids_results.json`.
+
+### A render still at render size
+
+![Dreamer still, 1920 × 1080](results/still_photo_1920x1080.jpg)
+
+*1920 × 1080, FLUX.2 klein 4B, 4 steps, from the camera capture `results/still_capture_camera.jpg`.
+Oil version: `results/still_oil_1920x1080.jpg`.*
+
+`still_render_spike.py`: what F12 would do in its smallest form. It takes the scene camera and
+the render resolution, captures exactly that frame as EEVEE draws it (off-screen, with the
+camera's own matrices, so the viewport's shape does not matter), sends it at full size, crops the
+answer to the render size, saves a PNG, loads it as an image data-block ("Dreamer Result") and
+shows it in an Image Editor (`results/still_window_with_image_editor.jpg`).
+
+| Stage | Time |
+|---|---|
+| Camera capture at 1920 × 1088 | 0.2 to 0.5 s |
+| ComfyUI, 4 steps at 1920 × 1088 | 6.6 to 7.0 s |
+| Crop, save PNG, load into Blender | 0.2 s |
+
+- **Full HD directly, no upscaler needed**: fur strands, the monkey mirrored in the chrome ball,
+  refraction in the block. About 7 seconds.
+- The size sent is rounded up to a multiple of 16 and cropped afterwards (8 rows here), so the
+  framing matches the camera frame.
+- Not through Blender's render pipeline yet: no `render()` callback, no render result or passes,
+  no progress, and it blocks. It writes its own image. That wiring is the engine work.
+- Larger than about 4 megapixels, tiles or an upscaler would be needed; not tried.
+
+Results: `results/still_results.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

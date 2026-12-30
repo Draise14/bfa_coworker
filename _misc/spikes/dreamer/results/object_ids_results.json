@@ -1,0 +1,26 @@
+{
+ "model": "flux-2-klein-4b-fp8.safetensors",
+ "steps": 4,
+ "size": [
+  768,
+  384
+ ],
+ "seed": 7,
+ "grey_materials": true,
+ "prompts": {
+  "photo_names": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The monkey head is made of fluffy pink fur, soft plush toy. The ball is made of polished chrome metal, mirror reflections. The cube is made of glossy translucent plastic. The ground stays a plain grey floor. Keep every object's position, size and shape exactly.",
+  "photo_key": "Image 1 is a 3D scene. Image 2 is a flat colour key of the same view: red marks the monkey head, blue marks the ball, green marks the cube. Redraw image 1 as a studio product photograph, soft light, shallow depth of field. The object marked red is made of fluffy pink fur, soft plush toy. The object marked blue is made of polished chrome metal, mirror reflections. The object marked green is made of glossy translucent plastic. Do not show the flat key colours. The ground stays a plain grey floor. Keep every object's position, size and shape exactly.",
+  "photo_key_only_ids": "This is a flat colour key of a 3D scene: red marks a monkey head, blue marks a ball, green marks a cube, light grey is the floor. Draw the scene as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat colours or the dark outlines. The ground stays a plain grey floor. Keep every object's position, size and shape exactly.",
+  "watercolor_names": "Redraw this picture as a light watercolor painting on textured paper, soft washes and bleeding edges. The monkey head is made of fluffy pink fur, soft plush toy. The ball is made of polished chrome metal, mirror reflections. The cube is made of glossy translucent plastic. The ground stays a plain grey floor. Keep every object's position, size and shape exactly.",
+  "watercolor_key": "Image 1 is a 3D scene. Image 2 is a flat colour key of the same view: red marks the monkey head, blue marks the ball, green marks the cube. Redraw image 1 as a light watercolor painting on textured paper, soft washes and bleeding edges. The object marked red is made of fluffy pink fur, soft plush toy. The object marked blue is made of polished chrome metal, mirror reflections. The object marked green is made of glossy translucent plastic. Do not show the flat key colours. The ground stays a plain grey floor. Keep every object's position, size and shape exactly.",
+  "watercolor_key_only_ids": "This is a flat colour key of a 3D scene: red marks a monkey head, blue marks a ball, green marks a cube, light grey is the floor. Draw the scene as a light watercolor painting on textured paper, soft washes and bleeding edges. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat colours or the dark outlines. The ground stays a plain grey floor. Keep every object's position, size and shape exactly."
+ },
+ "ms": {
+  "photo_names": 790.5,
+  "photo_key": 1212.4,
+  "photo_key_only_ids": 757.6,
+  "watercolor_names": 778.0,
+  "watercolor_key": 1130.7,
+  "watercolor_key_only_ids": 759.5
+ }
+}

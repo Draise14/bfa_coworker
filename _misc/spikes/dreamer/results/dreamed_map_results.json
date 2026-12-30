@@ -1,0 +1,129 @@
+{
+ "seconds_in_comfyui": 0.3,
+ "size": [
+  1024,
+  1024
+ ],
+ "raised_angle_degrees": 38.0,
+ "share_of_picture": {
+  "on": 0.1051,
+  "raised": 0.0214,
+  "new": 0.0932,
+  "lost": 0.0003
+ },
+ "subject_share": 0.2197,
+ "objects_share": 0.1268,
+ "per_object": {
+  "Hat": {
+   "pixels": 23858,
+   "kept_by_dream": 1.0,
+   "surface_changed": 0.056,
+   "mean_normal_change_degrees": 19.7
+  },
+  "Head": {
+   "pixels": 8028,
+   "kept_by_dream": 1.0,
+   "surface_changed": 0.085,
+   "mean_normal_change_degrees": 19.6
+  },
+  "Beard": {
+   "pixels": 10383,
+   "kept_by_dream": 0.974,
+   "surface_changed": 0.0,
+   "mean_normal_change_degrees": 19.6
+  },
+  "Stone": {
+   "pixels": 60960,
+   "kept_by_dream": 1.0,
+   "surface_changed": 0.253,
+   "mean_normal_change_degrees": 26.5
+  },
+  "Body": {
+   "pixels": 18631,
+   "kept_by_dream": 1.0,
+   "surface_changed": 0.241,
+   "mean_normal_change_degrees": 26.2
+  },
+  "Boots": {
+   "pixels": 8868,
+   "kept_by_dream": 1.0,
+   "surface_changed": 0.05,
+   "mean_normal_change_degrees": 19.3
+  },
+  "Nose": {
+   "pixels": 2181,
+   "kept_by_dream": 0.999,
+   "surface_changed": 0.006,
+   "mean_normal_change_degrees": 14.7
+  }
+ },
+ "new_patches": [
+  {
+   "id": 1,
+   "pixels": 87168,
+   "box": [
+    248,
+    120,
+    800,
+    916
+   ],
+   "touches": "Stone"
+  },
+  {
+   "id": 23,
+   "pixels": 4192,
+   "box": [
+    356,
+    496,
+    432,
+    636
+   ],
+   "touches": "Boots"
+  },
+  {
+   "id": 3,
+   "pixels": 2656,
+   "box": [
+    440,
+    144,
+    516,
+    320
+   ],
+   "touches": "Hat"
+  },
+  {
+   "id": 21,
+   "pixels": 1760,
+   "box": [
+    508,
+    472,
+    548,
+    548
+   ],
+   "touches": "Body"
+  },
+  {
+   "id": 6,
+   "pixels": 576,
+   "box": [
+    408,
+    320,
+    440,
+    380
+   ],
+   "touches": "Hat"
+  },
+  {
+   "id": 10,
+   "pixels": 304,
+   "box": [
+    428,
+    408,
+    440,
+    440
+   ],
+   "touches": "Head"
+  }
+ ],
+ "new_patches_dropped_as_too_small": 49
+}

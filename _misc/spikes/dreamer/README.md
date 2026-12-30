@@ -48,6 +48,7 @@ monkey, watercolor, then oil and pencil after turning the camera.*
 | A scene that holds from any side, from a ring of dream cameras | 🟡 Six dreams stay one gnome and the built scene reads from new angles; holes in the backdrop, ghosting where views overlap, shape mismatch remains | "second iteration" |
 | One dreamed picture to a coloured 3D model (TRELLIS.2) | ✅ A whole gnome with a plausible back in 229 s, colour per vertex. 🔴 The textured path stalled in the bake | "third poke" |
 | One dreamed picture to a Gaussian splat (TripoSplat) | ✅ A whole gnome in 18 s; the whole picture becomes a stage set with a flat backdrop. 🟡 Colour drifts on unseen sides | "fourth poke" |
+| Telling what was dreamed on from what was dreamed new | ✅ A per-pixel map and per-object numbers from two pictures match what the eye sees. 🔴 New areas come out as one patch, not a list of things | "a first map" |
 | Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
 | Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
 | Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
@@ -887,6 +888,56 @@ Results: `results/triposplat_object_results.json`, `results/triposplat_scene_res
 | TRELLIS.2 | 229 s | A new dense mesh with colour per vertex | Slow as run, textured path stalled, heavy |
 | TripoSplat | 18 s | A splat of the subject, or a stage set of the whole picture | Colour drifts on unseen sides; not a surface |
 
+### What was dreamed on, and what was dreamed new: a first map
+
+`comfy/dreamed_map_round_trip.py`. One blockout capture and the dream made from it (camera 0 of the
+second iteration). 2.8 s in ComfyUI the first time, then numpy.
+
+How each pixel is decided:
+
+- **Where the artist's objects are**: from the blockout's key colours. (An add-on would use the
+  object-ID picture; reading colours back from a lit capture needed its limits tuned once, see below.)
+- **Where the dream's subject is**: a background remover (BiRefNet) run on the dream.
+- **Whether the surface changed inside an object**: a geometry estimator (MoGe) run on **both**
+  pictures, and the angle between its two normal maps. Same estimator, same camera, so no scale to fit.
+
+![Blockout, dream, the map, and the estimated normals of blockout and dream](results/dreamed_map_sheet.jpg)
+
+![The map](results/dreamed_map.jpg)
+
+*Blue: dreamed on (the dream's subject over one of the artist's objects). Yellow: dreamed on, but
+the surface direction changed by more than 38°. Orange: new (the dream's subject where the artist
+had no object). Boxes are the separate new patches. Grey: surroundings.*
+
+| Kind | Share of the picture |
+|---|---|
+| Dreamed on | 10.5 % |
+| Dreamed on, surface changed | 2.1 % |
+| New | 9.3 % |
+| Lost (an object the dream dropped) | 0.03 % |
+
+- ✅ **The map says what the eye says.** Blue covers hat, face, nose, beard, coat, boots and the top
+  of the boulder. Orange is the boulder growing far below and around the blockout's flat stone, the
+  moss widening the hat, the gnome's back and ear, the sleeve on the left, and the mushrooms.
+  Yellow picks out the arm laid across the body and the rim of the boulder: real relief the blockout
+  did not have.
+- ✅ Per object it gives a usable number: a quarter of the stone and of the body changed surface
+  (25 % and 24 %), the hat and boots about 5 %, the beard none. That is the "does it need more than
+  a texture" answer, per object, from two pictures.
+- ✅ A by-product: **the estimator's normal map of the dream** is clean relief (beard strands, arms,
+  rock facets). It could go straight onto the blockout as a bump or normal map, with no new mesh.
+- 🔴 **The new area is one patch, not a list of things.** Boulder, back, hat moss and mushrooms all
+  touch, so they come out as a single 87 000-pixel patch that "touches Stone". To queue the
+  mushrooms separately a segmenter has to split it (SAM 3 nodes are in this ComfyUI; not run).
+- 🔴 **"New" only means "part of what the background remover calls the subject".** The trees and
+  the leaves on the ground are dreamed too, and land in "surroundings". That is the right bucket for
+  them, but it is the remover's choice, not ours.
+- 🟡 The first run marked the face and nose as new: the lit orange and pink were too pale for the
+  colour limits. Loosening them fixed it. With real object IDs this cannot happen.
+- One picture, one threshold, nothing validated against a second scene.
+
+Results: `results/dreamed_map_results.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
@@ -918,6 +969,7 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `gnome_poke.py` | Bforartists, in a window, with ComfyUI | Blockout, dream, projection back, moss as surface-bound Gaussian splats, captures from four places |
 | `comfy/trellis_round_trip.py` | plain Python, with ComfyUI | Runs ComfyUI's own TRELLIS.2 template on a picture: reads it from the install, converts it for the HTTP API, saves the model |
 | `comfy/triposplat_round_trip.py` | plain Python, with ComfyUI | A picture to a Gaussian splat with ComfyUI's core TripoSplat nodes, as an object or as a whole scene; saves the .ply and renders |
+| `comfy/dreamed_map_round_trip.py` | plain Python with numpy and Pillow, with ComfyUI | Marks each pixel of a dream as dreamed on, surface changed, new, lost or surroundings, from the blockout capture and the dream |
 | `gnome_multicam_poke.py` | Bforartists, in a window, with ComfyUI | Six dream cameras, each dreamed with the paint so far; all blended on the surfaces with a visibility test; backdrop dome; moss splats; captures from 12 new places |
 | `comfy/image_to_mesh_round_trip.py`, `gnome_mesh_view.py` | plain Python with ComfyUI; Bforartists in a window | A dreamed element to a mesh, and captures of that mesh |
 | `comfy/upres_round_trip.py` | same | Enlarges one dreamed frame three ways and scores how much the picture changed |

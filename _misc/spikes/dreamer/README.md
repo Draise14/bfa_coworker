@@ -1094,3 +1094,50 @@ One run each, on a busy RTX 4090. The tints in the queue pictures are the overla
 Files: `results/seg_queue_1.jpg`, `results/seg_queue_2.jpg`, `results/seg_splats_sheet_1.jpg`,
 `results/seg_splats_sheet_2.jpg`, `results/segment_and_splat_results_1.json`, `results/segment_and_splat_results_2.json`.
 The SAM 3.1 licence is unread.
+
+## View to dream, then dream to 3D, in the interface
+
+🎬 **Overview.** One pass through the whole idea, shown in the Bforartists window: a grey-box gnome, the dream
+made from it, and then the dream brought back as three native Gaussian-splat objects (gnome, boulder, mushroom)
+standing where the blockout stood. The splats are ordinary objects: they can be selected, moved and orbited. It is
+a proof that the pieces connect, not a finished result.
+
+**What it took, and why.**
+
+1. **Clean plate.** The boulder under the gnome had a hole where he sat. klein drew the dream again without the
+   gnome (5.7 s), the boulder was found again on that picture and splatted whole (15 s). This worked on the first try.
+2. **Import.** The application's own PLY import brings each file in as a point cloud of type Gaussian splat
+   (131,072 points, about 20 ms each). No add-on is needed to show them.
+3. **Registration to the dream camera.** A splat arrives with no place, size or facing. Place and size come from
+   where its cut-out sits in the dream and from the depth of the blockout it replaces (for the mushroom, which
+   replaces nothing, from a ray onto the scene). The facing is searched: turn about the up axis in 5° steps, keep
+   the turn whose picture through the dream camera matches the cut-out best.
+4. **Swap.** The replaced blockout parts are hidden.
+
+| Splat | Outline overlap with its cut-out | Colour difference | Turn found |
+|---|---|---|---|
+| gnome | 0.81 | 0.19 | 220° |
+| boulder | 0.64 | 0.15 | 235° |
+| mushroom | 0.78 | 0.22 | 275° |
+
+**What is wrong in the pictures.**
+
+- The scores are flat near the best turn (gnome 0.620 against 0.615 for the runner-up), so the facing is roughly
+  right, not exact. The boulder, being round, is the least certain.
+- The boulder is too tall and a little cone-shaped: its size was fitted to an outline whose top the generator
+  rounded off differently.
+- Two black blobs sit on the boulder. They are the mushrooms that the segmenter left out of the boulder's mask.
+- The mushroom splat is placed but barely visible at this size.
+- The gnome sinks slightly into the boulder; nothing makes the splats rest on each other.
+- The splats are lit by nothing: they show the dream's painted light from every side, and cast no shadows.
+- The first two tries failed in useful ways: scoring by outline alone gave a gnome in profile and a boulder upside
+  down, and the 24 axis-to-axis turns did not contain the right facing. The files are Y-down, and the generator
+  does not put the input view on an axis.
+
+**Details.** `comfy/clean_plate_round_trip.py`, `comfy/segment_and_splat_round_trip.py`,
+`gnome_dream_to_splats_poke.py` (reuses the blockout of `gnome_multicam_poke.py`). Window 1280×800, EEVEE material
+preview; the dream in the second screenshot is shown as the camera's background picture, not by the render engine.
+One run each. Files: `results/dream_to_splats_interface_sheet.jpg` (blockout, dream, splats through the dream
+camera, then turned 75°, from behind and from above), the four single screenshots `results/dream_to_splats_ui_*.jpg`,
+`results/clean_plate.jpg`, `results/clean_plate_boulder_splat_sheet.jpg`, `results/dream_to_splats_results.json`,
+`results/clean_plate_results.json`.

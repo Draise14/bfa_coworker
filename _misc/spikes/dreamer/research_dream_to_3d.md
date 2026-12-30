@@ -85,6 +85,7 @@ or **add a splat layer**. Most hard-surface props should land in the first two.
 |---|---|---|---|
 | [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) | One image to a mesh with PBR, including transparency; 4B parameters; card asks for 24 GB VRAM | MIT | Core nodes since ComfyUI 0.34 ✅, model files ✅ (an int8 build) |
 | [Hunyuan3D 2.0 / 2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | Image to shape, then texture; 10 GB VRAM for shape, 21 GB for texture | As above | Nodes ✅, shape files ✅ |
+| [Kandinsky3D](https://github.com/ai-forever/Kandinsky3D) | One image (with alpha mask) to a mesh, then albedo and metallic-roughness textures, exported as GLB. Its texturing step also takes an existing mesh and keeps its topology. Heavy: 8.77B-parameter geometry model, about 30 GB VRAM resident or 13 to 14 GB with offload, one to two minutes per object on an H100. Ships a ComfyUI folder; its texturing uses Blender 4.1.1 | Code Apache-2.0 with third-party parts (NVIDIA code among them); weights have their own licences, not stated on the page; two helper models are gated | – (added 2026-12-30, from the repository page only) |
 | Pixal3D | Image to 3D, core in ComfyUI since 0.34 | Not looked up | Nodes ✅ |
 | [SAM 3D Objects](https://github.com/facebookresearch/sam-3d-objects) | One image plus object masks to posed, textured objects with their layout, built for cluttered real photos | SAM License (custom, read before use) | Only the Body variant's nodes seen |
 | [MIDI](https://huanngzh.github.io/MIDI-Page/), [SceneGen](https://mengmouxu.github.io/SceneGen) | Several objects with spatial relations from one image; SceneGen takes image plus masks, which we have | Not looked up | – |
@@ -177,6 +178,13 @@ licence that a mirror describes as allowing commercial use with use restrictions
   the camera sees, or the selection, never only a single object. It may run as a chain of steps:
   dream the views, check each object ("does it need it"), then texture, regenerate or add splats
   object by object, then lights. The artist starts it once and watches it work through the scene.
+
+- **Start smaller than a scene** (2026-12-30): per prop first. A ladder: (1) one prop, texture only,
+  from a few dreamed views baked to its UVs; (2) one prop rebuilt from a dreamed, tagged element;
+  (3) splat detail bound to the surface, possibly with geometry nodes (points generated from the
+  mesh each frame follow deformation); (4) only then the chain over a camera view or scene. The
+  interface may be a mode with wizards ("texture this", "rebuild this", "add fuzz") rather than
+  one button.
 
 ## ⚖️ Licences at a glance (as reported, unread)
 

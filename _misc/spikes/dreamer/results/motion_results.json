@@ -1,0 +1,194 @@
+{
+ "model": "flux-2-klein-4b-fp8.safetensors",
+ "steps": 4,
+ "size": [
+  768,
+  496
+ ],
+ "seed": 7,
+ "key_every": 4,
+ "prompts": {
+  "fresh": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "carry": "Image 1 is a 3D scene. Image 2 is the finished render of the same scene a moment earlier; things have moved a little since. Render image 1 as a studio product photograph, soft light, shallow depth of field, with exactly the look, materials, lighting and background of image 2. The red object in image 1 is made of fluffy pink fur, soft plush toy. The blue object in image 1 is made of polished chrome metal, mirror reflections. The green object in image 1 is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. Follow image 1 for every object's position, size and shape.",
+  "anchor": "Image 1 is a 3D scene. Image 2 is the finished render of this exact view; flat mid-grey patches in it are places not painted yet. Render image 1 as a studio product photograph, soft light, shallow depth of field, with exactly the look, materials, lighting and background of image 2. The red object in image 1 is made of fluffy pink fur, soft plush toy. The blue object in image 1 is made of polished chrome metal, mirror reflections. The green object in image 1 is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. Follow image 1 for every object's position, size and shape."
+ },
+ "moves": {
+  "A": {
+   "scores": {
+    "capture": {
+     "all": 0.06,
+     "worst_step": 0.07,
+     "share_traced": 0.757,
+     "monkey": 1.83,
+     "ball": 0.0,
+     "block": 0.0,
+     "floor": 0.02
+    },
+    "fresh": {
+     "all": 1.77,
+     "worst_step": 3.21,
+     "share_traced": 0.757,
+     "monkey": 9.55,
+     "ball": 6.6,
+     "block": 4.25,
+     "floor": 1.42
+    },
+    "carry": {
+     "all": 2.44,
+     "worst_step": 3.68,
+     "share_traced": 0.757,
+     "monkey": 8.54,
+     "ball": 3.36,
+     "block": 3.31,
+     "floor": 2.44
+    },
+    "anchor": {
+     "all": 1.52,
+     "worst_step": 2.09,
+     "share_traced": 0.757,
+     "monkey": 5.45,
+     "ball": 3.21,
+     "block": 2.87,
+     "floor": 1.29
+    },
+    "keys": {
+     "all": 0.85,
+     "worst_step": 1.29,
+     "share_traced": 0.757,
+     "monkey": 5.15,
+     "ball": 3.4,
+     "block": 1.66,
+     "floor": 0.69
+    },
+    "first": {
+     "all": 0.65,
+     "worst_step": 1.71,
+     "share_traced": 0.757,
+     "monkey": 6.91,
+     "ball": 1.41,
+     "block": 0.92,
+     "floor": 0.47
+    },
+    "live": {
+     "all": 0.78,
+     "worst_step": 1.14,
+     "share_traced": 0.757,
+     "monkey": 11.98,
+     "ball": 1.55,
+     "block": 1.04,
+     "floor": 0.49
+    }
+   },
+   "ms_median": {
+    "fresh": 1265.8,
+    "carry": 3232.6,
+    "anchor": 3319.4,
+    "first": 2663.2,
+    "live": 393.9
+   },
+   "anchor_share_not_traced": 0.243,
+   "keys_dreamed_frames": 7,
+   "keys_share_not_traced": 0.242,
+   "keys_carry_ms_cpu": 215.5,
+   "first_share_not_traced_last_frame": 0.261,
+   "live_size": [
+    512,
+    336
+   ]
+  },
+  "B": {
+   "scores": {
+    "capture": {
+     "all": 0.52,
+     "worst_step": 0.55,
+     "share_traced": 0.652,
+     "monkey": 1.55,
+     "ball": 0.69,
+     "block": 0.73,
+     "floor": 0.44
+    },
+    "fresh": {
+     "all": 4.12,
+     "worst_step": 5.6,
+     "share_traced": 0.652,
+     "monkey": 11.42,
+     "ball": 15.99,
+     "block": 14.74,
+     "floor": 2.94
+    },
+    "carry": {
+     "all": 6.54,
+     "worst_step": 9.17,
+     "share_traced": 0.652,
+     "monkey": 9.95,
+     "ball": 11.02,
+     "block": 23.44,
+     "floor": 5.51
+    },
+    "anchor": {
+     "all": 2.15,
+     "worst_step": 3.76,
+     "share_traced": 0.652,
+     "monkey": 5.58,
+     "ball": 5.35,
+     "block": 4.05,
+     "floor": 1.84
+    },
+    "keys": {
+     "all": 2.22,
+     "worst_step": 2.81,
+     "share_traced": 0.652,
+     "monkey": 6.44,
+     "ball": 10.31,
+     "block": 6.3,
+     "floor": 1.63
+    },
+    "first": {
+     "all": 3.16,
+     "worst_step": 5.25,
+     "share_traced": 0.652,
+     "monkey": 7.6,
+     "ball": 9.09,
+     "block": 7.11,
+     "floor": 2.72
+    },
+    "live": {
+     "all": 2.12,
+     "worst_step": 4.03,
+     "share_traced": 0.652,
+     "monkey": 13.06,
+     "ball": 6.83,
+     "block": 5.17,
+     "floor": 1.47
+    }
+   },
+   "ms_median": {
+    "fresh": 2391.6,
+    "carry": 1838.7,
+    "anchor": 1856.7,
+    "first": 2385.3,
+    "live": 239.9
+   },
+   "anchor_share_not_traced": 0.348,
+   "keys_dreamed_frames": 7,
+   "keys_share_not_traced": 0.313,
+   "keys_carry_ms_cpu": 143.3,
+   "first_share_not_traced_last_frame": 0.555,
+   "live_size": [
+    512,
+    336
+   ]
+  }
+ },
+ "depth_convention": {
+  "half_range": {
+   "share_traced": 0.648,
+   "error": 0.5
+  },
+  "as_is": {
+   "share_traced": 0.486,
+   "error": 0.55
+  },
+  "picked": "half_range"
+ }
+}

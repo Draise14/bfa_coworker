@@ -42,6 +42,8 @@ monkey, watercolor, then oil and pencil after turning the camera.*
 | A prompt per object, a style for the view | ✅ Material lands on the right object, by colour or by name. Not by mask | two object sections |
 | Holding while an object or the camera moves (stills) | 🟡 Material and style hold; the monkey's face and pose do not always; overlap can break it | same |
 | Permanence of a still under a small change | 🟡 Fixed seed keeps most of it. Carrying the last render only works when the layout is unchanged | "Permanence" |
+| A sequence of stills held steady with Blender's depth, IDs and matrices | 🟡 Anchoring every frame to one dreamed frame carried into view holds a scene with a moving object; a camera move needs more. Chaining from the previous frame falls apart | "A sequence of stills" |
+| Full-size still that is the viewport picture, not a new dream | 🟡 An upscaling model keeps the picture; the reference recipe used so far re-dreams it | "Making the still larger" |
 | Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
 | Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
 | Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
@@ -602,6 +604,101 @@ previous render per object region, 0 to 255, over pixels that show the same thin
 
 Results: `results/permanence_results.json` (all scores including the camera rows, timings, prompts).
 
+### A sequence of stills: holding the look with Blender's own motion data
+
+`object_prompt_poke.py … motion` and `comfy/motion_round_trip.py`. FLUX.2 klein 4B, 4 steps, 768 × 496, one
+seed, the three objects with their prompts (pink fur, chrome, translucent plastic), photo style.
+Two moves of 24 frames: **A** the monkey slides and turns, **B** the camera orbits 50°.
+
+From depth, the camera matrix and each object's matrix, any pixel can be traced to where the same
+surface point was in another frame, also on the moving monkey. "Carried" below means moved along
+that trace. Six ways to make the sequence:
+
+| Way | What goes into the model for frame N |
+|---|---|
+| fresh | Only the capture of frame N |
+| carry | Capture + the dreamed frame N−1 as it is |
+| anchor | Capture + the dreamed frame N−1 carried into view N (grey where nothing could be traced) |
+| first | Capture + the dreamed **frame 0** carried straight into view N (one hop) |
+| keys | Every 4th frame dreamed fresh (7 of 24); the others are the two neighbouring key frames carried into place and cross-faded. No model runs for them |
+| live | StreamDiffusion, SD-Turbo with depth and edge guidance, 512 × 336, the object prompts as one sentence |
+
+![Move A, the monkey moves](results/motion_A_strip.jpg)
+
+![Move B, the camera orbits](results/motion_B_strip.jpg)
+
+*Rows top to bottom: capture, fresh, carry, anchor, keys, first, live. Columns: frames 0, 2, 6, 10,
+14, 18, 22, 23 (2 to 22 lie halfway between key frames).*
+
+Score: each frame against the frame before it carried into its view, mean difference over the
+traced pixels (76 % of the picture in A, 65 % in B). Lower is steadier. **It cannot see drift or
+blur, so read it next to the pictures.**
+
+| Way | A: all | A: monkey | B: all | B: ball | B: block | By eye |
+|---|---|---|---|---|---|---|
+| capture (reference) | 0.06 | 1.8 | 0.52 | 0.7 | 0.7 | – |
+| fresh | 1.77 | 9.6 | 4.12 | 16.0 | 14.7 | Each frame is good; the monkey and the inside of the cube change from frame to frame |
+| carry | 2.44 | 8.5 | 6.54 | 11.0 | 23.4 | 🔴 Falls apart within about 8 frames: white floor, melted monkey, the blue key colour comes back |
+| anchor | 1.52 | 5.5 | 2.15 | 5.4 | 4.1 | 🔴 Best score in B, but it smears: softer every frame, the ball stretches, the monkey loses its face |
+| first | **0.65** | 6.9 | 3.16 | 9.1 | 7.1 | ✅ in A: ball, cube and floor are the same picture in every frame and the monkey stays one toy. 🟡 in B: the look holds, but large flat panels and shadows appear on the floor |
+| keys | 0.85 | 5.2 | 2.22 | 10.3 | 6.3 | 🟡 Clean, but between two key frames the monkey is a cross-fade of two different monkeys, and edges ghost a little |
+| live | 0.78 | 12.0 | 2.12 | 6.8 | 5.2 | 🔴 Steady, but it is the capture's flat red, blue and green with a little gloss. The object prompts did not take |
+
+- **Chaining from the previous frame piles up mistakes**, with or without carrying it into place.
+  The score rewards it (anchor has the best number in B) while the picture gets worse. This is the
+  same trap as feedback in the live path.
+- **One hop from a fixed frame works**: with frame 0 carried into each view, a still scene with one
+  moving object stays the same picture, and nothing piles up.
+- **For a camera move one fixed frame is not enough**: by the last frame 56 % of the view could not
+  be traced back to frame 0, and the grey filler we put there shows up as panels on the floor.
+  Untested fixes: fill with the capture instead of grey, or anchor to the nearest key frame and
+  build key frames one from the other.
+- **Key frames plus geometry already give a watchable draft** at 7 dreams for 24 frames. The weak
+  point is that fresh key frames disagree with each other; key frames made with ``first`` would not.
+- **The live model does not follow object prompts at these settings.** It keeps shapes steady
+  (that is what depth and edges are for) and mostly returns the capture's colours.
+- The carried monkey is traced with its own matrix. Its score is highest everywhere because it also
+  turns: the model redraws the face from a new side.
+- Time per frame with two reference pictures was 1.8 to 3.3 s in this run, fresh 1.3 to 2.4 s, on a
+  machine that was busy; ComfyUI's own log shows single jobs between 1 s and 7 s. Not a speed test.
+  The trace on the CPU took about 0.2 s per frame (numpy, not tuned). The live worker took 240 to
+  390 ms per picture here because ComfyUI was holding the GPU at the same time.
+- One scene, one seed, one style. Judged from the strips, not from playback. Clips exist
+  (`motion_A.gif`, `motion_B.gif`, about 3 MB each) but are not in the repository.
+
+Results: `results/motion_results.json` (all scores per object, timings, prompts).
+
+### Making the still larger without dreaming it again
+
+A note from the maintainer, kept as a rule for the design: **the full-size render must be the
+picture the artist saw in the viewport, made larger. It must not be a new dream.** The dreamed
+view (through the camera) is the source; an enlarging recipe takes it from there.
+
+`comfy/upres_round_trip.py`: one dreamed 768 × 496 frame enlarged 2.5× to 1920 × 1240, three ways. Score:
+shrink the result back and compare with the source (0 = the same picture).
+
+| Way | Difference to the source | Time | By eye |
+|---|---|---|---|
+| Plain resize | 0.04 | – | Same picture, soft |
+| Upscaling model (4x-UltraSharp, then resized) | 0.83 | not measured | ✅ Same picture, cleaner edges, a little more fur detail. Adds no content |
+| klein at full size with the small picture as its reference, asked to reproduce it exactly | 5.04 | not measured | 🔴 A sharp, good-looking picture of **a different shot**: objects larger and reframed, the cube redrawn |
+
+![Whole picture: source resized, upscaling model, klein](results/upres_whole_source_upscaler_klein.jpg)
+
+![A crop at full size, same order](results/upres_crops_resize_upscaler_klein.jpg)
+
+- **So the rule is not automatic.** Handing the viewport picture to the image model as a
+  "reference" gives a new dream. The earlier full HD still in this log was made that way from a
+  camera capture, so it was also a new dream, not an enlargement of what the viewport showed.
+- **An upscaling model keeps the picture**, but adds little real detail at 2.5×. The times in the
+  result file are of repeat jobs that ComfyUI answered from its cache, so they say nothing.
+- Untested and the likely answer for more detail: enlarge with the upscaling model first, then
+  repaint in tiles at low strength so the model can only sharpen what is there. That needs an
+  image-to-image recipe (start from the picture's own latent with partial noise), not a reference
+  recipe. One picture, one seed.
+
+Results: `results/upres_results.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
@@ -625,10 +722,13 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `comfy/workflows/img2img_depth_sdxl.json` | – | Early draft, never run. The workflows that did run are built in the Python scripts |
 | `live_viewport_spike.py` | Bforartists, in a window, with a worker | Live loop: capture, worker, picture in the viewport while the view orbits; timings and screenshots |
 | `stability_poke.py` | Bforartists, in a window, with a worker | Unsteadiness score over an orbit, with and without feeding the last result back; can send depth |
-| `object_prompt_poke.py` | Bforartists, in a window | Makes the inputs for the object tests: colour and object-ID pictures over an object move and a camera move |
+| `object_prompt_poke.py` | Bforartists, in a window | Makes the inputs for the object tests: colour and object-ID pictures over an object move and a camera move; with `motion` also depth and matrices for 24 frames |
 | `paused_viewport_spike.py` | Bforartists, in a window, with ComfyUI | Stills path in the viewport: capture, prompt from objects and style, ComfyUI, drawn by the engine; window screenshots |
 | `still_render_spike.py` | Bforartists, in a window, with ComfyUI | Render still at render size through the camera, to disk and the Image Editor |
 | `comfy/object_prompt_round_trip.py`, `comfy/object_mask_round_trip.py`, `comfy/permanence_round_trip.py` | plain Python, with ComfyUI | Dream the object frames: by colour, by name or ID picture, and the permanence test |
+| `comfy/motion_round_trip.py` | plain Python with numpy and Pillow, with ComfyUI | The sequence test: six ways to hold the look over 24 frames, scores, strips and clips |
+| `comfy/upres_round_trip.py` | same | Enlarges one dreamed frame three ways and scores how much the picture changed |
+| `research_dream_to_3d.md` | – | Reading notes for the steps after this one: dream to textures, meshes, splats, lights, and video between key frames |
 | `comfy/make_object_sheets.py`, `comfy/make_mask_sheet.py` | plain Python with Pillow | Contact sheets and clips from those results |
 | `streamdiffusion/stream_worker.py` | upstream StreamDiffusion environment | Socket worker, SD-Turbo |
 | `streamdiffusion/stream_worker_dd.py` | Daydream fork environment | Socket worker with depth and edge ControlNets |

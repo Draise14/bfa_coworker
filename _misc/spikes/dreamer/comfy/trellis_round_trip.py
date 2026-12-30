@@ -79,6 +79,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--pixal3d", action="store_true", help="use the template's other model instead of TRELLIS.2")
     ap.add_argument("--dump", action="store_true", help="only write the converted job and stop")
+    ap.add_argument("--vertex-colours", action="store_true",
+                    help="save the template's painted mesh (colour per vertex) and skip unwrapping and texture baking")
     ap.add_argument("--faces", type=int, default=0, help="face count to reduce the mesh to before unwrapping (template: 700000)")
     ap.add_argument("--texture", type=int, default=0, help="size of the baked textures (template: 4096)")
     args = ap.parse_args()
@@ -99,6 +101,19 @@ def main():
             node["inputs"]["value"] = args.texture
         if node["class_type"] == "Save3DAdvanced":
             node["inputs"]["filename_prefix"] = "dreamer_trellis/gnome"
+    if args.vertex_colours:
+        save_id = next(k for k, n in prompt.items() if n["class_type"] == "Save3DAdvanced")
+        painted = next(k for k, n in prompt.items() if n["class_type"] == "MeshToFile3D"
+                       and prompt[n["inputs"]["mesh"][0]]["class_type"] == "PaintMesh")
+        prompt[save_id]["inputs"]["model_3d"] = [painted, 0]
+        keep, todo = set(), [save_id]
+        while todo:                                            # only what the saved file needs
+            nid = todo.pop()
+            if nid in keep:
+                continue
+            keep.add(nid)
+            todo.extend(v[0] for v in prompt[nid]["inputs"].values() if isinstance(v, list) and len(v) == 2 and str(v[0]) in prompt)
+        prompt = {k: v for k, v in prompt.items() if k in keep}
     with open(os.path.join(args.out, "trellis_job_as_sent.json"), "w", encoding="utf-8") as fh:
         json.dump(prompt, fh, indent=1)
     print("notes:", notes, flush=True)
@@ -130,7 +145,7 @@ def main():
         if new:
             break
         time.sleep(0.5)
-    R = {"model": "pixal3d" if args.pixal3d else "trellis2", "faces": args.faces or 700000, "texture": args.texture or 4096, "seconds_including_model_load": round(time.perf_counter() - t0, 1),
+    R = {"model": "pixal3d" if args.pixal3d else "trellis2", "vertex_colours_only": args.vertex_colours, "faces": args.faces or 700000, "texture": args.texture or 4096, "seconds_including_model_load": round(time.perf_counter() - t0, 1),
          "glb": None, "notes": notes}
     if new:
         dst = os.path.join(args.out, "gnome_trellis.glb")

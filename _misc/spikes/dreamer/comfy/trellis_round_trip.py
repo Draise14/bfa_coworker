@@ -79,6 +79,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--pixal3d", action="store_true", help="use the template's other model instead of TRELLIS.2")
     ap.add_argument("--dump", action="store_true", help="only write the converted job and stop")
+    ap.add_argument("--faces", type=int, default=0, help="face count to reduce the mesh to before unwrapping (template: 700000)")
+    ap.add_argument("--texture", type=int, default=0, help="size of the baked textures (template: 4096)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     template = json.load(open(args.template, encoding="utf-8"))
@@ -89,6 +91,12 @@ def main():
             node["inputs"]["image"] = "dreamer_trellis_in.png"
         if node["class_type"] == "PrimitiveBoolean":
             node["inputs"]["value"] = not args.pixal3d          # the template's switch: true = TRELLIS.2
+        if node["class_type"] == "DecimateMesh" and args.faces:
+            for k, v in node["inputs"].items():
+                if v == 700000:
+                    node["inputs"][k] = args.faces
+        if node["class_type"] == "PrimitiveInt" and args.texture and node["inputs"].get("value") == 4096:
+            node["inputs"]["value"] = args.texture
         if node["class_type"] == "Save3DAdvanced":
             node["inputs"]["filename_prefix"] = "dreamer_trellis/gnome"
     with open(os.path.join(args.out, "trellis_job_as_sent.json"), "w", encoding="utf-8") as fh:
@@ -122,7 +130,7 @@ def main():
         if new:
             break
         time.sleep(0.5)
-    R = {"model": "pixal3d" if args.pixal3d else "trellis2", "seconds_including_model_load": round(time.perf_counter() - t0, 1),
+    R = {"model": "pixal3d" if args.pixal3d else "trellis2", "faces": args.faces or 700000, "texture": args.texture or 4096, "seconds_including_model_load": round(time.perf_counter() - t0, 1),
          "glb": None, "notes": notes}
     if new:
         dst = os.path.join(args.out, "gnome_trellis.glb")

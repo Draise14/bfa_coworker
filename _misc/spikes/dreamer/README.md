@@ -1276,3 +1276,25 @@ turn and hat tilt now bend the splat instead of cutting it.
 
 Files: `results/splat_bound_soft_falloff.jpg` (rows: rigid, 8 cm, 20 cm; columns: hat tilted, head turned, head
 turned from the side), `results/splat_bound_soft_08_ui_head_turned.jpg`, `results/splat_bound_soft_*_results.json`. One run each.
+
+## Does it hold in other styles? Four styles, as far as the splat
+
+🎨 **Overview.** The same grey-box gnome was dreamed as a photograph, a clay model, a watercolour and a low-poly
+game model, and each dream went through the queue and the splat step. All four were split into the same things and
+all four gave a gnome splat. The look of the front survives; the unseen back is where styles differ.
+
+| Style | Dream | Queue (gnome, boulder, tree, mushroom) | Gnome splat |
+|---|---|---|---|
+| photograph | ✅ | ✅ all four found | ✅ the most convincing of the four, back included |
+| clay | ✅ | ✅ | ⚠️ good front; the back of hat and body goes nearly black |
+| watercolour | ✅ | ✅ | ⚠️ solid and readable, but it becomes a painted figurine: the paper and loose washes are gone |
+| low-poly | ✅ | ✅ | ⚠️ the facets become paint on a smooth shape; dark patches on the back of the hat |
+
+- Dreams took about 1 to 6 s each, splats 14 s each, same settings as the cartoon one.
+- **Only tested as far as the splat.** Placing in the scene, binding to the blockout, lit points and the forest set
+  were not rerun per style.
+- A style that lives in the picture plane (paper, brush, flat facets) does not carry into a splat by itself: the
+  generator makes a 3D object that looks painted, not a painting in 3D.
+
+Files: `comfy/style_round_trip.py`, `results/styles_dream_queue_splat_sheet.jpg` (per row: dream, queue, cut-out,
+eight views of the splat), `results/styles_results.json`. One run each.

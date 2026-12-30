@@ -200,7 +200,7 @@ def sheet_and_clip(out_dir, move, rows, frames_n, w, h):
     """Contact strip (every 4th frame) and a side-by-side GIF."""
     pw = 300
     ph = int(round(pw * h / w))
-    picks = list(range(0, frames_n, 4)) + [frames_n - 2, frames_n - 1]   # the last-but-one is not a key frame
+    picks = [0] + list(range(2, frames_n, 4)) + [frames_n - 1]   # 2, 6, 10 ... lie halfway between key frames
     strip = Image.new("RGB", (pw * len(picks), (ph + 2) * len(rows)), (255, 255, 255))
     for r, (label, images) in enumerate(rows):
         for c, k in enumerate(picks):

@@ -157,6 +157,22 @@ licence that a mirror describes as allowing commercial use with use restrictions
   masks**, and a geometric in-between (carry key frames along known surface motion, see the motion
   test) as a draft preview or as an extra guide for the video model.
 
+## 💡 Ideas from the maintainer, 2026-12-29 (not tested)
+
+- **A render lifted to a splat fitted to the camera.** We know depth and camera exactly, so a
+  dreamed render can become one Gaussian per pixel at its true depth. Identical to the dream from
+  the camera, real parallax for small moves, holes behind objects.
+- **Push to scene with several cameras.** A ring of cameras builds the full 360°, each view dreamed
+  with the earlier ones carried in as anchor. Objects are regenerated or re-textured **one by one**
+  with the new interpretation; splats fill in the fine detail (fur, moss, grass).
+- **Dream to view fixes coherence.** Once the look is scene data, any render is coherent because it
+  is an ordinary render. Baked textures follow a deforming mesh through its UVs; a splat layer on a
+  deforming mesh would need to be bound to the surface, which is open.
+- **3D animation as the director of a video model.** Dreamed start and end frames, plus what the
+  scene knows about the motion: a written description made from the keyframes ("the camera orbits
+  left 50°, the monkey slides forward and turns"), and possibly a depth or object-mask video as a
+  guide. Whether LTX-2.5 takes a guide video was not checked.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

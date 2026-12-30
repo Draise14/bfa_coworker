@@ -441,11 +441,13 @@ def moss_on_mesh(ob):
         return "could not count: %r" % (exc,)
 
 
-def bind_to_parts(ob, parts, scene):
+def bind_to_parts(ob, parts, scene, soft=0.0):
     """Stick a generated splat to the blockout it replaced: every point follows the blockout part nearest to it.
 
-    Rigid per part, live (Geometry Nodes reads each part's transform), so moving or turning a blockout
-    part moves and turns its share of the splat.  No blending between parts.
+    Live (Geometry Nodes reads each part's transform), so moving or turning a blockout part moves and
+    turns its share of the splat.  ``soft`` = 0: rigid, each point goes with one part.  ``soft`` > 0
+    (metres): a soft falloff, like weight painting: near a seam a point follows several parts, each by
+    a weight that fades with how much further away that part is than the nearest one.
     """
     from mathutils.bvhtree import BVHTree
     pc = ob.data
@@ -454,13 +456,22 @@ def bind_to_parts(ob, parts, scene):
     pc.attributes["position"].data.foreach_get("vector", P)
     W = world_points(ob, P.reshape(n, 3).astype(np.float64))
     deps = bpy.context.evaluated_depsgraph_get()
-    best, part = np.full(n, 1e9), np.zeros(n, dtype=np.int32)
+    best, part, D = np.full(n, 1e9), np.zeros(n, dtype=np.int32), np.zeros((n, len(parts)))
     for i, nm in enumerate(parts):                                # the blockout's geometry is in world space (identity transforms)
         tree = BVHTree.FromObject(scene.objects[nm], deps)
         d = np.fromiter((tree.find_nearest(w)[3] for w in W.tolist()), dtype=np.float64, count=n)
+        D[:, i] = d
         closer = d < best
         best[closer], part[closer] = d[closer], i
     pc.attributes.new("dream_part", 'INT', 'POINT').data.foreach_set("value", part)
+    shared = 0.0
+    if soft > 0.0:
+        Wt = np.exp(-(D - best[:, None]) / soft)
+        Wt[Wt < 0.02] = 0.0
+        Wt /= Wt.sum(axis=1, keepdims=True)
+        shared = float((Wt.max(axis=1) < 0.95).mean())
+        for i in range(len(parts)):
+            pc.attributes.new("dream_w_%d" % i, 'FLOAT', 'POINT').data.foreach_set("value", Wt[:, i].astype(np.float32))
 
     ng = bpy.data.node_groups.new("Dreamer Bind To Blockout", "GeometryNodeTree")
     ng.interface.new_socket(name="Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
@@ -472,7 +483,7 @@ def bind_to_parts(ob, parts, scene):
     which.inputs["Name"].default_value = "dream_part"
     which_out = next(x for x in which.outputs if x.name == "Attribute" and x.enabled)
     pos = N("GeometryNodeInputPosition")
-    geo, turned = gin.outputs[0], True
+    geo, turned, total = gin.outputs[0], True, None
     for i, nm in enumerate(parts):
         info = N("GeometryNodeObjectInfo")
         info.transform_space = 'RELATIVE'
@@ -493,11 +504,28 @@ def bind_to_parts(ob, parts, scene):
         ints = [x for x in same.inputs if x.enabled and x.type == 'INT']
         L(which_out, ints[0])
         ints[1].default_value = i
-        setp = N("GeometryNodeSetPosition")
-        L(geo, setp.inputs["Geometry"])
-        L(same.outputs[0], setp.inputs["Selection"])
-        L(move.outputs[0], setp.inputs["Position"])
-        geo = setp.outputs["Geometry"]
+        if soft > 0.0:                                            # weighted sum of where each part would take the point
+            wt = N("GeometryNodeInputNamedAttribute")
+            wt.data_type = 'FLOAT'
+            wt.inputs["Name"].default_value = "dream_w_%d" % i
+            sc = N("ShaderNodeVectorMath")
+            sc.operation = 'SCALE'
+            L(move.outputs[0], sc.inputs[0])
+            L(next(x for x in wt.outputs if x.name == "Attribute" and x.enabled), sc.inputs["Scale"])
+            if total is None:
+                total = sc.outputs["Vector"]
+            else:
+                add = N("ShaderNodeVectorMath")
+                add.operation = 'ADD'
+                L(total, add.inputs[0])
+                L(sc.outputs["Vector"], add.inputs[1])
+                total = add.outputs["Vector"]
+        else:
+            setp = N("GeometryNodeSetPosition")
+            L(geo, setp.inputs["Geometry"])
+            L(same.outputs[0], setp.inputs["Selection"])
+            L(move.outputs[0], setp.inputs["Position"])
+            geo = setp.outputs["Geometry"]
         try:                                                      # each Gaussian's own orientation turns with its part
             sep = N("FunctionNodeSeparateTransform")
             L(mul.outputs[0], sep.inputs[0])
@@ -517,9 +545,14 @@ def bind_to_parts(ob, parts, scene):
             geo = st.outputs["Geometry"]
         except Exception:
             turned = False
+    if total is not None:
+        setp = N("GeometryNodeSetPosition")
+        L(geo, setp.inputs["Geometry"])
+        L(total, setp.inputs["Position"])
+        geo = setp.outputs["Geometry"]
     L(geo, gout.inputs[0])
     ob.modifiers.new("Dreamer Bind", 'NODES').node_group = ng
-    return {"points_per_part": {nm: int((part == i).sum()) for i, nm in enumerate(parts)}, "gaussians_turn_with_their_part": turned,
+    return {"falloff_m": soft, "share_of_points_following_more_than_one_part": round(shared, 3), "points_per_part": {nm: int((part == i).sum()) for i, nm in enumerate(parts)}, "gaussians_turn_with_their_part": turned,
             "furthest_point_from_its_part_m": round(float(best.max()), 3), "median_distance_m": round(float(np.median(best)), 3)}
 
 
@@ -674,7 +707,7 @@ def tick():
                 save()
             if S["man"].get("bind") and S["man"]["bind"]["item"] in S["obs"]:
                 try:
-                    R["bind"] = bind_to_parts(S["obs"][S["man"]["bind"]["item"]], S["man"]["bind"]["parts"], scene)
+                    R["bind"] = bind_to_parts(S["obs"][S["man"]["bind"]["item"]], S["man"]["bind"]["parts"], scene, float(S["man"]["bind"].get("soft", 0.0)))
                 except Exception:
                     R["errors"].append("bind: " + traceback.format_exc()[-1500:])
                 save()

@@ -194,8 +194,8 @@ def depth_image(cam, i):
         for name, v in keep.items():
             setattr(ov, name, v)
     ndc = depth.astype(np.float64) * 2.0 - 1.0               # the convention the motion test found on this build
-    dist = proj[2][3] / np.maximum(1e-9, ndc + proj[2][2])
-    dist = np.where(depth >= 0.9999999, 1e4, np.abs(dist))
+    dist = np.abs(proj[2][3] / np.minimum(-1e-9, ndc + proj[2][2]))     # both terms are negative for a perspective camera
+    dist = np.where(depth >= 0.9999999, 1e4, dist)
     R.setdefault("depth_check", {})["cam%d" % i] = {"raw_min": float(depth.min()), "raw_max": float(depth.max()),
                                                     "distance_min": round(float(dist.min()), 3), "distance_median": round(float(np.median(dist)), 3)}
     img = bpy.data.images.new("DreamDepth%d" % i, SIZE, SIZE, alpha=False, float_buffer=True, is_data=True)
@@ -535,7 +535,8 @@ def tick():
                 info = {}
                 for name in SPLAT_ON:
                     try:
-                        pc = scene.objects[name].evaluated_get(deps).evaluated_geometry().pointcloud
+                        gs = scene.objects[name].evaluated_get(deps).evaluated_geometry()   # keep it alive while reading
+                        pc = gs.pointcloud
                         info[name] = None if pc is None else len(pc.points)
                     except Exception as exc:
                         info[name] = "could not read: %r" % (exc,)

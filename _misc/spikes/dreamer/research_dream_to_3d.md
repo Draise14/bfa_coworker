@@ -310,6 +310,16 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   are a second source, because they shaped the dream. First poke: fit a sun from the dream's normals and
   brightness, put it in the scene, and compare the lit props against the dream.
 
+- **Splats first, mesh as a choice (2026-12-30).** Mesh generation is slow (about 4 minutes against 15 seconds)
+  and the two do not agree on a surface, so: go all in on splats for dream to 3D, and make them editable instead
+  of replacing them. Ways to edit: a mesh cage that moves the splats near it, repainting splats, sticking splats
+  to a rigged or existing mesh (the blockout is already such a mesh). A generated mesh stays a user choice per
+  thing. The view to world (the set) is splats only. A textured mesh with splat micro detail is kept as a goal
+  only if it can be made to feel seamless. Seen so far that supports this: splats made from a mesh follow it when
+  it moves (first gnome poke); a native splat casts a shadow by itself in rendered mode; what is missing is light
+  on splats. First poke: bind a generated splat to the blockout it replaced, move a blockout part, and see the
+  splat follow.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

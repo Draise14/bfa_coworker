@@ -1190,3 +1190,25 @@ the same lit points cast a shadow on the floor and shade themselves; so does the
 
 Files: `results/dream_to_scene_rendered_mode_shadows.jpg` (lit points; mesh gnome; hybrid in the set; hybrid turned),
 `results/dream_to_scene_ui_4_lit_points_rendered_mode.jpg`. The table above is left as first written.
+
+### Who casts the shadow: a check, and the tandem of splat and mesh
+
+🔦 **Overview.** In rendered mode a native splat casts a shadow by itself. It still takes no light. So half of what
+the mesh was wanted for is already there, and a mesh partner adds nothing visible to the shadow.
+
+| Shot (sun on, rendered mode) | Shadow on the floor |
+|---|---|
+| only the gnome splat | ✅ a gnome-shaped shadow |
+| only the mesh gnome, hidden from the camera | ✅ the same kind of shadow, nothing seen |
+| nothing | none |
+
+- **Tandem** (splat seen, TRELLIS mesh of the same cut-out matched to it in place and height, unseen): looks the
+  same as the splat alone, because the splat already casts. With both seen, the mesh pokes through the splat in
+  patches: two generators do not agree on the surface (size factor 0.957 after matching, and a different turn).
+- **The sky dome** now stays in the picture with its shadow casting turned off in the object's visibility settings
+  (the maintainer's fix), instead of being hidden.
+- **Still open:** a splat is not lit. In the same sun, the lit boulder has a bright and a dark side and the gnome
+  splat does not.
+
+Files: `results/splat_shadow_check.jpg` (only the splat; only the unseen mesh; nothing; the tandem on the boulder),
+`results/splat_and_mesh_tandem.jpg` (splat alone; tandem; tandem turned; both seen). One run.

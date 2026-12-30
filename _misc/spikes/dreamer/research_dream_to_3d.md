@@ -158,6 +158,52 @@ licence that a mirror describes as allowing commercial use with use restrictions
   masks**, and a geometric in-between (carry key frames along known surface motion, see the motion
   test) as a draft preview or as an extra guide for the video model.
 
+## 🧺 Second pass, 2026-12-30: licence-friendly options and less obvious ones
+
+**What "GPL compatible" has to mean here.** The GPL question is about code we ship in the add-on.
+MIT, BSD and Apache-2.0 code can be combined with GPL-3 code. Models are different: they run inside
+ComfyUI as a separate program and are downloaded by the artist's choice, so their licences decide
+what the artist may do with the results, not whether our add-on stays GPL. A good default model
+therefore needs plain terms with no non-commercial clause, **including its helper models**. One
+survey notes that "MIT" often covers the 3D model but not every model its script downloads (a
+background remover, for instance). We do not need a background remover: Blender gives exact masks.
+
+| Option | Why it is interesting for us | Licence as reported |
+|---|---|---|
+| [UltraShape](https://github.com/PKU-YuanGroup/UltraShape-1.0) | Refines an **existing** mesh using a reference image. That is "push the artist's own prop toward the dream" rather than replacing it. Custom node and a models folder are on the maintainer's machine | Apache-2.0 |
+| [TripoSG](https://github.com/VAST-AI-Research/TripoSG) | Image to mesh without texture, about 8 GB VRAM: a light shape step for small GPUs | MIT (its script's background remover is a separate matter) |
+| [Direct3D-S2](https://github.com/DreamTechAI/Direct3D-S2) | High-resolution geometry; about 10 GB VRAM at 512, 24 GB at 1024 | MIT |
+| [Step1X-3D](https://github.com/stepfun-ai/Step1X-3D) | Geometry plus texture; its texture step generates consistent views guided by the mesh, then maps them to UV. 27 to 29 GB VRAM for both stages | Apache-2.0 |
+| [PartCrafter](https://github.com/wgsxm/PartCrafter) | One image to several separate part meshes, also for multi-object scenes, without a segmentation step | MIT |
+| [MV-Adapter](https://github.com/huanngzh/MV-Adapter) | An adapter that makes an image model produce several consistent views, guided by camera and geometry; the views are projected back to the UV map. The "several dreamed views as texture" idea as a ready component | Not confirmed in this pass |
+| Not for defaults | Hunyuan3D (community licence, regions), PartPacker (NVIDIA, non-commercial), CHORD, SHARP | – |
+
+**Splats bound to a surface (theory for the fuzz layer).** Two papers describe what we would build
+with geometry nodes, as ideas only:
+
+- [GaMeS](https://arxiv.org/abs/2402.01459): each Gaussian is defined by the vertices of a mesh face, so
+  when the mesh is edited or deformed the Gaussians follow.
+- [Gaussian Frosting](https://arxiv.org/abs/2403.14554): a layer of Gaussians around a mesh whose thickness
+  varies, thick where the material is fuzzy (fur, grass) and thin on hard surfaces.
+
+Their code builds on the original Gaussian-splatting code, whose licence is commonly non-commercial
+(not checked here); we would take the idea, not the code.
+
+**What the paid Blender add-ons do** (Superhive listings, read for the shape of the workflow only):
+
+- Texture Diffusion V2: captures the viewport, sends it to a cloud image model, projects the result
+  back onto the mesh's UVs. Its notable trick: **several angles of the object are placed inside one
+  camera frame and dreamed as one picture**, so the views agree with each other for free, then each
+  is projected back. Cheap to test with klein and our own projection.
+- Image to 3D (Local): a sidebar tab driving local engines (TRELLIS.2, Hunyuan 2.1, UltraShape,
+  TripoSR), result imported as a mesh.
+- GenMesh, AI Image to 3D Mesh, Kretos: image or text to mesh inside Blender, some with a studio
+  mode that takes over the viewport, some with HDR world generation.
+- None of the listings read describes per-object prompts from the scene, keeping the artist's
+  layout, or a splat detail layer.
+
+"Somos" and "Unbound" could not be found by name in this pass.
+
 ## 💡 Ideas from the maintainer, 2026-12-29 (not tested)
 
 - **A render lifted to a splat fitted to the camera.** We know depth and camera exactly, so a
@@ -227,3 +273,7 @@ The add-on stays GPL either way: models are downloaded by the user's choice and 
 - LTX-2.5: <https://huggingface.co/Lightricks/LTX-2.5>, <https://docs.comfy.org/tutorials/video/ltx/ltx-2-5>, <https://docs.comfy.org/built-in-nodes/LTXVAddGeneratedKeyframes>
 - NVIDIA LTX-2 guide: <https://www.nvidia.com/en-us/geforce/news/rtx-ai-video-generation-guide/>
 - Pallaidium: <https://github.com/tin2tin/Pallaidium>
+- Survey of open 3D model licences: <https://www.creativeainews.com/articles/best-open-source-ai-3d-models-2026/>; release timeline: <https://app.cinevva.com/guides/ai-3d-model-generation-timeline-2026>
+- PartCrafter: <https://arxiv.org/abs/2506.05573>; MV-Adapter: <https://arxiv.org/abs/2412.03632>; Step1X-3D: <https://arxiv.org/abs/2505.07747>
+- GaMeS: <https://arxiv.org/abs/2402.01459>; Gaussian Frosting: <https://arxiv.org/abs/2403.14554>
+- Superhive listings: <https://superhivemarket.com/products/textures-diffusion>, <https://superhivemarket.com/products/image-to-3d-local>, <https://superhivemarket.com/products/genmesh>

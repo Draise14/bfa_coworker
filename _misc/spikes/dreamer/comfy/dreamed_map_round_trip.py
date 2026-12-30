@@ -39,8 +39,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comfy_client import ComfyClient  # noqa: E402
 
 # name, lowest hue, highest hue (degrees), least saturation.  Red wraps round zero.
-PARTS = [("Hat", 345, 12, 0.55), ("Head", 12, 40, 0.55), ("Beard", 40, 75, 0.55), ("Stone", 160, 200, 0.55),
-         ("Body", 215, 252, 0.62), ("Boots", 255, 300, 0.45), ("Nose", 300, 345, 0.40)]
+# Lit surfaces wash out, so the limits are low wherever no other surface shares the hue; only the blue
+# body has to stay clear of the pale blue backdrop.
+PARTS = [("Hat", 345, 12, 0.40), ("Head", 12, 40, 0.30), ("Beard", 40, 75, 0.35), ("Stone", 160, 200, 0.45),
+         ("Body", 215, 252, 0.62), ("Boots", 255, 300, 0.35), ("Nose", 300, 345, 0.18)]
 TINT = {"on": (60, 130, 255), "raised": (255, 215, 0), "new": (255, 120, 20), "lost": (235, 40, 200)}
 
 
@@ -161,10 +163,10 @@ def main():
         R["per_object"][name] = {"pixels": int(m.sum()), "kept_by_dream": round(float((m & subject).sum()) / m.sum(), 3),
                                  "surface_changed": round(float((m & raised).sum()) / m.sum(), 3),
                                  "mean_normal_change_degrees": round(float(angle[m & subject].mean()) if (m & subject).any() else 0.0, 1)}
-    found, _lab = patches(new, parts)
-    found = sorted([f for f in found if f["pixels"] >= 300], key=lambda f: -f["pixels"])
+    every, _lab = patches(new, parts)
+    found = sorted([f for f in every if f["pixels"] >= 300], key=lambda f: -f["pixels"])
     R["new_patches"] = found[:12]
-    R["new_patches_dropped_as_too_small"] = len([1 for f in patches(new, parts)[0] if f["pixels"] < 300])
+    R["new_patches_dropped_as_too_small"] = len(every) - len(found)
 
     def overlay(base, alpha=0.55):
         arr = np.asarray(base, dtype=np.float32).copy()

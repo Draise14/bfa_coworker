@@ -173,6 +173,11 @@ licence that a mirror describes as allowing commercial use with use restrictions
   left 50°, the monkey slides forward and turns"), and possibly a depth or object-mask video as a
   guide. Whether LTX-2.5 takes a guide video was not checked.
 
+- **Push to scene is one operator over everything** (2026-12-30): scope is the whole scene, what
+  the camera sees, or the selection, never only a single object. It may run as a chain of steps:
+  dream the views, check each object ("does it need it"), then texture, regenerate or add splats
+  object by object, then lights. The artist starts it once and watches it work through the scene.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

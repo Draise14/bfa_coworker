@@ -1212,3 +1212,44 @@ the mesh was wanted for is already there, and a mesh partner adds nothing visibl
 
 Files: `results/splat_shadow_check.jpg` (only the splat; only the unseen mesh; nothing; the tandem on the boulder),
 `results/splat_and_mesh_tandem.jpg` (splat alone; tandem; tandem turned; both seen). One run.
+
+## A generated splat stuck to the blockout, and posed
+
+🧷 **Overview.** The gnome splat made from the dream was bound to the grey-box gnome it replaced, and then the
+grey box was posed: hat tilted, head turned. The splat follows, live, and its shadow follows too. This is the
+"edit splats through a mesh" route with the mesh the artist already has. It tears where two parts meet.
+
+- **How.** Every one of the 131,072 points is given to the blockout part nearest to it (hat 60,283, body 33,978,
+  boots 15,715, beard 10,317, head 8,858, nose 1,921). A Geometry Nodes modifier on the splat reads each part's
+  transform and moves and turns that part's points with it (rigid per part; each Gaussian's own orientation turns
+  too). Nothing is baked: move the blockout and the splat follows.
+- **What works.** Hat tilt of 28° and a head turn of 45° both read correctly from the dream camera and from the
+  side; in rendered mode the shadow shows the new pose.
+- **What does not.** Half the points sit more than 14 cm from any blockout surface (the furthest 55 cm): the dream
+  drew a rounder, bigger gnome than the grey box. So "nearest part" is rough: part of the face went to the hat,
+  and white gaps open around the eye and cheek when the head turns. There is no blending between parts.
+- **Next for this route.** Blend between the two nearest parts near a seam; bind by the dream's own segmentation
+  (hat, face, beard as the segmenter sees them) instead of by distance; a real cage or armature.
+
+Files: `results/splat_bound_to_blockout.jpg` (at rest; hat tilted; head turned; with the blockout shown as a wire
+cage; from the side; in the sun), `results/splat_bound_ui_head_turned.jpg`, `results/splat_bound_to_blockout_results.json`.
+One run.
+
+## A sun guessed from the dream: did not work as one lamp
+
+☀️ **Overview.** First try at "lamps from a dream": fit one sun from the dream's normal map and its brightness, put
+it in the scene and light the props with it. The fit is weak and the result looks wrong. The useful finding is why.
+
+- **How.** Over the subject's pixels: brightness (divided by the usual brightness of that colour) = ambient +
+  normal · light. A straight-line fit; no model run, the normal map was already there.
+- **Result.** Light "from above, slightly from the right, from behind"; 53° above the horizon. It explains **6 %**
+  of the brightness changes. Lit with that sun, the props are dark in front, which the dream is not.
+- **Why.** This dream is painted with soft light from everywhere and dark drawn outlines. Almost all brightness
+  change is paint (outlines, cracks, moss), not light direction. One hard sun is the wrong shape of answer for a
+  picture like this; a sky (soft light from above) plus a weak key would be nearer.
+- **Next for this route.** Fit a sky colour and a soft key instead of one sun; take the light from the blockout's
+  own lamps when the artist has set any, since those shaped the dream; try a dream with clear directional light
+  before judging the method; delight first, so paint and light are separated before fitting.
+
+Files: `comfy/sun_from_dream.py`, `results/sun_from_dream_check.jpg` (the dream; the props under the fitted sun;
+below: dream, normals, fitted shading, what the fit leaves over), `results/sun_from_dream_results.json`. One run.

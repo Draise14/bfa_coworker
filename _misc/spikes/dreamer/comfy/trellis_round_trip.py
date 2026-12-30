@@ -25,16 +25,13 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comfy_client import ComfyClient  # noqa: E402
 
-PLAIN = {"INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"}
-
-
 def to_api(template, info):
     """Editor format -> API format.  Returns (prompt dict, list of notes about anything odd)."""
     links = {l[0]: (str(l[1]), l[2]) for l in template["links"]}
     prompt, notes = {}, []
     for node in template["nodes"]:
         kind = node["type"]
-        if kind in ("MarkdownNote", "Note") or node.get("mode", 0) in (2, 4):
+        if kind in ("MarkdownNote", "Note", "Preview3DAdvanced", "Preview3D") or node.get("mode", 0) in (2, 4):
             continue
         spec = info.get(kind)
         if spec is None:
@@ -48,8 +45,8 @@ def to_api(template, info):
                 typ = decl[0]
                 opts = decl[1] if len(decl) > 1 and isinstance(decl[1], dict) else {}
                 sock = sockets.get(name)
-                is_widget = isinstance(typ, list) or typ in PLAIN
-                if is_widget and (sock is None or "widget" in sock):
+                # a value box in the editor: either it has no socket at all, or its socket says it wraps a widget
+                if sock is None or "widget" in sock:
                     if at < len(values):
                         inputs[name] = values[at]
                     at += 1
@@ -96,7 +93,13 @@ def main():
         pid = client.submit(prompt)
     except Exception as exc:
         details = getattr(exc, "details", None)
-        print("submit refused:", repr(exc)[:400], json.dumps(details)[:3000] if details else "", flush=True)
+        print("submit refused:", flush=True)
+        for nid, err in (details or {}).get("node_errors", {}).items():
+            kind = err.get("class_type")
+            print(nid, kind, [(e["details"]) for e in err["errors"]], flush=True)
+            print("   sent:", json.dumps(prompt[nid]["inputs"])[:500], flush=True)
+            print("   spec:", json.dumps({sec: {k: (v[0] if not isinstance(v[0], list) else "list") for k, v in info[kind]["input"].get(sec, {}).items()} for sec in ("required", "optional")})[:900], flush=True)
+        print(json.dumps((details or {}).get("error"))[:600], flush=True)
         raise SystemExit(2)
     try:
         client.wait(pid, poll=0.5, timeout=1800)

@@ -68,6 +68,15 @@ def tidy(found, min_share):
     return kept
 
 
+def fill_holes(mask):
+    """Close the gaps inside a mask: what the outside cannot reach belongs to the thing."""
+    h, w = mask.shape
+    pad = Image.new("L", (w + 2, h + 2), 0)
+    pad.paste(Image.fromarray((mask * 255).astype(np.uint8)), (1, 1))
+    ImageDraw.floodfill(pad, (0, 0), 128)
+    return np.asarray(pad)[1:-1, 1:-1] != 128
+
+
 def cut_out(dream, mask, margin=1.25, size=1024):
     """The thing on a transparent square, centred."""
     soft = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2))
@@ -92,6 +101,7 @@ def main():
     ap.add_argument("--splat", default="gnome,mushroom,rock")
     ap.add_argument("--threshold", type=float, default=0.5)
     ap.add_argument("--gaussians", type=int, default=131072)
+    ap.add_argument("--fill-holes", action="store_true")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -125,8 +135,13 @@ def main():
             R["splats"][word] = {"error": "nothing of that name in the queue"}
             continue
         union = np.logical_or.reduce(masks)
+        slug = word.replace(" ", "_")
+        if args.fill_holes:
+            filled = fill_holes(union)
+            holes = float((filled & ~union).mean())
+            union = filled
         square, box = cut_out(dream, union)
-        square.save(os.path.join(args.out, "cut_%s.png" % word))
+        square.save(os.path.join(args.out, "cut_%s.png" % slug))
         buf = io.BytesIO()
         square.save(buf, format="PNG")
         client.upload_image("dreamer_splat_in.png", buf.getvalue())
@@ -134,18 +149,20 @@ def main():
         before = set(glob.glob(pat, recursive=True))
         t0 = time.perf_counter()
         rec = {"pieces": len(masks), "box_in_dream": box, "gaussians": args.gaussians}
+        if args.fill_holes:
+            rec["holes_filled_share_of_picture"] = round(holes, 4)
         try:
-            refs = client.wait(client.submit(splat_job("scene", args.gaussians, "seg_" + word, 8)), poll=0.25, timeout=900)   # "scene" = use the picture's own alpha
+            refs = client.wait(client.submit(splat_job("scene", args.gaussians, "seg_" + slug, 8)), poll=0.25, timeout=900)   # "scene" = use the picture's own alpha
             rec["seconds"] = round(time.perf_counter() - t0, 1)
             frames = [Image.open(io.BytesIO(client.fetch_image(r))).convert("RGB") for r in refs if "input" not in r.get("filename", "")]
             tiles = [square.convert("RGB").resize((320, 320))] + [f.resize((320, 320), Image.LANCZOS) for f in frames]
             sheet = Image.new("RGB", (324 * len(tiles) - 4, 320), (255, 255, 255))
             for i, im in enumerate(tiles):
                 sheet.paste(im, (i * 324, 0))
-            sheet.save(os.path.join(args.out, "splat_%s_sheet.jpg" % word), quality=86)
+            sheet.save(os.path.join(args.out, "splat_%s_sheet.jpg" % slug), quality=86)
             new = sorted(set(glob.glob(pat, recursive=True)) - before, key=os.path.getmtime)
             if new:
-                shutil.copy2(new[-1], os.path.join(args.out, "splat_%s.ply" % word))
+                shutil.copy2(new[-1], os.path.join(args.out, "splat_%s.ply" % slug))
                 rec["ply_bytes"] = os.path.getsize(new[-1])
         except Exception as exc:
             rec["error"] = repr(exc)[:300] + " " + json.dumps(getattr(exc, "details", None))[:1200]

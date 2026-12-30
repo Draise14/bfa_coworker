@@ -427,7 +427,7 @@ def tick():
                 bpy.context.view_layer.update()
                 R["notes"].append("the hat object was tilted 28 degrees about its base. The moss is generated in the hat's own space, "
                                   "so it should stay on the same spots; the projected picture is in world space, so it slides on the hat")
-                shots("gnome_hat_bent")
+                shots("gnome_hat_tilted")
             except Exception:
                 R["errors"].append("moved: " + traceback.format_exc()[-1200:])
             S["phase"] = "window"

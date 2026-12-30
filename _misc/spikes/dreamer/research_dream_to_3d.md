@@ -1,0 +1,200 @@
+# 🧭 Research log: making a dream real 3D, and a coherent moving render
+
+**Status**: 📝 Research notes, 2026-12-29. Reading and one inventory of the maintainer's ComfyUI; nothing in
+this file was run unless it says so. Licences are given **as reported by the linked page**; none were
+read in full. Clean room: ideas and facts only, no code or text taken from any project named here.
+
+## 🔭 Overview
+
+Workflow 1 (3D to Dream) gives a picture. This log collects what exists for the two steps after it:
+**workflow 2**, turning the dreamed look into real scene data (textures, PBR materials, meshes,
+Gaussian splats, lights) so EEVEE or Cycles can render it coherently from any angle, and
+**workflow 3**, turning dreamed stills into coherent motion with a video model. The main finding is
+that we start far ahead of the research pipelines: they spend most of their effort guessing what
+Blender already knows (which pixel is which object, the geometry, the camera, the UVs, the lamps).
+So for us most objects need **a texture bake, not a new model**, and the heavy generators are only
+for what the dream added. The second finding is that ComfyUI now ships most of the building blocks
+as core nodes, several of them already on the maintainer's machine, which fits "ComfyUI as backend,
+our recipes, artist stays in the viewport".
+
+## 🧩 What and why
+
+### What Blender already gives us for free
+
+| A research pipeline has to estimate | We have it exactly |
+|---|---|
+| Which pixels belong to which object (segmentation) | Object-ID picture, tested in this spike |
+| Depth, normals, camera | Depth buffer and matrices, tested in this spike |
+| A mesh for each object | The artist's mesh |
+| UV layout to bake into | The mesh's UVs (or an automatic unwrap) |
+| Where the lights are | The scene's lamps and world |
+| How a surface point moves between frames | Object and camera matrices (see the motion test in `README.md`) |
+
+Segmentation models are therefore only needed for things **the dream invented** that have no object
+behind them (moss on a rock, grass, a prop the model added).
+
+### The route per object
+
+```mermaid
+flowchart TD
+    D[Dreamed still + Blender IDs, depth, camera] --> G{Does this object need more than a texture?}
+    G -->|outline and depth agree| T[Bake the look onto the existing mesh]
+    G -->|shape changed| M[Regenerate or displace the mesh]
+    G -->|fuzz beyond the outline: fur, grass, moss| S[Add a Gaussian-splat or hair layer]
+    T --> P[Split into PBR maps, remove baked light]
+    M --> P
+    P --> L[Match the scene lights to the dream]
+    S --> L
+    L --> R[EEVEE / Cycles render, coherent from any view]
+```
+
+### "Does it really need it?" A check we could build (our own idea, not from a source)
+
+Every test below uses data we already capture. The point is to avoid generating a new model for a
+cube that only changed colour.
+
+| Test | How | Says |
+|---|---|---|
+| Outline agreement | Overlap of the object-ID mask with the outline of the dreamed object (edges inside a slightly grown mask, or a segmenter prompted with the mask's box) | High: geometry is fine. Low: the model redrew the shape |
+| Depth agreement | Estimate depth or normals from the dream, fit scale and shift to Blender's depth inside the mask, look at what is left over | Small and noisy: a normal or bump map is enough. Large and structured: real geometry change |
+| Fuzz beyond the outline | Is there object-like content in a thin band outside the mask (fur, grass blades)? | Yes: splat, hair or displacement layer |
+| Already has UVs and materials? | Mesh data | UVs: bake into them. None: automatic unwrap or vertex colours. Existing PBR material: only replace what changed |
+| Light agreement | Compare shading in the capture with shading in the dream (after removing colour) | Different: estimate lighting from the dream, or accept the dream's light as baked look |
+
+Result per object: **keep mesh + bake**, **keep mesh + generated PBR texture**, **replace mesh**,
+or **add a splat layer**. Most hard-surface props should land in the first two.
+
+## 🔬 Building blocks found
+
+"On the machine" means: seen on 2026-12-29 in the maintainer's ComfyUI 0.37.2 (node present in
+`/object_info`, and whether model files were in the models folder).
+
+### Dream to textures on an existing mesh (cheapest, probably the default)
+
+| Block | What it does | Licence as reported | On the machine |
+|---|---|---|---|
+| Our own projection | Project the dreamed still from the camera onto the mesh's UVs. One view only; stretches at glancing angles; hidden sides stay empty | Ours | Not written |
+| Several dreamed views | Dream from a few cameras, each with the earlier result carried into view as reference (the "anchor" idea from the motion test), then blend in UV space | Ours | Not written |
+| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) texture stage | "Shape-conditioned" texturing: a given mesh plus a reference image gives PBR textures (base colour, roughness, metallic, opacity) | MIT (model card) | Nodes ✅ (`Trellis2TextureStage`, `BakeTextureFromVoxel`, `PaintMesh`, `ApplyTextureToMesh`), model files ✅ |
+| [Hunyuan3D 2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) Paint | Multi-view PBR texture (albedo, metallic, roughness) for a given mesh | Tencent Hunyuan community licence; the model card is flagged as not available in the EU | Shape model files ✅, paint model not seen |
+| [StableGen](https://github.com/sakalond/StableGen) | Blender add-on: textures meshes and whole scenes by generating a view per camera and projecting it, each view using earlier ones as context; sends the work to a ComfyUI server | GPL-3.0 | – (closest existing project to our architecture; read for ideas only) |
+
+### Dream to a new mesh (only when the shape changed)
+
+| Block | What it does | Licence as reported | On the machine |
+|---|---|---|---|
+| [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) | One image to a mesh with PBR, including transparency; 4B parameters; card asks for 24 GB VRAM | MIT | Core nodes since ComfyUI 0.34 ✅, model files ✅ (an int8 build) |
+| [Hunyuan3D 2.0 / 2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | Image to shape, then texture; 10 GB VRAM for shape, 21 GB for texture | As above | Nodes ✅, shape files ✅ |
+| Pixal3D | Image to 3D, core in ComfyUI since 0.34 | Not looked up | Nodes ✅ |
+| [SAM 3D Objects](https://github.com/facebookresearch/sam-3d-objects) | One image plus object masks to posed, textured objects with their layout, built for cluttered real photos | SAM License (custom, read before use) | Only the Body variant's nodes seen |
+| [MIDI](https://huanngzh.github.io/MIDI-Page/), [SceneGen](https://mengmouxu.github.io/SceneGen) | Several objects with spatial relations from one image; SceneGen takes image plus masks, which we have | Not looked up | – |
+
+Scene-level generators matter less for us: our layout is known, so object-by-object with our own
+masks and transforms should do.
+
+### Dream to Gaussian splats (the micro detail: moss, fur, grass, brush strokes)
+
+| Block | What it does | Licence as reported | On the machine |
+|---|---|---|---|
+| [TripoSplat](https://huggingface.co/vast-ai/triposplat) | One image to a 3D Gaussian asset, with a chosen number of Gaussians | MIT | Core nodes since ComfyUI 0.23 ✅, model files not seen |
+| ComfyUI splat nodes | A native splat data type with render, transform, merge, save, splat to mesh, export | ComfyUI's own (GPL-3.0) | ✅ `RenderSplat`, `TransformSplat`, `MergeSplat`, `SplatToMesh`, `SaveGaussianSplat`, `SplatToFile3D` |
+| [SHARP](https://github.com/apple/ml-sharp) | One photo to a splat of the whole view in under a second; good for nearby views only | Apple research model licence | – |
+| [Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3) | Depth and camera from any number of views, with a head that predicts Gaussians | Varies by model size; at least one is CC BY-NC | Nodes ✅ (`LoadDA3Model`, `DA3Inference`, `DA3GeometryToMesh`) |
+| [AnySplat](https://city-super.github.io/anysplat/) | Splats from several unposed views in seconds | Not looked up | – |
+| Blender 5.3+ | Point clouds can be of type `GAUSSIAN_SPLAT` | – | Setting the type from Python works on 5.3.1; filling and showing one is untested |
+
+Open design question: a view-level splat (SHARP style) only holds up near the camera it came from.
+For "tumble around it later" we want **object-level** splats placed with the object's transform
+(TripoSplat style), or splats grown on the mesh surface from dreamed textures. The second is our own
+idea and untested.
+
+### Removing baked light, and PBR maps
+
+| Block | What it does | Licence as reported | On the machine |
+|---|---|---|---|
+| [Comfy Tatami](https://blog.comfy.org/p/comfy-tatami-open-weight-pbr-material) | Texture image to base colour, normal, height, roughness, ambient occlusion. No metallic. Released 2026-12-16 | Apache-2.0 | Not seen |
+| [CHORD](https://github.com/ubisoft/ubisoft-laforge-chord) (Ubisoft) | Texture image to base colour, normal, height, roughness, metalness | Research only | – |
+| [RGB↔X](https://arxiv.org/abs/2405.00666) | Picture to albedo, normal, roughness, metallic, lighting, and back; aimed at interiors | Not looked up | – |
+| [Marigold](https://arxiv.org/abs/2505.09358) intrinsic decomposition | Albedo, shading, roughness, metallic from one picture | Not looked up | Lotus depth model present (different model, same family of idea) |
+| Hunyuan3D-Delight 2.0 | Removes lighting from the input picture before texturing | As Hunyuan3D | Model folder ✅ (in the diffusers folder) |
+| [IDArb](https://arxiv.org/abs/2412.12083) | Same split but consistent across several views | Not looked up | – |
+
+Tatami and CHORD expect a flat texture, not a perspective picture, so they come **after** the bake
+into UV space. The picture-space ones (RGB↔X, Marigold) come before it.
+
+### Lights
+
+| Block | What it does | Licence as reported |
+|---|---|---|
+| [DiffusionLight / Turbo](https://diffusionlight.github.io/turbo) | Paints a chrome ball into the picture and unwraps it to an HDR environment map; about 30 s in the Turbo form | MIT (LoRA on SDXL) |
+| Our side | The dream was made from a capture lit by the scene's lamps, so key direction usually survives. A fitted world HDRI from the dream plus the existing lamps may be enough | – |
+
+### Segmenting what the dream added
+
+[SAM 3 / 3.1](https://github.com/facebookresearch/sam3): masks from a short noun phrase, on pictures and
+video, core in ComfyUI (`SAM3_Detect`, `SAM3_VideoTrack` are on the machine). SAM License: a custom
+licence that a mirror describes as allowing commercial use with use restrictions. Read before use.
+
+## 🎞️ Workflow 3: dreamed key frames, a video model in between
+
+- **[LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5)** is the current open-weights LTX. ComfyUI has native
+  text-to-video, image-to-video and first-and-last-frame workflows for it. The download is gated
+  (accept the licence on the model page first). Licence: LTX-2.x Community License, free below a
+  revenue limit (reported as 10 million dollars for LTX-2).
+- The machine's ComfyUI has the LTX nodes (`LTXVAddGuide`, `LTXVAddGeneratedKeyframes` with an
+  `interval_frames` setting, `LTXVGeneratedKeyframesToGuides`) but **no LTX model files**, and the
+  model drive had 52 GB free. So this was not run.
+- The idea "dream every Nth frame, let the video model fill the rest" maps onto image guides at
+  chosen frame indices. One caution from a user report on the LTX-2 model page: first-and-last-frame
+  results can ignore the given frames. To be tested, not assumed.
+- NVIDIA's [LTX-2 guide](https://www.nvidia.com/en-us/geforce/news/rtx-ai-video-generation-guide/) describes the
+  same shape of pipeline from Blender: scene to depth, depth to a first and a last key frame with an
+  image model, then LTX between them. Worth reading for the UX, since it is the nearest published
+  recipe to workflow 3.
+- [Pallaidium](https://github.com/tin2tin/Pallaidium) does video-to-video in the Sequencer. Licence not
+  confirmed in this pass.
+- What we can add that these do not: **key frames made with per-object prompts and exact object
+  masks**, and a geometric in-between (carry key frames along known surface motion, see the motion
+  test) as a draft preview or as an extra guide for the video model.
+
+## ⚖️ Licences at a glance (as reported, unread)
+
+| Looks usable in an opt-in recipe | Restricted, read first | Research only |
+|---|---|---|
+| TRELLIS.2 (MIT), TripoSplat (MIT), Comfy Tatami (Apache-2.0), DiffusionLight (MIT) | Hunyuan3D (community licence, regions), SAM 3 and SAM 3D (SAM License), LTX-2.x (revenue limit, gated), Depth Anything 3 (varies) | CHORD, SHARP |
+
+The add-on stays GPL either way: models are downloaded by the user's choice and run in ComfyUI.
+
+## ➡️ Pokes this suggests, cheapest first
+
+1. **Bake a dreamed still onto the monkey's UVs** by camera projection in Blender, then render it
+   in EEVEE from another angle. No new model. Shows how far "texture, not mesh" goes.
+2. **TRELLIS.2 texture stage** on the monkey mesh with the dreamed still as reference. Models are
+   already on the machine.
+3. **The "does it need it" check** on the three test objects (outline and depth agreement), using
+   the depth estimators already installed.
+4. **TripoSplat** on the dreamed fur monkey, then into a Blender 5.3 splat point cloud. Needs one
+   download.
+5. **Tatami** on a baked texture for roughness and normal. Needs one download.
+6. **LTX-2.5 key frames**: needs the gated download and disk space; the maintainer has to accept
+   the licence.
+
+## 📚 Sources
+
+- TRELLIS.2: <https://github.com/microsoft/TRELLIS.2>, <https://huggingface.co/microsoft/TRELLIS.2-4B>
+- ComfyUI native TRELLIS.2 and Pixal3D: <https://blog.comfy.org/p/trellis2-and-pixal3d-are-now-native>
+- Hunyuan3D 2.1: <https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1>, <https://arxiv.org/abs/2506.15442>
+- SAM 3D Objects: <https://github.com/facebookresearch/sam-3d-objects>, <https://arxiv.org/abs/2511.16624>
+- SAM 3: <https://github.com/facebookresearch/sam3>, <https://docs.comfy.org/tutorials/utility/video-segment-sam3>
+- MIDI: <https://arxiv.org/abs/2412.03558>; SceneGen: <https://arxiv.org/abs/2508.15769>
+- TripoSplat in ComfyUI: <https://blog.comfy.org/p/bringing-native-support-for-3d-gaussian>, <https://docs.comfy.org/tutorials/3d/triposplat>
+- SHARP: <https://github.com/apple/ml-sharp>, <https://arxiv.org/abs/2512.10685>
+- Depth Anything 3: <https://arxiv.org/abs/2511.10647>; AnySplat: <https://arxiv.org/abs/2505.23716>
+- Comfy Tatami: <https://blog.comfy.org/p/comfy-tatami-open-weight-pbr-material>
+- CHORD: <https://www.ubisoft.com/en-us/studio/laforge/news/1i3YOvQX2iArLlScBPqBZs>, <https://www.comfy.org/customers/ubisoft-chord>
+- RGB↔X: <https://arxiv.org/abs/2405.00666>; Marigold: <https://arxiv.org/abs/2505.09358>; IDArb: <https://arxiv.org/abs/2412.12083>
+- DiffusionLight-Turbo: <https://arxiv.org/abs/2507.01305>
+- StableGen: <https://github.com/sakalond/StableGen>
+- LTX-2.5: <https://huggingface.co/Lightricks/LTX-2.5>, <https://docs.comfy.org/tutorials/video/ltx/ltx-2-5>, <https://docs.comfy.org/built-in-nodes/LTXVAddGeneratedKeyframes>
+- NVIDIA LTX-2 guide: <https://www.nvidia.com/en-us/geforce/news/rtx-ai-video-generation-guide/>
+- Pallaidium: <https://github.com/tin2tin/Pallaidium>

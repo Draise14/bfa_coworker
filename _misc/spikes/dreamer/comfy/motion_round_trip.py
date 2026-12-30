@@ -226,7 +226,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--steps", type=int, default=4)
     ap.add_argument("--model", default="flux-2-klein-4b-fp8.safetensors")
-    ap.add_argument("--variants", default="fresh,carry,anchor,keys")
+    ap.add_argument("--variants", default="fresh,carry,anchor,keys", help="comma separated; 'none' to only add --live-port")
     ap.add_argument("--key-every", type=int, default=4)
     ap.add_argument("--live-port", type=int, default=0)
     ap.add_argument("--moves", default="A,B")
@@ -238,6 +238,9 @@ def main():
     variants = [v for v in args.variants.split(",") if v]
     R = {"model": args.model, "steps": args.steps, "size": [w, h], "seed": 7, "key_every": args.key_every,
          "prompts": {"fresh": fresh_prompt(objs)}, "moves": {}}
+    old = os.path.join(args.out, "motion_results.json")
+    if os.path.exists(old):                 # a later run (for example only ``live``) adds to the earlier results
+        R = json.load(open(old, encoding="utf-8"))
     client = None
     if any(v in variants for v in ("fresh", "carry", "anchor", "keys")):
         from comfy_client import ComfyClient
@@ -269,7 +272,7 @@ def main():
     for move in args.moves.split(","):
         tags = ["%s_%02d" % (move, i) for i in range(meta["frames"])]
         frames = [Frame(args.frames, t, meta["per_frame"][t]) for t in tags]
-        M = R["moves"][move] = {"scores": {}, "ms_median": {}}
+        M = R["moves"].setdefault(move, {"scores": {}, "ms_median": {}})
         if "depth_convention" not in R:
             cam = [Frame(args.frames, "B_%02d" % i, meta["per_frame"]["B_%02d" % i]) for i in range(2)]
             R["depth_convention"] = pick_convention(cam)
@@ -291,7 +294,12 @@ def main():
             save()
             print(move, name, M["scores"][name], flush=True)
 
-        if "fresh" in variants or "keys" in variants:
+        for name in ("fresh", "carry", "anchor", "keys"):          # made by an earlier run: show them, do not redo them
+            stack = os.path.join(args.out, "%s_%s.npy" % (move, name))
+            if name not in variants and os.path.exists(stack):
+                results[name] = list(np.load(stack))
+                rows.append((name, results[name]))
+        if "fresh" in variants or ("keys" in variants and "fresh" not in results):
             imgs, ms = [], []
             for f in frames:
                 im, t = dream(f, fresh_prompt(objs))

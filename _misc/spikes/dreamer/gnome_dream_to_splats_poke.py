@@ -17,9 +17,9 @@ The manifest lists the dream and the splats made from it (``segment_and_splat_ro
 4. Imports every splat with the application's own PLY import and **registers it to the dream
    camera**: a splat arrives in the generator's own frame, with no place, size or facing.  The place
    and size come from where its cut-out sits in the dream (and the depth of the blockout it
-   replaces, or a ray onto the scene when it replaces nothing).  The facing is found by trying the
-   24 upright-or-not axis turns and keeping the one whose picture through the dream camera matches
-   the cut-out best (outline overlap and colour).
+   replaces, or a ray onto the scene when it replaces nothing).  The facing is found by turning it
+   about the up axis in 5 degree steps and keeping the turn whose picture through the dream camera
+   matches the cut-out best (outline overlap and colour).
 5. Hides the blockout parts that were replaced, takes screenshots through the dream camera and
    from other places ("dream to 3D"), saves the .blend.
 """
@@ -61,16 +61,19 @@ def pixels(path):
 
 
 def rotations():
-    """The 24 turns that map axes onto axes."""
+    """Upright turns, every 5 degrees.
+
+    A first run tried the 24 axis-to-axis turns and scored them by outline alone: the gnome came out
+    upright (the files are Y-down) but in profile, and the boulder upside down.  The generator does
+    not put the input view on an axis, so the turn about the up axis has to be searched finely, and
+    "which way is up" is taken as known.
+    """
+    base = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])    # local x -> right, z -> away, -y -> up
     out = []
-    for p in ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)):
-        for sx in (1, -1):
-            for sy in (1, -1):
-                for sz in (1, -1):
-                    m = np.zeros((3, 3))
-                    m[0, p[0]], m[1, p[1]], m[2, p[2]] = sx, sy, sz
-                    if np.linalg.det(m) > 0:
-                        out.append(m)
+    for deg in range(0, 360, 5):
+        a = math.radians(deg)
+        yaw = np.array([[math.cos(a), -math.sin(a), 0.0], [math.sin(a), math.cos(a), 0.0], [0.0, 0.0, 1.0]])
+        out.append(yaw @ base)
     return out
 
 
@@ -230,7 +233,7 @@ def register(ob, item, dream, cam_ob, scene):
     scores = sorted(a - b for a, b in table)
     return {"points": n, "depth_from": depth_from, "scale": round(float(s), 4), "outline_overlap": round(iou, 3), "colour_difference": round(err, 3),
             "best_score": round(score, 3), "second_best_score": round(scores[-2], 3), "worst_score": round(scores[0], 3),
-            "turn": np.round(Rk).astype(int).tolist()}
+            "turn_about_up_degrees": round(math.degrees(math.atan2(Rk[1, 0], Rk[0, 0])) % 360.0, 1)}
 
 
 def screenshot(name):

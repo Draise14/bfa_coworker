@@ -266,6 +266,11 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   project onto it; build the world as a splat; or project with depth from several angles. The second
   gnome poke is the third route with a plain dome and shows its limits (holes, ghosting).
 
+- **TRELLIS.2 can be made much lighter** (maintainer, 2026-12-30). The 229 s and the stalled bake
+  in the third gnome poke are the stock template at its largest sizes, not a floor: lower sampling
+  resolution, fewer steps, a smaller face count before unwrapping and smaller textures are all
+  untried.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

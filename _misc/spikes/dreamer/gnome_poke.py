@@ -264,9 +264,8 @@ def moss_group(image, cam):
 
     dist = N("GeometryNodeDistributePointsOnFaces")
     dist.distribute_method = 'RANDOM'
-    dist.inputs["Density"].default_value = 9000.0
     L(gin.outputs[0], dist.inputs["Mesh"])
-    L(green, dist.inputs["Density Factor"])
+    L(fmath('MULTIPLY', green, 9000.0), dist.inputs["Density"])   # points per square metre, zero where the dream is not green
 
     def store(geo, name, data_type, value):
         n = N("GeometryNodeStoreNamedAttribute")

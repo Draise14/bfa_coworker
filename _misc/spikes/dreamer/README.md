@@ -1177,3 +1177,16 @@ lit points, lit points in the set, hybrid, hybrid turned without the set, mushro
 `results/dream_to_scene_ui_*.jpg`, `results/forest_plate.jpg`, `results/boulder_with_mushrooms_splat_sheet.jpg`,
 `results/dream_to_scene_results.json`, `results/trellis_gnome_only_results.json`, `results/forest_*_results.json`,
 `results/boulder_with_mushrooms_results.json`.
+
+### Correction: cast shadows do work, in rendered mode
+
+💡 The maintainer pointed out that the lit shots above were taken in material preview. In **rendered** viewport mode
+the same lit points cast a shadow on the floor and shade themselves; so does the mesh gnome. Two things it showed:
+
+- The first rendered try was black: the sky dome of the blockout is a closed shell and kept the sun out. Hidden
+  for the sunlit shots.
+- Next to lit things, the real splats (the moss on the hybrid, the forest set) keep glowing at full strength. They
+  are emission: they neither take the sun nor the shadow. This is the visible reason why splats need a diffuse path.
+
+Files: `results/dream_to_scene_rendered_mode_shadows.jpg` (lit points; mesh gnome; hybrid in the set; hybrid turned),
+`results/dream_to_scene_ui_4_lit_points_rendered_mode.jpg`. The table above is left as first written.

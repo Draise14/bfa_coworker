@@ -1298,3 +1298,35 @@ all four gave a gnome splat. The look of the front survives; the unseen back is 
 
 Files: `comfy/style_round_trip.py`, `results/styles_dream_queue_splat_sheet.jpg` (per row: dream, queue, cut-out,
 eight views of the splat), `results/styles_results.json`. One run each.
+
+## The background as a set around the props: six dream backgrounds at their depth
+
+🌲 **Overview.** The surroundings are now a real ring of forest around the gnome instead of one flat: trees stand
+at different distances on every side and slide past each other when the camera moves. It is built only from pixels
+the six dream cameras already painted, each put where a depth estimate says it is. It is full of holes: most of the
+ground and everything between the trees is missing. A first version of the right idea, not a set to shoot in yet.
+
+- **How.** Per dream: a depth estimate (MoGe), the gnome and boulder masked out, every remaining pixel placed along
+  its camera ray at its depth, coloured from the dream, written as Gaussians straight into scene coordinates
+  (496,105 points, reaching 43 m from the centre). No generator, about 1 s per view.
+- **Tying depth to the scene.** The depth picture is only relative. The blockout's floor is z = 0 and the dream
+  keeps the ground there, so ground pixels give the scale. The fit is good on five views (r² 0.97 to 0.99, floor
+  lands within 2 to 5 cm) and weaker on the view from behind (r² 0.81, 18 cm; few ground pixels).
+- **What works.** From any angle there is forest behind the gnome, with parallax. The props' splats sit in it at
+  the right scale without any fitting. It imports natively like the others.
+- **What does not.**
+  - Holes. Each view only supplies the slice behind the centre, a depth estimate has nothing behind a tree, and
+    jumps in depth were cut. Dark gaps show through everywhere, and the forest floor is mostly absent away from the centre.
+  - Trees are flat cut-outs standing in space: right from their own camera, slivers from the side.
+  - Even from the dream camera the picture is not the dream's background, because the slice kept from view 0 is
+    narrower than its frame. That was a choice to stop six views piling up, and it costs the "what you saw" promise.
+  - View 0's depth picture fitted better as plain depth, the other five as one-over-depth. They should agree; unexplained.
+  - It takes no light, like every splat so far.
+- **Next for this route.** Keep the whole frame of the dream camera and let other views only fill what it cannot
+  see; a ground disc from the dreams' ground colour under everything; dream cameras that look outward from the
+  centre, or one panorama dream with the estimator's panorama mode (present in ComfyUI, untried); fill behind
+  trees by dreaming a clean plate per view.
+
+Files: `comfy/set_from_views_round_trip.py`, `results/forest_set_from_six_views.jpg` (dream camera; between two
+cameras; turned 90°; from behind; low and close; from above; the set alone from above; in the sun),
+`results/forest_set_ui_between_cameras.jpg`, `results/set_from_views_results.json`. One run.

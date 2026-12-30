@@ -46,6 +46,7 @@ monkey, watercolor, then oil and pencil after turning the camera.*
 | Full-size still that is the viewport picture, not a new dream | 🟡 An upscaling model keeps the picture; the reference recipe used so far re-dreams it | "Making the still larger" |
 | Dream back into the scene (first poke, a gnome) | 🟡 Projection matches from the dream camera only; moss as native Gaussian splats bound to the mesh works but is rough; image-to-3D gives a usable untextured mesh in 37 s | "Dream to 3D, first poke" |
 | A scene that holds from any side, from a ring of dream cameras | 🟡 Six dreams stay one gnome and the built scene reads from new angles; holes in the backdrop, ghosting where views overlap, shape mismatch remains | "second iteration" |
+| One dreamed picture to a coloured 3D model (TRELLIS.2) | ✅ A whole gnome with a plausible back in 229 s, colour per vertex. 🔴 The textured path stalled in the bake | "third poke" |
 | Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
 | Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
 | Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
@@ -816,6 +817,38 @@ had none; its cell repeats camera 1's).*
 
 Results: `results/gnome_multicam_results.json`. A turntable clip exists (1 MB) but is not in the repository.
 
+### Dream to 3D, third poke: one dreamed picture to a coloured model with TRELLIS.2
+
+`comfy/trellis_round_trip.py`, `gnome_mesh_view.py … keep`. The first dream of the second iteration (one
+picture, gnome in a forest) went to ComfyUI's own "Pixal3D / TRELLIS.2 image to model" template with
+its TRELLIS.2 switch on. The script reads the template from the ComfyUI install at run time and
+converts it for the HTTP API; nothing of it is in this repository.
+
+![The dreamed picture, then the model from the front, three-quarter, side and back](results/gnome_trellis_sheet.jpg)
+
+- ✅ **One picture in, a whole coloured gnome out**: hat with moss, face, beard, coat, boots, the
+  boulder with its mushrooms, and a sensible back that the picture never showed. The template cut
+  the gnome and boulder out of the forest by itself (its background-removal step).
+- 229 s including loading the models. 350 000 vertices, 686 000 faces. Colour is **per vertex**;
+  the file has no UVs and no texture images.
+- 🔴 **The template's textured path did not finish.** Its unwrap ran (16 000 charts) and then the
+  texture bake sat at its second of five steps with the GPU's 24 GB full, for more than nine minutes
+  at the template's sizes and again at 150 000 faces and 2K textures. Both were stopped. The result
+  above is the template's "painted mesh" branch with the unwrap and bake left out. Why the bake
+  stalls here was not found; other programs were using the same GPU.
+- 🟡 Colours are flatter than the dream (blue coat rather than the dream's teal, less painterly),
+  and the mesh is one dense piece: gnome and boulder fused, no parts.
+- Not done: putting it into the scene at the blockout's place and scale, reducing it, real
+  materials. Two settings of the template did not match this ComfyUI version and were filled in
+  (a missing value took the node's default; one node's choice with extra boxes needed special
+  handling), noted in `results/trellis_results.json`.
+
+Compared with the first poke's shape-only model (Hunyuan3D 2.1, 37 s, no colour, licence
+restricted), this is the stronger route: colour comes with it and the licence is reported as MIT.
+It costs about six times the time on this machine.
+
+Results: `results/trellis_results.json`, `results/gnome_trellis_view.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
@@ -845,6 +878,7 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `comfy/object_prompt_round_trip.py`, `comfy/object_mask_round_trip.py`, `comfy/permanence_round_trip.py` | plain Python, with ComfyUI | Dream the object frames: by colour, by name or ID picture, and the permanence test |
 | `comfy/motion_round_trip.py` | plain Python with numpy and Pillow, with ComfyUI | The sequence test: six ways to hold the look over 24 frames, scores, strips and clips |
 | `gnome_poke.py` | Bforartists, in a window, with ComfyUI | Blockout, dream, projection back, moss as surface-bound Gaussian splats, captures from four places |
+| `comfy/trellis_round_trip.py` | plain Python, with ComfyUI | Runs ComfyUI's own TRELLIS.2 template on a picture: reads it from the install, converts it for the HTTP API, saves the model |
 | `gnome_multicam_poke.py` | Bforartists, in a window, with ComfyUI | Six dream cameras, each dreamed with the paint so far; all blended on the surfaces with a visibility test; backdrop dome; moss splats; captures from 12 new places |
 | `comfy/image_to_mesh_round_trip.py`, `gnome_mesh_view.py` | plain Python with ComfyUI; Bforartists in a window | A dreamed element to a mesh, and captures of that mesh |
 | `comfy/upres_round_trip.py` | same | Enlarges one dreamed frame three ways and scores how much the picture changed |

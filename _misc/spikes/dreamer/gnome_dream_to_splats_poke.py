@@ -321,7 +321,14 @@ def lit_copy(ob):
     pc.attributes["scale"].data.foreach_get("vector", sc)
     pc.type = 'POINTS'
     rad = pc.attributes.get("radius") or pc.attributes.new("radius", 'FLOAT', 'POINT')
-    rad.data.foreach_set("value", np.clip(sc.reshape(n, 3).mean(axis=1) * 1.6, 0.0, 0.05).astype(np.float32))
+    size = np.clip(sc.reshape(n, 3).mean(axis=1) * 1.6, 0.0, 0.05).astype(np.float32)
+    try:                                                          # what the splat drew as nearly transparent would become a solid dark ball
+        c4 = np.empty(n * 4, dtype=np.float32)
+        pc.attributes["radiance:base"].data.foreach_get("value", c4)
+        size[c4.reshape(n, 4)[:, 3] < 0.5] = 0.0
+    except Exception:
+        pass
+    rad.data.foreach_set("value", size)
     mat = bpy.data.materials.get("Dreamer lit points")
     if mat is None:
         mat = bpy.data.materials.new("Dreamer lit points")
@@ -383,11 +390,11 @@ def moss_on_mesh(ob):
     col.inputs["Name"].default_value = attr
     rgb = N("FunctionNodeSeparateColor")
     L(next(x for x in col.outputs if x.name == "Attribute" and x.enabled), rgb.inputs[0])
-    green = fmath('MULTIPLY', fmath('SUBTRACT', rgb.outputs["Green"], fmath('MAXIMUM', rgb.outputs["Red"], rgb.outputs["Blue"])), 12.0, clamp=True)
+    green = fmath('MULTIPLY', fmath('SUBTRACT', rgb.outputs["Green"], fmath('ADD', fmath('MAXIMUM', rgb.outputs["Red"], rgb.outputs["Blue"]), 0.05)), 8.0, clamp=True)
     dist = N("GeometryNodeDistributePointsOnFaces")
     dist.distribute_method = 'RANDOM'
     L(gin.outputs[0], dist.inputs["Mesh"])
-    L(fmath('MULTIPLY', green, 9000.0 / (k * k)), dist.inputs["Density"])
+    L(fmath('MULTIPLY', green, 4000.0 / (k * k)), dist.inputs["Density"])
     out = N("FunctionNodeCombineColor")
     for c in ("Red", "Green", "Blue"):                               # mesh colour is linear; splats keep display values as 0.5 + 0.2821 * v
         L(fmath('DIVIDE', fmath('SUBTRACT', fmath('POWER', rgb.outputs[c], 1.0 / 2.2), 0.5), 0.28209), out.inputs[c])
@@ -404,13 +411,13 @@ def moss_on_mesh(ob):
     val = next(x for x in rnd.outputs if x.enabled)
     size = N("ShaderNodeVectorMath")
     size.operation = 'SCALE'
-    size.inputs[0].default_value = Vector((0.016, 0.016, 0.034)) * k
+    size.inputs[0].default_value = Vector((0.008, 0.008, 0.016)) * k
     L(val, size.inputs["Scale"])
     geo = store(geo, "scale", 'FLOAT_VECTOR', size.outputs["Vector"])
     lift = N("ShaderNodeVectorMath")
     lift.operation = 'SCALE'
     L(dist.outputs["Normal"], lift.inputs[0])
-    L(fmath('MULTIPLY', val, 0.018 * k), lift.inputs["Scale"])
+    L(fmath('MULTIPLY', val, 0.008 * k), lift.inputs["Scale"])
     setp = N("GeometryNodeSetPosition")
     L(geo, setp.inputs["Geometry"])
     L(lift.outputs["Vector"], setp.inputs["Offset"])
@@ -426,7 +433,8 @@ def moss_on_mesh(ob):
     try:
         gs = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).evaluated_geometry()
         pc = gs.pointcloud
-        return {"points": 0 if pc is None else len(pc.points), "colour_attribute": attr}
+        ca = me.color_attributes[0]
+        return {"points": 0 if pc is None else len(pc.points), "colour_attribute": attr, "domain": ca.domain, "data_type": ca.data_type}
     except Exception as exc:
         return "could not count: %r" % (exc,)
 
@@ -493,7 +501,7 @@ def tick():
             S["space"].overlay.show_overlays = True
             sun = bpy.data.objects.new("DreamSun", bpy.data.lights.new("DreamSun", 'SUN'))
             sun.data.energy, sun.data.angle = 4.0, math.radians(3.0)
-            sun.rotation_euler = (math.radians(50.0), 0.0, math.radians(-110.0))
+            G["look_at"](sun, (-5.0, -5.0, 8.0), Vector((0.0, 0.0, 0.5)))
             win.scene.collection.objects.link(sun)
             sun.hide_viewport = True
             S["sun"] = sun
@@ -529,6 +537,8 @@ def tick():
                         ob, how = import_splat(name, item["ply"])
                         rec = {"import": how, "type": ob.data.type}
                     n, P, C = sample(ob, name)
+                    if C is not None:
+                        rec["mean_colour_read"] = [round(float(x), 3) for x in C.mean(axis=0)]
                     rec.update(register(ob, item, dream, cam, scene, n, P, C))
                     S["obs"][name], S["pts"][name] = ob, (ob, P)
                     if item.get("rest_on"):
@@ -558,6 +568,7 @@ def tick():
                 ("ui_3_splats", have(["forest", "boulder", "gnome", "mushroom"]), False, dreamcam),
                 ("ui_4_lit_points_with_sun", have(["lit_boulder", "lit_gnome", "lit_mushroom"]), True, dreamcam),
                 ("ui_5_lit_points_in_the_set", have(["lit_forest", "lit_boulder", "lit_gnome", "lit_mushroom"]), True, dreamcam),
+                ("ui_6a_mesh_gnome_no_moss", have(["lit_boulder", "gnome_mesh", "lit_mushroom"]), True, dreamcam),
                 ("ui_6_hybrid_mesh_and_moss", have(["forest", "lit_boulder", "gnome_mesh", "lit_mushroom"]), True, dreamcam),
                 ("ui_7_hybrid_turned_75", have(["forest", "lit_boulder", "gnome_mesh", "lit_mushroom"]), True, (G["ring"](75.0), tuple(TARGET))),
                 ("ui_8_hybrid_no_set_turned_75", have(["lit_boulder", "gnome_mesh", "lit_mushroom"]), True, (G["ring"](75.0), tuple(TARGET))),
@@ -573,6 +584,9 @@ def tick():
                 return 0.3
             name, names, lights, place = S["shots"].pop(0)
             show(names, lights)
+            if "gnome_mesh" in S["obs"]:
+                for m in S["obs"]["gnome_mesh"].modifiers:
+                    m.show_viewport = "no_moss" not in name
             if place is None:
                 through(S["cams"][0])
             else:

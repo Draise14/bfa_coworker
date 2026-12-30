@@ -1,43 +1,53 @@
 # 🌙 Dreamer spike: ComfyUI as a render engine in the viewport
 
-**Status**: 🚧 In progress. Done and measured on 2026-12-29: pokes 2 and 3 (Blender side), poke 1
-(a real round trip through ComfyUI), poke 7 (speed, three backends) and both halves joined into
-one live loop in the viewport. Not run yet: pokes 4, 5, 6 and 8 (stability was only looked at).
+**Status**: 🚧 In progress, last updated 2026-12-29. Run so far: the engine and overlay pokes,
+real round trips through ComfyUI, a live loop with StreamDiffusion, three stability pokes
+(feedback, depth guidance, depth plus edges), per-object prompts, the stills path in the
+viewport, a render still at render size, and a first permanence test. Not run: ID masks as true
+regional prompts, video models, surface-anchored noise, cached attention, TensorRT.
 
-Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md`. That file does not yet
-hold the poke list or the engine options (they were worked out on the planning whiteboard), so
-they are repeated here. Throwaway code: nothing here is imported by the add-on and nothing in
-`addon/` or `mcp/` changed.
+Plan this belongs to: `_misc/plan_tier6_viewport_diffusion_renderer.md` (section 0, PR #788).
+Throwaway code: nothing here is imported by the add-on and nothing in `addon/` or `mcp/` changed.
 
-**The pokes**: 1 round trip of one EEVEE picture plus depth through ComfyUI · 2 engine stub with
-overlays on top · 3 EEVEE's picture under our Rendered view · 4 keeping objects apart with ID masks ·
-5 48 frames through a video model · 6 preview and final from the same seed · 7 time per frame at
-512 px · 8 stability with a fixed seed while the camera moves.
-**Engine options**: A an add-on engine with EEVEE underneath · B render normally, then Dreamer ·
+**How to read this file.** "Where things stand" just below is current. Everything after it is a
+log in the order the pokes ran; each section says what was known when it ran, and later sections
+correct earlier ones where they say so. The original poke numbers (used in the first sections):
+1 round trip through ComfyUI · 2 engine stub with overlays on top · 3 EEVEE's picture under our
+Rendered view · 4 keeping objects apart with ID masks · 5 frames through a video model ·
+6 preview and final from the same seed · 7 time per frame · 8 stability while the camera moves.
+Engine options: A an add-on engine with EEVEE underneath · B render normally, then Dreamer ·
 C a native hook in Bforartists.
 
-## 🔭 Overview
+## 🔭 Where things stand
 
-The idea is a render engine called Dreamer: Blender supplies the picture and depth of the scene,
-a ComfyUI workflow turns that into the final look, and the result is shown in the 3D View with
-gizmos, outlines and the grid still on top. The biggest unknown on the Blender side was whether an
-add-on can do this at all without a C++ change. **It can.** An add-on engine draws its own image
-in the Rendered view, Blender draws its overlays over it, and the same add-on can grab the scene as
-EEVEE draws it (colour and depth) in a few milliseconds for a small still scene. What is still unproven is
-speed and stability: one real round trip through ComfyUI worked, but took half a second or more
-per picture on a busy GPU, and nothing has been tried with a moving camera.
+Dreamer works as an add-on: a custom engine owns the Rendered view, Blender draws its gizmos over
+it, and the picture underneath is made from EEVEE's own picture by a diffusion model. As a
+**stills renderer** it already does something useful: stop moving and a second later the view is
+dreamed, with a prompt per object and a style for the view, or render the camera frame at full HD
+in about 7 seconds. As a **live view** it is fast enough but not steady: shape can be pinned with
+depth and edge guidance, surface detail still changes every frame.
 
-![The spike engine's test pattern with Blender's overlays on top](results/poke2_checker_under_overlays.jpg)
+![Six window screenshots: the plain viewport, then the same scene dreamed](results/paused_six_screenshots.jpg)
 
-*The pink and teal pattern is drawn by the spike engine. The selection outline, move gizmo, grid
-lines, 3D cursor, navigation gizmo and text are Blender's, drawn on top without any work from us.*
+*Bforartists 5.3.1. Top left is the plain viewport; the others have the spike engine selected and
+show ComfyUI's picture under Blender's outline, gizmo and grid: photo, photo after moving the
+monkey, watercolor, then oil and pencil after turning the camera.*
 
-![EEVEE's picture, captured at 512 px and drawn back by the spike engine](results/poke3_eevee_capture_drawn_by_engine.jpg)
+| Question | Answer | Where |
+|---|---|---|
+| Gizmo, outline, grid, cursor over an add-on engine's picture | ✅ Yes. Wireframe overlay and Edit Mode not tried | "What we learned" |
+| EEVEE colour and depth while our engine owns the view | ✅ From a timer. Depth was unreliable with overlays off; a draw with overlays on always gave it, cause unknown | rung 3 section |
+| Stills in the viewport (ComfyUI, FLUX.2 klein 4B, 768 px) | ✅ About 1 s per picture | "The stills path in the viewport" |
+| Render still at render size (1920 × 1080) | ✅ About 7 s, own image, not yet Blender's render pipeline | "A render still at render size" |
+| A prompt per object, a style for the view | ✅ Material lands on the right object, by colour or by name. Not by mask | two object sections |
+| Holding while an object or the camera moves (stills) | 🟡 Material and style hold; the monkey's face and pose do not always; overlap can break it | same |
+| Permanence of a still under a small change | 🟡 Fixed seed keeps most of it. Carrying the last render only works when the layout is unchanged | "Permanence" |
+| Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
+| Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
+| Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
 
-*Here the engine draws a 512 × 336 capture of the scene as EEVEE (Material Preview) shows it. In
-Dreamer the diffusion result takes the place of this picture. Outline and gizmo line up with it.*
+## 🧭 What we learned (first two pokes)
 
-## 🧭 What we learned
 
 | # | Question | Answer | How sure |
 |---|---|---|---|
@@ -46,10 +56,11 @@ Dreamer the diffusion result takes the place of this picture. Outline and gizmo 
 | 3 | Can we get it from inside the engine's own draw call? | ❌ No: `Nested off-screen drawing not supported` | Same error on both versions |
 | 3 | Do we have to flip the visible view to Material Preview to capture? | ❌ No, a second 3D View can do it (see the catch below) | Measured |
 | 7 | Is Blender's side fast enough for a live preview? | 🟡 Likely: capture plus colour read-back took about 4 to 34 ms at 512 px | Still camera, three objects, noisy. See limits under Numbers |
-| – | Is the ComfyUI plumbing itself slow? | Probably not: about 4 ms on loopback against a stand-in server | **Not** a real ComfyUI |
+| – | Is the ComfyUI plumbing itself slow? | No: about 4 ms against a stand-in, and about 15 ms against the real server later | See "Real round trip" |
 | 1 | Does a captured picture plus depth go through ComfyUI and come back usable? | ✅ Yes, with SDXL Turbo the layout and colours hold | One still, four recipes, see "Real round trip" |
-| 7 | How fast is one picture? | 🔴 0.5 to 1.1 s here, well short of the 5 to 10 per second target | Untuned, GPU shared with other programs |
-| 4, 5, 6, 8 | Masks, video, preview against final, stability in motion | ⏳ Not run | – |
+| 7 | How fast is one picture through ComfyUI? | 0.3 to 1.1 s at 512 px depending on model and steps | Later sections; the live path uses a streaming worker instead |
+| 8 | Stability in motion | Run later, see the ladder sections | – |
+| 4, 5, 6 | True masks, video, preview against final | ⏳ Not run | – |
 
 So **engine option A** from the plan (an add-on engine with EEVEE underneath) works on Bforartists
 5.2.3 and 5.3.1. Option C (a native hook in Bforartists) is not needed to get started.
@@ -84,7 +95,9 @@ So **engine option A** from the plan (an add-on engine with EEVEE underneath) wo
   texture through `bind_display_space_shader`, which expects scene-linear input, so a returned
   picture may get the view transform a second time. The kept pictures fit that: the cube is about
   (221, 76, 59) in the capture and about (200, 85, 64) once drawn back, the floor goes from about
-  179 to 165. That is a hint, not a proof.
+  179 to 165. That is a hint, not a proof. (Later spikes set the Standard view transform and
+  convert the returned picture to linear before drawing, which shows it once-transformed; other
+  view transforms are open.)
 
 ## 🔬 Numbers
 
@@ -149,7 +162,7 @@ a new seed each. Colour and depth go up as PNG files, the result is fetched afte
   is ComfyUI working.
 - **This is slower than it should be, and the reason is not found.** ComfyUI's log showed about
   5.5 sampling steps per second, low for this card at this size. Other programs were using the
-  GPU (about 6 GB in use before the start, and activity after the server was stopped) and nothing
+  GPU (the card showed load from other programs before and after the run) and nothing
   was tuned. The maintainer has seen 5 to 10 pictures per second with SDXL at 512 px, so treat
   these numbers as a first reading on a busy machine, not as the limit.
 - **Same seed and same inputs give the same bytes back**, in 19 to 65 ms, because ComfyUI answers
@@ -186,10 +199,12 @@ Same script, same machine, about an hour later (GPU still shared with desktop pr
   ControlNet. It is Apache-2.0. One still picture only; nothing here says how steady it is from
   frame to frame.
 - **One-step Turbo barely changes the picture** at this setting, so its speed is not worth much.
-- **ComfyUI has a floor of roughly 0.3 s per job here.** Going from 2 steps to 1 saved about
-  130 ms for Turbo, yet one step still costs 328 ms. The rest is per-job work around the sampling
-  (reading the uploads, encoding, decoding, saving a PNG, bookkeeping). That floor, more than the
-  model, is what keeps this path from 5 to 10 pictures per second. Not broken down further.
+- **Part of each job is not sampling.** Going from 2 steps to 1 saved about 130 ms for Turbo, yet
+  one step still costs 328 ms. Extending that line suggests very roughly 0.1 to 0.2 s per job of
+  work around the sampling (uploads, encoding, decoding, saving a PNG, bookkeeping). Not measured
+  directly.
+- FLUX.2 klein 4B's licence is reported as Apache-2.0 by its maker; the model card was not read here,
+  nor were the licences of its text encoder and VAE files.
 - klein needs much more memory: about 19 GB of video memory was in use after the run (several
   models were loaded by then), against 1.5 GB at the start.
 
@@ -223,11 +238,11 @@ run it. No Blender and no transport in the loop: picture in memory to picture in
 - **Quality is clearly below FLUX.2 klein.** The ball turns lumpy, small artefacts appear, and at
   the strong setting the floor becomes a slab. This is an SD 2.1-class model at one step.
 - **No depth or other guidance was used.** Upstream StreamDiffusion does not list ControlNet
-  support. A maintained fork (Daydream) and ComfyUI nodes built on it (ComfyStream) add SDXL and
-  ControlNet; neither was tried.
+  support. A maintained fork (Daydream) adds ControlNet and is used in the ladder sections below;
+  ComfyUI nodes built on it (ComfyStream) were not tried.
 - SD-Turbo's licence was not read; treat it as restricted until it is. Used to measure only.
-- Installed outside the repo: environment in `Z:\AI\StreamDiffusion_spike`, model files in the
-  maintainer's shared `models\diffusers` folder (`sd-turbo`, `taesd`).
+- Installed outside the repo: a separate Python environment, and the model files (`sd-turbo` and
+  `taesd`, the latter's licence not read) in a shared diffusers model folder.
 
 Results: `results/stream_results.json` (second run; a first run without the stage split gave
 7.8, 8.7, 8.8 and 6.9 whole pictures per second).
@@ -259,7 +274,9 @@ and shows the answer. One full turn in 60 steps, Bforartists 5.3.1, same machine
   appears. Same start noise every picture, no other measure against flicker.
 - **The shape drifts from the geometry.** The painted vase is squatter than the real one, so the
   selection outline no longer sits on it. No depth or edge guidance was used.
-- **The picture is behind the gizmo** by at least one step (two-step pipeline), more while orbiting fast.
+- **The picture is behind the gizmo** by at least one step (two-step pipeline), and in this run by
+  one more: the script moved the view without refreshing its matrices, so each capture showed the
+  previous step's view (fixed in the script afterwards, not rerun). Speed numbers are unaffected.
 - Colour: the scene was set to the Standard view transform and the returned picture converted to
   linear before drawing, so it is shown once-transformed. With other view transforms this needs
   real handling.
@@ -284,7 +301,7 @@ between each result and the reprojected previous result, 0 to 255, lower is stea
 
 | Run | Unsteadiness (mean) | Worst step |
 |---|---|---|
-| EEVEE capture itself (the floor) | 1.5 | – |
+| EEVEE capture itself (reference) | 1.5 | – |
 | No feedback | 5.8 | 8.8 |
 | 30 % feedback | 10.3 | 18.9 |
 | 50 % feedback | 9.9 | 15.8 |
@@ -301,13 +318,14 @@ between each result and the reprojected previous result, 0 to 255, lower is stea
   geometry: shape guidance (rung 1), a much smaller dose, or feeding back in a way that does not
   compound. Rung 1 goes first.
 - **The reprojection itself works.** On the raw captures it leaves an error of 1.5 out of 255.
-- **Getting depth was harder than the first run suggested.** With overlays switched off, the
-  off-screen draw returned a depth buffer of all zeros. Depth only came back from a draw with
-  overlays on, so the poke draws twice (colour without overlays, depth with). The earlier
-  "colour and depth in one capture" result only held because an overlays-on draw had happened
-  just before. Whether overlays can change the depth they leave behind is not checked.
-- Not a speed test: the reprojection runs on the CPU in numpy (18 ms a time, twice per step) on
-  a machine that was already at full CPU load; steps took 150 to 280 ms.
+- **Getting depth was harder than the first run suggested, and the cause is unknown.** The probe
+  in the result file tried six settings: with overlays off, depth came back as all zeros under
+  the AgX view transform and as real depth under Standard; reading it through a list instead of a
+  buffer gave zeros both times; a draw with overlays on was the only way that worked under both
+  transforms, so the poke draws twice (colour without overlays, depth with). With overlays on the
+  nearest depth differs very slightly (0.9987192 against 0.9987237), so overlays do touch it.
+- Not a speed test: the reprojection runs on the CPU in numpy (about 18 ms) on a machine that was
+  already at full CPU load; steps took 150 to 280 ms.
 - The view matrices only refresh on redraw; after moving the view from a script,
   `RegionView3D.update()` is needed before capturing.
 
@@ -332,12 +350,18 @@ strength 0.6. Same poke, same score as above.
 | 50 % feedback | 9.9 | 5.0 |
 | 70 % feedback | 20.1 | 8.1 |
 | Camera still | 0.0 | 0.0 |
-| Floor (EEVEE capture) | 1.5 | 1.5 |
+| EEVEE capture (reference) | 1.5 | 1.5 |
 
-- **Depth guidance helps: about a quarter less unsteadiness**, and the vase keeps one shape from
-  step to step (no handle appearing). The painted pattern still changes every step.
-- **It tames feedback but does not make it a win.** With guidance, 50 % feedback no longer runs
-  away the way it did, yet it still scores a little worse than no feedback.
+- **Depth guidance helps: about a quarter lower score**, and the vase keeps one shape from
+  step to step (no handle appearing). The painted pattern still changes every step. The unguided
+  numbers came from the upstream library and the guided ones from the fork, so the fork was run
+  without any ControlNet afterwards as a check: it also gives 5.8 with no feedback
+  (`results/stability_results_fork_no_guidance.json`), so that comparison is fair. With
+  feedback the unguided fork scores far worse than upstream did (23, 20, 19 against 10, 10, 20):
+  feedback runs are chaotic and one run each says little about their exact size.
+- **Feedback scores better with guidance but is still no win.** 50 % feedback scores a little
+  worse than no feedback. The score cannot see drift from the scene; for that see the strip in
+  the next section.
 - Whether the guided shape matches the mesh outline was not checked; in the strip the vase looks
   somewhat squatter than the model.
 - Step time about 110 ms here against 150 ms in the unguided run, on the same busy machine, so
@@ -374,17 +398,23 @@ as before.
 | 30 % feedback | 10.3 | 6.1 | **4.2** (worst 5.6) |
 | 50 % feedback | 9.9 | 5.0 | 4.7 |
 | 70 % feedback | 20.1 | 8.1 | 5.4 |
-| Floor (EEVEE capture) | 1.5 | 1.5 | 1.5 |
+| EEVEE capture (reference) | 1.5 | 1.5 | 1.5 |
 
 - **Edges add a little on their own (4.3 → 4.1) and a lot for feedback** (30 % feedback: 6.1 →
-  4.2). With both guides, feeding the last picture back no longer drifts, though it still does
-  not beat no feedback.
+  4.2). It still does not beat no feedback. On drift, which the score cannot see:
+  `results/stability_feedback50_no_guidance_vs_depth_and_edges.jpg` shows five steps of 50 %
+  feedback, unguided on top (rings on the table, the vase leaning) and with both guides below
+  (the vase stays a vase on a plain table, though colours wash out towards grey).
 - **In the pictures the pattern is now the same kind of pattern from step to step** (wavy bands
   every time, where the unguided run jumped between zigzags, stripes and diamonds), but its
   lines still move. Not yet steady.
-- We are at 4.1 with a floor of 1.5. The remaining gap is the model re-rolling fine detail.
+- We are at 4.1; the capture itself scores 1.5. That 1.5 is not a strict floor: it is the
+  reprojection error of a plain, low-detail picture, and a more detailed picture would score
+  higher even if perfectly steady. The score also averages all geometry, of which the vase is
+  only a small part (most is table), and it rewards flat pictures. It is a rough yardstick.
 - Step time about 110 ms with two ControlNets against 97 ms with one, including two draws and
-  two CPU reprojections per step that a real build would not do this way; the worker reported
+  a CPU reprojection per step that a real build would not do this way (the kept file shows 109 ms
+  for the guided run; the 97 ms run was not kept); the worker reported
   about 65 ms per picture. No TensorRT.
 - Canny thresholds and strengths are first guesses, not tuned. Edges from Blender itself
   (outlines, creases, material borders) were not tried.
@@ -412,15 +442,17 @@ masks, no ControlNet, the same seed for every frame. 768 × 496, about 0.95 s pe
   (`results/object_prompts_with_and_without.jpg`).
 - **The view style holds across the whole sequence**: paper, brush strokes and wash stay the
   same kind from frame to frame, though they are re-drawn each time, not locked.
-- **Moving an object holds well.** Over eight frames the monkey stays the same pink plush toy as
-  it slides and turns; only its face changes a little.
+- **Moving an object holds the material, not always the identity.** Over eight frames the monkey
+  stays pink plush fur as it slides and turns. In the photo style it is a faceless fur shape in
+  the three move columns and only shows a face later; pencil, oil and watercolor keep the face
+  better.
 - **Moving the camera holds until objects overlap.** In the last camera frame the monkey is
   mostly hidden behind the block; the photo style then invents a large pink fur ball and turns
   the monkey shiny. The other three styles kept all three objects in that frame.
 - **This is not a mask.** Binding by colour will fail when two objects share a colour or the
   wanted look needs the real materials in the capture. Blender can supply true object-ID masks
-  (the poke already saves them next to each capture); using them for regional prompts is the
-  next step and was not tried.
+  (the poke already saves them next to each capture); using them is tried in the section after next (as a
+  second reference picture; true regional prompts are still open).
 - Where the object's prompt comes from is open: typed by the artist, taken from the object or
   material name, or suggested by Coworker from a look at the viewport. Only the first was used.
 
@@ -450,11 +482,14 @@ custom engine draws the answer in the Rendered view. Blender adds outline, gizmo
 
 - **This is the stills renderer in its smallest form**: stop moving, wait about a second, see
   the dreamed scene with your gizmos on it.
-- The selection outline sits on the dreamed monkey in these shots, so klein kept the silhouette
-  closely enough here. Not measured, and one scene only.
+- How well the dreamed object stays inside Blender's selection outline varies by shot: close in
+  the oil shot, off at one ear in the first photo shot, and in the photo shot after the move the
+  fur spills well past the outline and the face is gone. Not measured, one scene only.
 - The HTTP call blocks Blender for that second in this spike; a real build does it off the main
   thread and shows EEVEE meanwhile.
-- The picture is 768 px stretched over the view. Full-size and upscaled stills are not done.
+- The picture is 768 px stretched over the view. A full-size still is in the last-but-one section.
+- "Result into the viewport, about 10 ms" leaves out the redraw, and the first capture took
+  173 ms.
 
 Results: `results/paused_results.json` (timings and the prompts as sent).
 
@@ -466,7 +501,9 @@ Results: `results/paused_results.json` (timings and the prompts as sent).
 Blender's object-ID picture, then photo and watercolor, each bound three ways. Columns as before
 (three steps of the object move, two of the camera move).*
 
-`object_prompt_poke.py … grey` and `comfy/object_mask_round_trip.py`, klein 4B, 4 steps, 768 × 496.
+`object_prompt_poke.py … grey` and `comfy/object_mask_round_trip.py`, klein 4B, 4 steps, 768 × 384
+(the window came up a different shape in this run, so its times are not comparable with the
+0.95 s of the colour test).
 
 | Way | How the prompt points at an object | Result | Time |
 |---|---|---|---|
@@ -474,6 +511,8 @@ Blender's object-ID picture, then photo and watercolor, each bound three ways. C
 | `key` | The ID picture as a second reference: "red marks the monkey head" | Correct in 9 of 10. Key colours leak into the result (green plastic, pinker fur; once the block came out blue metal) | 1.2 s |
 | `key_only_ids` | The ID picture as the only reference | Right materials on the right objects, but the monkey loses its face: without shading it is a blob | 0.8 s |
 
+- By name the monkey is redrawn as a rounder, somewhat different head: it binds best but follows
+  the given shape less closely than the key does.
 - **The model recognises shapes well enough to bind by name**, at least for a monkey head, a
   ball and a cube. That is the cheapest route and it held best here. It will not help when two
   objects are the same kind of thing, or the shape has no name.
@@ -495,7 +534,7 @@ Results: `results/object_ids_results.json`.
 Oil version: `results/still_oil_1920x1080.jpg`.*
 
 `still_render_spike.py`: what F12 would do in its smallest form. It takes the scene camera and
-the render resolution, captures exactly that frame as EEVEE draws it (off-screen, with the
+the render resolution, captures that frame as EEVEE draws it (off-screen, with the
 camera's own matrices, so the viewport's shape does not matter), sends it at full size, crops the
 answer to the render size, saves a PNG, loads it as an image data-block ("Dreamer Result") and
 shows it in an Image Editor (`results/still_window_with_image_editor.jpg`).
@@ -508,8 +547,10 @@ shows it in an Image Editor (`results/still_window_with_image_editor.jpg`).
 
 - **Full HD directly, no upscaler needed**: fur strands, the monkey mirrored in the chrome ball,
   refraction in the block. About 7 seconds.
-- The size sent is rounded up to a multiple of 16 and cropped afterwards (8 rows here), so the
-  framing matches the camera frame.
+- The size sent is rounded up to a multiple of 16 (1088 rows) and cropped afterwards. In the
+  recorded run the crop took all 8 extra rows from the bottom although the padding sits 4 above
+  and 4 below, so the kept stills are 4 pixels off vertically. The script now crops centred;
+  not rerun.
 - Not through Blender's render pipeline yet: no `render()` callback, no render result or passes,
   no progress, and it blocks. It writes its own image. That wiring is the engine work.
 - Larger than about 4 megapixels, tiles or an upscaler would be needed; not tried.
@@ -540,6 +581,9 @@ previous render per object region, 0 to 255, over pixels that show the same thin
 - **The seed matters most.** With only the seed changed the picture is a different picture
   (ball 65, block 40; the monkey even changes pose). Keeping the seed is the first rule of
   permanence, and it is free.
+- The monkey's own score in the moved rows means little (the overlap shows different parts of it),
+  and the place it left is not scored. The carry prompt also words the style differently from the
+  fresh one, and a low score on the ball in the gold rows would be bad, not good.
 - **With the seed kept, a small change stays fairly local.** Moving the monkey left the ball,
   block and floor close to the previous render (8, 4, 2). Changing the ball's prompt moved the
   untouched block by 14, though: its green shifts.
@@ -560,8 +604,8 @@ Results: `results/permanence_results.json` (all scores including the camera rows
 
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
-per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an
-idle machine, the SDXL and ControlNet fork, and klein outside ComfyUI's job queue.
+per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
+outside ComfyUI's job queue.
 
 Viewport results: `results/viewport_results_bfa531.json`, `results/viewport_results_bfa523.json` (local
 folder paths trimmed after the run; the 5.2.3 file is from the script one commit before the
@@ -577,8 +621,19 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `comfy/fake_comfy_server.py` | plain Python | Stand-in for ComfyUI's HTTP routes, echoes the uploaded picture back |
 | `comfy/test_comfy_spike.py` | plain Python | 5 tests of the client against the stand-in |
 | `comfy/measure_overhead.py` | plain Python | Times the plumbing against the stand-in |
-| `comfy/round_trip_real.py` | plain Python, needs a running ComfyUI | Pokes 1 and 7: four recipes, timed, results as JSON and pictures |
-| `comfy/workflows/img2img_depth_sdxl.json` | – | Early draft, never run. The workflow that did run is built in `round_trip_real.py` (it adds the `vae` input the ControlNet node takes) |
+| `comfy/round_trip_real.py` | plain Python, needs a running ComfyUI | Round trips: SDXL Turbo and Lightning recipes with and without depth, FLUX.2 klein with the capture as reference; timed |
+| `comfy/workflows/img2img_depth_sdxl.json` | – | Early draft, never run. The workflows that did run are built in the Python scripts |
+| `live_viewport_spike.py` | Bforartists, in a window, with a worker | Live loop: capture, worker, picture in the viewport while the view orbits; timings and screenshots |
+| `stability_poke.py` | Bforartists, in a window, with a worker | Unsteadiness score over an orbit, with and without feeding the last result back; can send depth |
+| `object_prompt_poke.py` | Bforartists, in a window | Makes the inputs for the object tests: colour and object-ID pictures over an object move and a camera move |
+| `paused_viewport_spike.py` | Bforartists, in a window, with ComfyUI | Stills path in the viewport: capture, prompt from objects and style, ComfyUI, drawn by the engine; window screenshots |
+| `still_render_spike.py` | Bforartists, in a window, with ComfyUI | Render still at render size through the camera, to disk and the Image Editor |
+| `comfy/object_prompt_round_trip.py`, `comfy/object_mask_round_trip.py`, `comfy/permanence_round_trip.py` | plain Python, with ComfyUI | Dream the object frames: by colour, by name or ID picture, and the permanence test |
+| `comfy/make_object_sheets.py`, `comfy/make_mask_sheet.py` | plain Python with Pillow | Contact sheets and clips from those results |
+| `streamdiffusion/stream_worker.py` | upstream StreamDiffusion environment | Socket worker, SD-Turbo |
+| `streamdiffusion/stream_worker_dd.py` | Daydream fork environment | Socket worker with depth and edge ControlNets |
+| `streamdiffusion/stream_spike.py`, `make_clip.py`, `make_compare_clip.py` | their environments | Stand-alone speed test and clip makers |
+| `results/` | – | Result JSON files and the pictures used in this file |
 
 ### Rerun
 
@@ -608,9 +663,8 @@ and no inherited `OCIO` or `BLENDER_*` variables) so it cannot touch a working s
   projection_matrix, do_color_management=True)` draws a 3D View into a buffer with the shading of
   the `space` it is given, and any camera matrices. Colour and depth are then read from the bound
   framebuffer.
-- Not looked at yet: render passes proper (normals, object IDs, motion vectors). The viewport
-  capture gives colour and depth only. IDs for per-object prompts (poke 4) probably need a second
-  capture with flat ID colours, or a real render.
+- Not looked at: render passes proper (normals, motion vectors). Object IDs are captured in the
+  object poke with a second draw in flat Solid shading coloured per object.
 
 **ComfyUI** (from its server documentation)
 
@@ -648,14 +702,17 @@ running; the spike started the server itself on a spare port and stopped it afte
 
 ## ➡️ Next
 
-1. **Find the speed** (poke 7): rerun on an idle GPU, try 1 step, compare FLUX.2 klein 4B, and
-   find what the maintainer's 5 to 10 per second setup does differently. Then join both halves:
-   capture → ComfyUI → picture in the viewport, timed as one loop.
-2. **Websocket return path**: replace polling with `SaveImageWebsocket` and measure the difference.
-3. **Where the capturing view lives**: tiny area, extra window, or flipping. Pick one by trying
-   them with a person at the mouse (orbiting, Edit Mode, playback).
-4. **Colour and drift**: draw the returned picture without a second view transform, and look at
-   how outlines sit on a picture whose shapes differ from the geometry. Also try the wireframe
-   overlay and Edit Mode.
-5. **Poke 8** (stability while orbiting with a fixed seed), then 4, 6 and 5.
-6. Reproduce or rule out the quit crash on a release build.
+1. **True regional prompts** from the object-ID pictures, and a way to carry a look across a
+   move without overriding the layout.
+2. **The engine wiring for stills**: Blender's `render()` callback, render result and passes,
+   progress, off the main thread.
+3. **Live steadiness**: surface-anchored noise, cached attention and TensorRT, a better fast
+   model than SD-Turbo.
+4. **Where the capturing view lives**: tiny area, extra window, or flipping, tried with a person
+   at the mouse (orbiting, Edit Mode, playback, wireframe overlay).
+5. **Colour**: view transforms other than Standard; the depth-buffer puzzle.
+6. **Licences** of every model and tool named here that is marked unread, before any default is
+   chosen. Not read so far: SD-Turbo, the two SD 2.1 ControlNets (their card says "other"),
+   TAESD, SDXL Lightning, the SDXL depth ControlNet, FLUX.2 klein 4B and its text encoder and VAE
+   (klein is reported as Apache-2.0 by its maker).
+7. Websocket return path for ComfyUI; reproduce or rule out the quit crash on a release build.

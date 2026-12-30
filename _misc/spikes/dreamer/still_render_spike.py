@@ -141,7 +141,8 @@ def still(name, style_text, steps):
     img.pixels.foreach_get(px)
     bpy.data.images.remove(img)
     top_first = px.reshape(h, w, 4)[::-1]
-    crop = np.ascontiguousarray(top_first[:RES[1], :RES[0]][::-1])          # drop the padding rows and columns
+    oy, ox = (h - RES[1]) // 2, (w - RES[0]) // 2                           # the padding sits evenly around the camera frame
+    crop = np.ascontiguousarray(top_first[oy:oy + RES[1], ox:ox + RES[0]][::-1])
     result = bpy.data.images.get("Dreamer Result") or bpy.data.images.new("Dreamer Result", RES[0], RES[1], alpha=True)
     if tuple(result.size) != RES:
         result.scale(RES[0], RES[1])

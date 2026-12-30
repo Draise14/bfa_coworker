@@ -164,6 +164,7 @@ def set_orbit(i):
     rv3d.view_location = (0.0, 0.0, 1.25)
     rv3d.view_distance = 9.0
     rv3d.view_rotation = Euler((math.radians(68), 0.0, 2 * math.pi * i / ORBIT_STEPS)).to_quaternion()
+    rv3d.update()        # added after the recorded run: without it each capture used the previous step's view
 
 
 def capture():

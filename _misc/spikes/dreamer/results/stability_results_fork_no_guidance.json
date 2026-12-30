@@ -1,0 +1,127 @@
+{
+ "app": "5.4.0 Alpha",
+ "errors": [],
+ "runs": {
+  "baseline": {
+   "mix_of_previous_result": 0.0,
+   "scored_steps": 60,
+   "unsteadiness_result": 5.77,
+   "unsteadiness_result_worst": 8.82,
+   "unsteadiness_eevee_capture_floor": 1.54,
+   "share_of_pixels_compared": 0.579,
+   "ms_per_step_median": 191.09,
+   "ms_reproject_median": 20.83,
+   "pictures_per_second": 5.2
+  },
+  "feedback_30": {
+   "mix_of_previous_result": 0.3,
+   "scored_steps": 60,
+   "unsteadiness_result": 23.35,
+   "unsteadiness_result_worst": 31.72,
+   "unsteadiness_eevee_capture_floor": 1.54,
+   "share_of_pixels_compared": 0.579,
+   "ms_per_step_median": 123.28,
+   "ms_reproject_median": 17.61,
+   "pictures_per_second": 8.1
+  },
+  "feedback_50": {
+   "mix_of_previous_result": 0.5,
+   "scored_steps": 60,
+   "unsteadiness_result": 20.15,
+   "unsteadiness_result_worst": 32.63,
+   "unsteadiness_eevee_capture_floor": 1.54,
+   "share_of_pixels_compared": 0.579,
+   "ms_per_step_median": 125.14,
+   "ms_reproject_median": 18.68,
+   "pictures_per_second": 8.0
+  },
+  "feedback_70": {
+   "mix_of_previous_result": 0.7,
+   "scored_steps": 60,
+   "unsteadiness_result": 18.5,
+   "unsteadiness_result_worst": 21.12,
+   "unsteadiness_eevee_capture_floor": 1.54,
+   "share_of_pixels_compared": 0.579,
+   "ms_per_step_median": 110.68,
+   "ms_reproject_median": 16.34,
+   "pictures_per_second": 9.0
+  },
+  "still_camera": {
+   "mix_of_previous_result": 0.0,
+   "scored_steps": 20,
+   "unsteadiness_result": 0.0,
+   "unsteadiness_result_worst": 0.0,
+   "unsteadiness_eevee_capture_floor": 0.0,
+   "share_of_pixels_compared": 0.753,
+   "ms_per_step_median": 103.38,
+   "ms_reproject_median": 11.82,
+   "pictures_per_second": 9.7
+  }
+ },
+ "depth_guidance_sent": false,
+ "capture_px": [
+  512,
+  336
+ ],
+ "depth_convention": {
+  "depth_min_max_by_setting": {
+   "AgX / same_draw": [
+    0.0,
+    0.0,
+    "colour mean 108.4"
+   ],
+   "AgX / second_draw": [
+    0.0,
+    0.0,
+    "colour mean 108.4"
+   ],
+   "AgX / overlay_draw": [
+    0.9987192153930664,
+    1.0,
+    "colour mean 108.4"
+   ],
+   "AgX / same_draw_list": [
+    0.0,
+    0.0,
+    "colour mean 108.4"
+   ],
+   "Standard / same_draw": [
+    0.9987237453460693,
+    1.0,
+    "colour mean 108.4"
+   ],
+   "Standard / second_draw": [
+    0.9987237453460693,
+    1.0,
+    "colour mean 108.4"
+   ],
+   "Standard / overlay_draw": [
+    0.9987192153930664,
+    1.0,
+    "colour mean 108.4"
+   ],
+   "Standard / same_draw_list": [
+    0.0,
+    0.0,
+    "colour mean 108.4"
+   ]
+  },
+  "depth_via_list": false,
+  "used": "AgX / overlay_draw",
+  "half_range": {
+   "share_valid": 0.579,
+   "error": 0.83
+  },
+  "as_is": {
+   "share_valid": 0.415,
+   "error": 0.68
+  },
+  "picked": "half_range",
+  "backend": "VULKAN",
+  "depth_min_max": [
+   0.9982684254646301,
+   1.0
+  ]
+ },
+ "finished": true
+}

@@ -45,6 +45,7 @@ monkey, watercolor, then oil and pencil after turning the camera.*
 | A sequence of stills held steady with Blender's depth, IDs and matrices | 🟡 Anchoring every frame to one dreamed frame carried into view holds a scene with a moving object; a camera move needs more. Chaining from the previous frame falls apart | "A sequence of stills" |
 | Full-size still that is the viewport picture, not a new dream | 🟡 An upscaling model keeps the picture; the reference recipe used so far re-dreams it | "Making the still larger" |
 | Dream back into the scene (first poke, a gnome) | 🟡 Projection matches from the dream camera only; moss as native Gaussian splats bound to the mesh works but is rough; image-to-3D gives a usable untextured mesh in 37 s | "Dream to 3D, first poke" |
+| A scene that holds from any side, from a ring of dream cameras | 🟡 Six dreams stay one gnome and the built scene reads from new angles; holes in the backdrop, ghosting where views overlap, shape mismatch remains | "second iteration" |
 | Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
 | Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
 | Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
@@ -765,6 +766,56 @@ blockout (grown by 30 px, white outside), went to an image-to-3D model in ComfyU
 
 Results: `results/gnome_results.json`, `results/image_to_mesh_results.json`, `results/gnome_mesh_view.json`.
 
+### Dream to 3D, second iteration: from one camera to a ring of cameras
+
+`gnome_multicam_poke.py`. Same blockout, plus a backdrop dome. Six dream cameras 60° apart, klein 4B,
+4 steps, 1024 × 1024, one seed, one run.
+
+What changed against the first poke:
+
+| Step | First poke | This one |
+|---|---|---|
+| Views | One | Six, dreamed in the order 0, 1, 5, 2, 4, 3 |
+| Keeping the views alike | – | Before each new view the scene is captured from that camera showing the paint so far (grey where there is none) and given to klein as a second reference |
+| Putting paint on surfaces | Lookup through one camera, goes through objects | One material: for every view a lookup through its camera, kept only where that camera's own depth picture says the point was visible, weighted by how squarely the surface faced it |
+| Background | Lost | A dome around the scene is part of the blockout and takes the dreamed forest |
+| Moss splats | From one view, with a dark rim | From three views, only on surface facing that view, colour converted to display values first |
+
+![Top: blockout from each dream camera. Middle: what was already painted, as seen from that camera, when it was dreamed. Bottom: the six dreams](results/gnome_multicam_dreams.jpg)
+
+*Columns are cameras 0 to 5. The middle row is the second reference each dream was given (camera 0
+had none; its cell repeats camera 1's).*
+
+![The built scene from 12 places that are not dream cameras](results/gnome_multicam_built_turntable.jpg)
+
+![From above without and with moss splats; from the side without and with](results/gnome_multicam_high_and_close.jpg)
+
+- ✅ **The six dreams are one gnome.** Same hat, beard, coat, boots and boulder all the way round,
+  including a believable back, and one forest. The "paint so far" reference did that; nothing was
+  tuned. 27 s of model time for the six.
+- ✅ **The scene holds from places no dream camera stood**: gnome, boulder, floor and a forest
+  around it, from seven primitives and a dome. The visibility test works: paint no longer goes
+  through the gnome onto what is behind it.
+- ✅ **Moss splats are green now** and sit on the boulder and coat without the dark rim.
+- 🔴 **Grey gnome-shaped holes on the backdrop.** Each camera has a narrow view, so the piece of
+  dome hidden behind the gnome from one camera is in no other camera's frame. The top of the dome is
+  not painted either. Needs wider or more cameras for the surroundings, or the surroundings made
+  as their own step.
+- 🔴 **Ghosting where views overlap**, clearest on the floor and the tree trunks: the dreams agree
+  in look but not pixel for pixel, and a weighted average shows both. A blend where the best view
+  wins outright should fix most of it. Untested.
+- 🔴 **The boulder still spills onto the floor**: the dream draws a bigger boulder than the
+  blockout's, so a ring of boulder is painted on the ground. This is the shape question, not a
+  paint question.
+- 🟡 A small picture-in-picture patch floats near the hat in several views: one dream painted a
+  tiny copy of the scene into a grey area and it was projected like everything else.
+- 🟡 Face, arms and mushrooms are paint on simple shapes. From the side the nose and beard are right
+  because the blockout had them; the arms are flat.
+- Still a lookup, not a bake: nothing is written to UV textures, lights do nothing (the material
+  emits the dream), and a moved object would slide under its paint.
+
+Results: `results/gnome_multicam_results.json`. A turntable clip exists (1 MB) but is not in the repository.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
@@ -794,6 +845,7 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `comfy/object_prompt_round_trip.py`, `comfy/object_mask_round_trip.py`, `comfy/permanence_round_trip.py` | plain Python, with ComfyUI | Dream the object frames: by colour, by name or ID picture, and the permanence test |
 | `comfy/motion_round_trip.py` | plain Python with numpy and Pillow, with ComfyUI | The sequence test: six ways to hold the look over 24 frames, scores, strips and clips |
 | `gnome_poke.py` | Bforartists, in a window, with ComfyUI | Blockout, dream, projection back, moss as surface-bound Gaussian splats, captures from four places |
+| `gnome_multicam_poke.py` | Bforartists, in a window, with ComfyUI | Six dream cameras, each dreamed with the paint so far; all blended on the surfaces with a visibility test; backdrop dome; moss splats; captures from 12 new places |
 | `comfy/image_to_mesh_round_trip.py`, `gnome_mesh_view.py` | plain Python with ComfyUI; Bforartists in a window | A dreamed element to a mesh, and captures of that mesh |
 | `comfy/upres_round_trip.py` | same | Enlarges one dreamed frame three ways and scores how much the picture changed |
 | `research_dream_to_3d.md` | – | Reading notes for the steps after this one: dream to textures, meshes, splats, lights, and video between key frames |

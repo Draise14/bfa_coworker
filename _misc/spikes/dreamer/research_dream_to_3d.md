@@ -243,6 +243,11 @@ Their code builds on the original Gaussian-splatting code, whose licence is comm
   interface may be a mode with wizards ("texture this", "rebuild this", "add fuzz") rather than
   one button.
 
+- **The goal of dream to 3D, stated** (2026-12-30): from **one view the artist organised**, get the
+  other views and apply 2D to 3D. For the surroundings three routes: build each detected prop and
+  project onto it; build the world as a splat; or project with depth from several angles. The second
+  gnome poke is the third route with a plain dome and shows its limits (holes, ghosting).
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

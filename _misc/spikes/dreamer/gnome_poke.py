@@ -18,6 +18,8 @@ Throwaway (not shipped).  Run in a window, with ComfyUI (FLUX.2 klein 4B) reacha
 
 Splat attributes were found by importing a small 3DGS .ply into Bforartists 5.3.1 and listing what
 arrived: ``radiance:base`` (4 floats: colour and opacity), ``scale`` (vector), ``rotation`` (quaternion).
+The colour is kept the way such files store it (shown colour = 0.5 + 0.2821 * value): a first run
+that stored plain colours came out pale grey.
 """
 
 import json
@@ -281,8 +283,8 @@ def moss_group(image, cam):
         return n.outputs["Geometry"]
 
     colour = N("FunctionNodeCombineColor")                       # colour from the dream, opacity in alpha
-    for c in ("Red", "Green", "Blue"):
-        L(rgb.outputs[c], colour.inputs[c])
+    for c in ("Red", "Green", "Blue"):                           # stored as the constant spherical-harmonic term: shown colour = 0.5 + 0.2821 * value
+        L(fmath('DIVIDE', fmath('SUBTRACT', rgb.outputs[c], 0.5), 0.28209), colour.inputs[c])
     colour.inputs["Alpha"].default_value = 0.85
     geo = dist.outputs["Points"]
     radiance_type = 'FLOAT_COLOR'
@@ -417,21 +419,14 @@ def tick():
             shots("gnome_moss_splats")
             S["phase"] = "moved"
             return 0.3
-        if ph == "moved":                                      # bend the hat: do the splats follow the mesh?
+        if ph == "moved":                                      # tilt the hat: do the splats follow the mesh?
             try:
                 hat = scene.objects["Hat"]
-                bend = hat.modifiers.new("Bend", 'SIMPLE_DEFORM')
-                bend.deform_method = 'BEND'
-                bend.deform_axis = 'X'
-                bend.angle = math.radians(38)
-                pivot = bpy.data.objects.new("HatPivot", None)       # bend around the hat's base, not the world origin
-                pivot.location = (0.0, 0.03, 2.25)
-                scene.collection.objects.link(pivot)
-                bend.origin = pivot
-                hat.modifiers.move(len(hat.modifiers) - 1, 0)     # before the moss, so the moss is made on the bent hat
+                pivot = Matrix.Translation((0.0, 0.03, 2.25))        # tilt the hat about its base, as an animator would
+                hat.matrix_world = pivot @ Matrix.Rotation(math.radians(28), 4, 'Y') @ pivot.inverted()
                 bpy.context.view_layer.update()
-                R["notes"].append("the hat was bent with a Simple Deform modifier placed before the moss modifier; "
-                                  "the projection is in world space, so the picture slides on the bent hat")
+                R["notes"].append("the hat object was tilted 28 degrees about its base. The moss is generated in the hat's own space, "
+                                  "so it should stay on the same spots; the projected picture is in world space, so it slides on the hat")
                 shots("gnome_hat_bent")
             except Exception:
                 R["errors"].append("moved: " + traceback.format_exc()[-1200:])

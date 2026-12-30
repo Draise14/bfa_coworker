@@ -130,12 +130,12 @@ def main():
     pic.save(os.path.join(args.out, "queue.jpg"), quality=90)
 
     for word in [w.strip() for w in args.splat.split(",") if w.strip()]:
-        masks = [m for w, m in kept if w == word]
+        masks = [m for w, m in kept if w in [x.strip() for x in word.split("+")]]   # "a+b": the two cut out together
         if not masks:
             R["splats"][word] = {"error": "nothing of that name in the queue"}
             continue
         union = np.logical_or.reduce(masks)
-        slug = word.replace(" ", "_")
+        slug = word.replace("+", "_and_").replace(" ", "_")
         if args.fill_holes:
             filled = fill_holes(union)
             holes = float((filled & ~union).mean())

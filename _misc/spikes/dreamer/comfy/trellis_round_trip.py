@@ -49,7 +49,18 @@ def to_api(template, info):
                 if sock is None or "widget" in sock:
                     if at < len(values):
                         inputs[name] = values[at]
+                    elif "default" in opts:                    # the template is older than the node: take the node's default
+                        inputs[name] = opts["default"]
+                        notes.append("%s %s: %s not in the template, default used" % (kind, node["id"], name))
                     at += 1
+                    if typ == "COMFY_DYNAMICCOMBO_V3":         # a choice that brings its own extra boxes
+                        chosen = next((o for o in opts.get("options", []) if o.get("key") == inputs.get(name)), None)
+                        for sec in ("required", "optional"):
+                            for sub in ((chosen or {}).get("inputs", {}).get(sec, {})):
+                                if at < len(values):
+                                    inputs[name + "." + sub] = values[at]
+                                    inputs[sub] = values[at]
+                                at += 1
                     if opts.get("control_after_generate"):
                         at += 1                                # the "fixed / randomize" box next to a seed
                 if sock is not None and sock.get("link") is not None:

@@ -26,7 +26,9 @@ The manifest lists the dream and the splats made from it (``segment_and_splat_ro
    shadows are cast and received), the **forest as a set** (a splat of the dream without gnome and
    boulder), and the **hybrid**: a generated mesh of the gnome (``"kind": "mesh"``) registered the
    same way, with moss as splats scattered where the mesh's own colour is green.
-7. Screenshots of the window for each combination, saves the .blend.
+7. Optional (``"bind"`` in the manifest): the generated splat is stuck to the blockout it replaced,
+   and the blockout is posed (hat tilted, head turned) to see the splat follow.
+8. Screenshots of the window for each combination, saves the .blend.
 """
 
 import json
@@ -439,6 +441,110 @@ def moss_on_mesh(ob):
         return "could not count: %r" % (exc,)
 
 
+def bind_to_parts(ob, parts, scene):
+    """Stick a generated splat to the blockout it replaced: every point follows the blockout part nearest to it.
+
+    Rigid per part, live (Geometry Nodes reads each part's transform), so moving or turning a blockout
+    part moves and turns its share of the splat.  No blending between parts.
+    """
+    from mathutils.bvhtree import BVHTree
+    pc = ob.data
+    n = len(pc.points)
+    P = np.empty(n * 3, dtype=np.float32)
+    pc.attributes["position"].data.foreach_get("vector", P)
+    W = world_points(ob, P.reshape(n, 3).astype(np.float64))
+    deps = bpy.context.evaluated_depsgraph_get()
+    best, part = np.full(n, 1e9), np.zeros(n, dtype=np.int32)
+    for i, nm in enumerate(parts):                                # the blockout's geometry is in world space (identity transforms)
+        tree = BVHTree.FromObject(scene.objects[nm], deps)
+        d = np.fromiter((tree.find_nearest(w)[3] for w in W.tolist()), dtype=np.float64, count=n)
+        closer = d < best
+        best[closer], part[closer] = d[closer], i
+    pc.attributes.new("dream_part", 'INT', 'POINT').data.foreach_set("value", part)
+
+    ng = bpy.data.node_groups.new("Dreamer Bind To Blockout", "GeometryNodeTree")
+    ng.interface.new_socket(name="Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
+    ng.interface.new_socket(name="Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    which = N("GeometryNodeInputNamedAttribute")
+    which.data_type = 'INT'
+    which.inputs["Name"].default_value = "dream_part"
+    which_out = next(x for x in which.outputs if x.name == "Attribute" and x.enabled)
+    pos = N("GeometryNodeInputPosition")
+    geo, turned = gin.outputs[0], True
+    for i, nm in enumerate(parts):
+        info = N("GeometryNodeObjectInfo")
+        info.transform_space = 'RELATIVE'
+        info.inputs["Object"].default_value = scene.objects[nm]
+        rest_inv = (ob.matrix_world.inverted() @ scene.objects[nm].matrix_world).inverted()
+        const = N("FunctionNodeCombineMatrix")
+        for c in range(4):
+            for r in range(4):
+                const.inputs[c * 4 + r].default_value = rest_inv[r][c]
+        mul = N("FunctionNodeMatrixMultiply")
+        L(info.outputs["Transform"], mul.inputs[0])
+        L(const.outputs[0], mul.inputs[1])
+        move = N("FunctionNodeTransformPoint")
+        L(pos.outputs[0], move.inputs[0])
+        L(mul.outputs[0], move.inputs[1])
+        same = N("FunctionNodeCompare")
+        same.data_type, same.operation = 'INT', 'EQUAL'
+        ints = [x for x in same.inputs if x.enabled and x.type == 'INT']
+        L(which_out, ints[0])
+        ints[1].default_value = i
+        setp = N("GeometryNodeSetPosition")
+        L(geo, setp.inputs["Geometry"])
+        L(same.outputs[0], setp.inputs["Selection"])
+        L(move.outputs[0], setp.inputs["Position"])
+        geo = setp.outputs["Geometry"]
+        try:                                                      # each Gaussian's own orientation turns with its part
+            sep = N("FunctionNodeSeparateTransform")
+            L(mul.outputs[0], sep.inputs[0])
+            old = N("GeometryNodeInputNamedAttribute")
+            old.data_type = 'QUATERNION'
+            old.inputs["Name"].default_value = "rotation"
+            rot = N("FunctionNodeRotateRotation")
+            rot.rotation_space = 'GLOBAL'
+            L(next(x for x in old.outputs if x.name == "Attribute" and x.enabled), rot.inputs[0])
+            L(sep.outputs["Rotation"], rot.inputs[1])
+            st = N("GeometryNodeStoreNamedAttribute")
+            st.data_type, st.domain = 'QUATERNION', 'POINT'
+            st.inputs["Name"].default_value = "rotation"
+            L(geo, st.inputs["Geometry"])
+            L(same.outputs[0], st.inputs["Selection"])
+            L(rot.outputs[0], next(x for x in st.inputs if x.name == "Value" and x.enabled))
+            geo = st.outputs["Geometry"]
+        except Exception:
+            turned = False
+    L(geo, gout.inputs[0])
+    ob.modifiers.new("Dreamer Bind", 'NODES').node_group = ng
+    return {"points_per_part": {nm: int((part == i).sum()) for i, nm in enumerate(parts)}, "gaussians_turn_with_their_part": turned,
+            "furthest_point_from_its_part_m": round(float(best.max()), 3), "median_distance_m": round(float(np.median(best)), 3)}
+
+
+def pose(what, scene):
+    """Move the blockout the way an animator would."""
+    hat = Matrix.Translation((0.0, 0.03, 2.25))
+    tilt = hat @ Matrix.Rotation(math.radians(28.0), 4, 'Y') @ hat.inverted()
+    neck = Matrix.Translation((0.0, -0.02, 1.9))
+    turn = neck @ Matrix.Rotation(math.radians(45.0), 4, 'Z') @ neck.inverted()
+    if what == "tilt_hat":
+        scene.objects["Hat"].matrix_world = tilt
+    elif what == "turn_head":
+        for nm in ("Head", "Nose", "Beard"):
+            scene.objects[nm].matrix_world = turn
+        scene.objects["Hat"].matrix_world = turn @ tilt
+    elif what == "cage":
+        for nm in S["man"]["bind"]["parts"]:
+            scene.objects[nm].hide_viewport = False
+            scene.objects[nm].display_type = 'WIRE'
+    elif what == "no_cage":
+        for nm in S["man"]["bind"]["parts"]:
+            scene.objects[nm].hide_viewport = True
+    bpy.context.view_layer.update()
+
+
 def screenshot(name):
     win = S["win"]
     with bpy.context.temp_override(window=win, screen=win.screen, area=S["area"], region=S["region"]):
@@ -564,6 +670,12 @@ def tick():
                 except Exception:
                     R["errors"].append("%s: %s" % (name, traceback.format_exc()[-1500:]))
                 save()
+            if S["man"].get("bind") and S["man"]["bind"]["item"] in S["obs"]:
+                try:
+                    R["bind"] = bind_to_parts(S["obs"][S["man"]["bind"]["item"]], S["man"]["bind"]["parts"], scene)
+                except Exception:
+                    R["errors"].append("bind: " + traceback.format_exc()[-1500:])
+                save()
             for nm in hide:                                       # only after everything is registered: rays need the blockout
                 scene.objects[nm].hide_viewport = True
             scene.objects["Backdrop"].hide_viewport = False
@@ -596,16 +708,31 @@ def tick():
                     ("ui_16_check_only_the_unseen_mesh", have(["shadow:gnome_mesh"]), True, dreamcam),  # does a mesh hidden from the camera still cast one?
                     ("ui_17_check_nothing", [], True, dreamcam),
                 ]
+            if S["man"].get("bind"):
+                b = have(["boulder", "gnome", "mushroom"])
+                S["shots"] += [
+                    ("ui_20_bound_at_rest", b, False, dreamcam),
+                    ("ui_21_hat_tilted", b, False, dreamcam, "tilt_hat"),
+                    ("ui_22_head_turned", b, False, dreamcam, "turn_head"),
+                    ("ui_23_head_turned_with_the_blockout_as_cage", b, False, dreamcam, "cage"),
+                    ("ui_24_head_turned_from_the_side", b, False, (G["ring"](-60.0), tuple(TARGET)), "no_cage"),
+                    ("ui_25_head_turned_in_the_sun", b, True, dreamcam),
+                ]
             if close:
                 S["shots"].append(("ui_10_mushroom_close", have(["boulder", "gnome", "mushroom"]), False, close))
+            if S["man"].get("only"):
+                S["shots"] = [x for x in S["shots"] if any(k in x[0] for k in S["man"]["only"])]
             S["phase"] = "shot_set"
             return 0.5
         if ph == "shot_set":
             if not S["shots"]:
                 S["phase"] = "end"
                 return 0.3
-            name, names, lights, place = S["shots"].pop(0)
+            shot = S["shots"].pop(0)
+            name, names, lights, place = shot[:4]
             show(names, lights)
+            if len(shot) > 4:
+                pose(shot[4], scene)
             if "gnome_mesh" in S["obs"]:
                 for m in S["obs"]["gnome_mesh"].modifiers:
                     m.show_viewport = "no_moss" not in name

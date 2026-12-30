@@ -170,9 +170,9 @@ background remover, for instance). We do not need a background remover: Blender 
 
 | Option | Why it is interesting for us | Licence as reported |
 |---|---|---|
-| [UltraShape](https://github.com/PKU-YuanGroup/UltraShape-1.0) | Refines an **existing** mesh using a reference image. That is "push the artist's own prop toward the dream" rather than replacing it. Custom node and a models folder are on the maintainer's machine | Apache-2.0 |
+| UltraShape (repository not looked up) | Refines an **existing** mesh using a reference image. That is "push the artist's own prop toward the dream" rather than replacing it. Custom node and a models folder are on the maintainer's machine | Apache-2.0 |
 | [TripoSG](https://github.com/VAST-AI-Research/TripoSG) | Image to mesh without texture, about 8 GB VRAM: a light shape step for small GPUs | MIT (its script's background remover is a separate matter) |
-| [Direct3D-S2](https://github.com/DreamTechAI/Direct3D-S2) | High-resolution geometry; about 10 GB VRAM at 512, 24 GB at 1024 | MIT |
+| Direct3D-S2 (repository not looked up) | High-resolution geometry; about 10 GB VRAM at 512, 24 GB at 1024 | MIT |
 | [Step1X-3D](https://github.com/stepfun-ai/Step1X-3D) | Geometry plus texture; its texture step generates consistent views guided by the mesh, then maps them to UV. 27 to 29 GB VRAM for both stages | Apache-2.0 |
 | [PartCrafter](https://github.com/wgsxm/PartCrafter) | One image to several separate part meshes, also for multi-object scenes, without a segmentation step | MIT |
 | [MV-Adapter](https://github.com/huanngzh/MV-Adapter) | An adapter that makes an image model produce several consistent views, guided by camera and geometry; the views are projected back to the UV map. The "several dreamed views as texture" idea as a ready component | Not confirmed in this pass |

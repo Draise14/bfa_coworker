@@ -291,6 +291,16 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   way to turn what was 2D into editable, immersive 3D there, since none of those has a surface to
   texture.
 
+- **A build queue, and "dreamed" against "dreamed on"** (maintainer, 2026-12-30). The tool lists
+  what it can detect in the dreamed picture; the artist points and clicks to queue items; each
+  queued item is built as a model or as a splat; the rest becomes a 360° scene splat or a model.
+  The decider for what gets built: tell apart what the dream **painted onto** existing geometry
+  (dreamed on: the hat, the beard) from what the dream **added** (dreamed: mushrooms, arms, trees).
+  Dreamed-on things already have a mesh and mostly need paint; dreamed things have nothing behind
+  them and are the candidates for a new model or a splat. We can compute this split: Blender's
+  object-ID picture says where existing objects are, so anything the dream shows outside or beyond
+  them (outline and depth disagreement) is new.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

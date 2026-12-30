@@ -468,6 +468,7 @@ def show(names, lights):
     S["space"].shading.type = 'RENDERED' if lights else 'MATERIAL'   # material preview draws no cast shadows from the sun here; rendered mode does
     S["space"].shading.use_scene_lights = lights
     S["sun"].hide_viewport = not lights
+    scene.objects["Backdrop"].hide_viewport = lights              # the sky dome is a closed shell: in rendered mode it shades everything from the sun
     for ob in bpy.context.selected_objects:
         ob.select_set(False)
     bpy.context.view_layer.update()

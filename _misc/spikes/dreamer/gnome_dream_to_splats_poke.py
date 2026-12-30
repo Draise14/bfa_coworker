@@ -463,12 +463,12 @@ def show(names, lights):
     """Only these made objects are visible; the grey floor only when no forest set covers it."""
     scene = S["win"].scene
     for key, ob in S["obs"].items():
-        ob.hide_viewport = key not in names
+        ob.hide_viewport = key not in names and "shadow:" + key not in names
+        ob.visible_camera = "shadow:" + key not in names          # "shadow:name": not seen, but still in the sun's way
     scene.objects["Floor"].hide_viewport = any(n.endswith("forest") for n in names)
     S["space"].shading.type = 'RENDERED' if lights else 'MATERIAL'   # material preview draws no cast shadows from the sun here; rendered mode does
     S["space"].shading.use_scene_lights = lights
     S["sun"].hide_viewport = not lights
-    scene.objects["Backdrop"].hide_viewport = lights              # the sky dome is a closed shell: in rendered mode it shades everything from the sun
     for ob in bpy.context.selected_objects:
         ob.select_set(False)
     bpy.context.view_layer.update()
@@ -498,6 +498,7 @@ def tick():
             area = next(a for a in win.screen.areas if a.type == 'VIEW_3D')
             S.update(win=win, area=area, region=next(r for r in area.regions if r.type == 'WINDOW'), space=area.spaces.active)
             G["build"](win.scene)
+            win.scene.objects["Backdrop"].visible_shadow = False   # the sky dome is a closed shell: it must not stand in the sun's way
             S["man"] = json.load(open(MANIFEST, encoding="utf-8"))
             S["space"].shading.type = 'MATERIAL'
             S["space"].overlay.show_overlays = True
@@ -545,6 +546,14 @@ def tick():
                     S["obs"][name], S["pts"][name] = ob, (ob, P)
                     if item.get("rest_on"):
                         rec["moved_up_to_rest_on_" + item["rest_on"]] = rest(ob, P, item["rest_on"], name)
+                    if item.get("match_to") in S["pts"]:          # same place and height as its partner (a splat of the same thing)
+                        A, B2 = world_points(*S["pts"][item["match_to"]]), world_points(ob, P)
+                        pa, pb = np.percentile(A, [1, 99], axis=0), np.percentile(B2, [1, 99], axis=0)
+                        f = float((pa[1, 2] - pa[0, 2]) / max(pb[1, 2] - pb[0, 2], 1e-6))
+                        cb = Vector(((pb[0] + pb[1]) / 2.0).tolist())
+                        ca = Vector(((pa[0] + pa[1]) / 2.0).tolist())
+                        ob.matrix_world = Matrix.Translation(ca) @ Matrix.Scale(f, 4) @ Matrix.Translation(-cb) @ ob.matrix_world
+                        rec["matched_to_" + item["match_to"]] = {"size_factor": round(f, 3), "moved": [round(x, 3) for x in (ca - cb)]}
                     if item.get("kind") == "mesh":
                         if item.get("moss"):
                             rec["moss_splats"] = moss_on_mesh(ob)
@@ -558,7 +567,7 @@ def tick():
             for nm in hide:                                       # only after everything is registered: rays need the blockout
                 scene.objects[nm].hide_viewport = True
             scene.objects["Backdrop"].hide_viewport = False
-            have = lambda names: [n for n in names if n in S["obs"]]
+            have = lambda names: [n for n in names if n.split(":")[-1] in S["obs"]]
             dreamcam = None
             mush = S["pts"].get("mushroom")
             close = None
@@ -576,6 +585,14 @@ def tick():
                 ("ui_8_hybrid_no_set_turned_75", have(["lit_boulder", "gnome_mesh", "lit_mushroom"]), True, (G["ring"](75.0), tuple(TARGET))),
                 ("ui_9_splats_high", have(["forest", "boulder", "gnome", "mushroom"]), False, (G["ring"](20.0, radius=4.2, z=6.2), tuple(TARGET))),
             ]
+            tandem = have(["gnome", "shadow:gnome_mesh", "lit_boulder", "lit_mushroom"])
+            if "gnome_mesh" in S["obs"]:
+                S["shots"] += [
+                    ("ui_11_tandem_splat_seen_mesh_casts_shadow", tandem, True, dreamcam),
+                    ("ui_12_tandem_turned_75", tandem, True, (G["ring"](75.0), tuple(TARGET))),
+                    ("ui_13_tandem_both_seen", have(["gnome", "gnome_mesh", "lit_boulder", "lit_mushroom"]), True, dreamcam),
+                    ("ui_14_splat_alone_for_comparison", have(["gnome", "lit_boulder", "lit_mushroom"]), True, dreamcam),
+                ]
             if close:
                 S["shots"].append(("ui_10_mushroom_close", have(["boulder", "gnome", "mushroom"]), False, close))
             S["phase"] = "shot_set"

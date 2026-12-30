@@ -1141,3 +1141,39 @@ One run each. Files: `results/dream_to_splats_interface_sheet.jpg` (blockout, dr
 camera, then turned 75°, from behind and from above), the four single screenshots `results/dream_to_splats_ui_*.jpg`,
 `results/clean_plate.jpg`, `results/clean_plate_boulder_splat_sheet.jpg`, `results/dream_to_splats_results.json`,
 `results/clean_plate_results.json`.
+
+## Second round in the interface: a forest set, lit points, things at rest, and the hybrid
+
+🌲 **Overview.** The same loop, with the four things the maintainer asked for after the first pass: the forest as
+a set around the props, splats that take light instead of glowing, props that rest on what is under them, cut-outs
+without holes, and the hybrid (a generated mesh for the gnome with moss as splats on it). Three of them work as a
+first version; cast shadows could not be shown.
+
+| Asked for | What was done | Verdict |
+|---|---|---|
+| The forest as a set | klein removed gnome and boulder (6.0 s); the empty clearing became one scene splat (16.7 s, 262,144 points); fitted to the whole frame | ⚠️ reads well through the dream camera; from the side it is a curved stage flat about 6 m wide, not a world |
+| No holes or black spots | boulder and mushroom masks cut out together from the clean plate, enclosed gaps filled | ✅ boulder is whole, mushrooms on it; ⚠️ still only one of several mushrooms is found by the word |
+| Props placed properly | each thing is lowered or lifted onto the floor or onto the thing under it | ⚠️ gnome and mushroom now sit on the boulder; position along the view is still a guess from the blockout |
+| Diffuse instead of emission | a copy of each splat as plain points with a diffuse material that reads the splat's colour, under a sun | ⚠️ they take light and shade themselves; **no cast shadow is visible on the floor**, also not from the mesh, so the sun or shadow setup of this viewport is the suspect, not the points; on a large soft thing (the forest) the points look like pebbles |
+| Hybrid | TRELLIS.2 mesh from the gnome's cut-out alone (228 s, 355k vertices, vertex colours), registered like a splat, 32,043 moss splats scattered where the mesh's own colour is green | ✅ a solid, lit gnome with soft moss on top; ⚠️ moss is too bushy, and the mesh sits larger and turned differently from the splat gnome (outline overlap 0.69 against 0.81) |
+
+**Notes that matter for later.**
+
+- A first try at the hybrid used the earlier TRELLIS mesh, which was made from the whole dream: it contains its
+  own boulder, so "the gnome" arrived as a small gnome-on-a-rock. A mesh has to be generated from the cut-out of
+  the one thing, on a plain background.
+- Points that the splat drew as nearly transparent become solid dark balls as lit points. Dropping those below half
+  opacity removed most; some dark cubes remain around the boulder's rim.
+- Lit points are a stand-in. What is wanted is the splat itself shaded as a diffuse surface, which is a renderer
+  matter, not something a script can add.
+- The mushroom is there (see the close-up) but is 5 % of the gnome's size in the picture.
+- Registration numbers: gnome 0.81 / 220°, boulder 0.67 / 285°, mushroom 0.78 / 275°, forest 0.36 / 280° (overlap is
+  not meaningful for a whole frame), mesh 0.69 / 310°.
+
+**Details.** Same scripts as the first round; the manifest gained `whole_picture`, `picture`, `rest_on`,
+`"kind": "mesh"` and `moss`, and `--splat "a+b"` cuts two queued things out together. One run each. Files:
+`results/dream_to_scene_interface_sheet.jpg` (nine window shots: blockout, dream, splats in the set, from above,
+lit points, lit points in the set, hybrid, hybrid turned without the set, mushroom close-up), five single shots
+`results/dream_to_scene_ui_*.jpg`, `results/forest_plate.jpg`, `results/boulder_with_mushrooms_splat_sheet.jpg`,
+`results/dream_to_scene_results.json`, `results/trellis_gnome_only_results.json`, `results/forest_*_results.json`,
+`results/boulder_with_mushrooms_results.json`.

@@ -1,0 +1,10 @@
+{
+ "prompt": "Remove the gnome statue and the boulder he sits on, with its mushrooms from this picture. Keep everything else exactly the same: the same forest clearing in the same place and at the same size, the same trees, ground, leaves, light and painting style. Where the gnome statue and the boulder he sits on, with its mushrooms was, show what is behind and under it: the empty forest floor with fallen leaves and short grass, and the misty forest behind.",
+ "size": [
+  1024,
+  1024
+ ],
+ "steps": 4,
+ "seed": 11,
+ "seconds_including_model_load": 6.0
+}

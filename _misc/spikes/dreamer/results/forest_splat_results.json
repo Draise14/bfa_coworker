@@ -1,0 +1,19 @@
+{
+ "name": "forest",
+ "mode": "scene",
+ "gaussians": 262144,
+ "ply": "forest_splat.ply",
+ "renders": [
+  "forest_input_00.png",
+  "forest_render_01.png",
+  "forest_render_02.png",
+  "forest_render_03.png",
+  "forest_render_04.png",
+  "forest_render_05.png",
+  "forest_render_06.png",
+  "forest_render_07.png",
+  "forest_render_08.png"
+ ],
+ "seconds_including_model_load": 16.7,
+ "ply_bytes": 17826208
+}

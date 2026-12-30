@@ -1253,3 +1253,26 @@ it in the scene and light the props with it. The fit is weak and the result look
 
 Files: `comfy/sun_from_dream.py`, `results/sun_from_dream_check.jpg` (the dream; the props under the fitted sun;
 below: dream, normals, fitted shading, what the fit leaves over), `results/sun_from_dream_results.json`. One run.
+
+### Soft falloff between the blockout parts (the maintainer's idea)
+
+🎚️ **Overview.** The tears are gone. Instead of each point going with one blockout part, a point near a seam now
+follows several parts, each by a weight that fades with distance, like weight painting on vertex groups. The head
+turn and hat tilt now bend the splat instead of cutting it.
+
+| Binding | Points that follow more than one part | Head turned 45° |
+|---|---|---|
+| rigid | 0 | ❌ white gaps around eye and cheek, face split |
+| falloff 8 cm | 55 % | ✅ no gaps; face turns as one; some smear at the ear and under the hat brim |
+| falloff 20 cm | 85 % | ✅ smoothest; but the pose is damped: the hat tilts less than the blockout's hat does |
+
+- **How.** Weight of a part = e^(−(its distance − the nearest part's distance) / falloff), small weights dropped,
+  the rest normalised. The position is the weighted sum of where each part would carry the point. Each Gaussian's
+  own orientation still turns with its nearest part only.
+- **The trade.** Wider falloff hides seams and washes out the pose; narrower keeps the pose and shows seams. This
+  is the same trade as painting weights by hand, and it wants the same tool: weights the artist can see and paint.
+- **Not done.** Weights are from distance to overlapping grey boxes, not painted and not from an armature;
+  orientations are not blended; stretching smears the paint because nothing fills in.
+
+Files: `results/splat_bound_soft_falloff.jpg` (rows: rigid, 8 cm, 20 cm; columns: hat tilted, head turned, head
+turned from the side), `results/splat_bound_soft_08_ui_head_turned.jpg`, `results/splat_bound_soft_*_results.json`. One run each.

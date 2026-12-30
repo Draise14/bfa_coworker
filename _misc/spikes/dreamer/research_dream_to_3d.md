@@ -301,6 +301,15 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   object-ID picture says where existing objects are, so anything the dream shows outside or beyond
   them (outline and depth disagreement) is new.
 
+- **Lamps from a dream, and relighting (2026-12-30).** A dream has its light painted in. To relight what is built
+  from it, two things are needed: the paint without its light (delight, so colour becomes albedo), and the light as
+  real lamps in the scene (direction, colour, softness guessed from the dream). Splats could then carry small
+  light-and-shadow detail as texture while the scene's lamps do the large light. Clues already on the PC: a normal
+  map of the dream (MoGe) plus the dream's brightness is enough to fit one sun direction per picture; a delight
+  model for single objects is already downloaded (Hunyuan3D delight 2.0, unread licence); the blockout's own lamps
+  are a second source, because they shaped the dream. First poke: fit a sun from the dream's normals and
+  brightness, put it in the scene, and compare the lit props against the dream.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

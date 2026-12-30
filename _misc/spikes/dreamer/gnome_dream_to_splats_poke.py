@@ -611,6 +611,8 @@ def tick():
             sun = bpy.data.objects.new("DreamSun", bpy.data.lights.new("DreamSun", 'SUN'))
             sun.data.energy, sun.data.angle = 4.0, math.radians(3.0)
             G["look_at"](sun, (-5.0, -5.0, 8.0), Vector((0.0, 0.0, 0.5)))
+            if S["man"].get("sun_towards"):                         # a sun guessed from the dream (sun_from_dream.py)
+                G["look_at"](sun, tuple(TARGET + Vector(S["man"]["sun_towards"]) * 10.0), TARGET)
             win.scene.collection.objects.link(sun)
             sun.hide_viewport = True
             S["sun"] = sun

@@ -465,6 +465,7 @@ def show(names, lights):
     for key, ob in S["obs"].items():
         ob.hide_viewport = key not in names
     scene.objects["Floor"].hide_viewport = any(n.endswith("forest") for n in names)
+    S["space"].shading.type = 'RENDERED' if lights else 'MATERIAL'   # material preview draws no cast shadows from the sun here; rendered mode does
     S["space"].shading.use_scene_lights = lights
     S["sun"].hide_viewport = not lights
     for ob in bpy.context.selected_objects:
@@ -595,7 +596,7 @@ def tick():
                 through(view)
             S["shot"] = name
             S["phase"] = "shot_take"
-            return 1.5
+            return 4.0 if lights else 1.5
         if ph == "shot_take":
             screenshot(S["shot"])
             S["phase"] = "shot_set"

@@ -215,6 +215,24 @@ Their code builds on the original Gaussian-splatting code, whose licence is comm
   an AI render of the view or picture-to-3D.
 - What neither does: run locally, work on an existing Blender scene, or keep per-object prompts.
 
+## 🧺 Third pass, 2026-12-30: links from the maintainer (each project's own page, workflow shape only)
+
+| Project | What it is | Why it matters here | Licence as reported |
+|---|---|---|---|
+| [image-blaster](https://github.com/neilsonnn/image-blaster) | "Image to world" as a set of assistant skills: one image is cleaned into plates and per-object reference pictures, a world model makes the static surroundings as a splat (`.spz`), each moving object becomes a mesh, and sounds are generated. Uses cloud services for every model step | **The split is the idea**: surroundings as one splat, props as separate meshes, decided up front from one picture. It is also built as skills for an assistant, which is how Coworker could drive a chain like this | Code MIT; the services it calls have their own terms |
+| [Atlas](https://worldlabs.ai/atlas) (World Labs) | A world model with tools around it: reconstruct a scene from pictures and move a camera through it, grey-box a scene to guide its structure, splats to mesh, relight splats | Their "grey-box to guide the world" is our blockout step; "splats to mesh" and "relight" are the two things our splat layer lacks | Service, terms not read |
+| Omnia Splat Builder ([article](https://radiancefields.com/daniel-skaale-shows-omnia-splat-builder-turning-one-still-into-a-360-degree-gaussian-splat)) | One still: prepare the picture, have a video model orbit the subject, reconstruct a splat from those frames. Reported 61 views to about a million Gaussians on under 4 GB of VRAM. Not released | A third way to get the other views: **a video model's orbit** instead of dreaming view by view. We could give such a model our real camera path and depth as guide | Not released |
+| [SplatDrop](https://splatdrop.com/) | One photo to a splat `.ply` in about 15 s, in the cloud, using TripoSplat | Shows TripoSplat as a product; same model is MIT and has core nodes in ComfyUI | Service |
+| [Splatware](https://splatware.com/) | Web tools for splats: reconstruct from photos or video, edit, convert, animate cameras, host | The editing and conversion tools a splat workflow ends up needing | Service |
+| [splat-to-model](https://github.com/hinderling/splat-to-model) | A workflow that turns a room capture into a splat, then has agents **rebuild it as clean Blender geometry** zone by zone, checked against the capture, with collision and lighting audits. Needs Blender 5.3+ | The reverse of our splat layer: use the splat as the reference and model real geometry against it. Its audit idea (compare the build with the source views) fits our "does it need it" check | No licence stated on the page |
+| [BvhMesh](https://github.com/sig-pku/BvhMesh) | Generates meshes face by face with clean, artist-like topology from an image or a point cloud, about 15 s each | Every generator tried here returns a dense blob (600 000 faces). Clean topology is what makes a generated prop usable and riggable | Code MIT; weights not stated |
+| [PixRenderer](https://github.com/Enderfga/PixRenderer) | A video model that turns a structure video (grey boxes, depth, lines, semantic maps) into finished video while it streams; built on Wan 2.2 5B; needs 24 GB | This is workflow 3 with the 3D scene as director: our viewport capture **is** its input. The nearest open model found to "3D animation directs the video" | Code and weights Apache-2.0 |
+
+What this adds to the picture: three ways to get "the other views" from one organised view now sit
+side by side. (1) Dream them one by one with the paint so far as reference (tested, second gnome
+poke). (2) Let a video model orbit and reconstruct a splat (Omnia, untested). (3) Ask a world model
+for the surroundings and keep props separate (image-blaster, Atlas; cloud only as found).
+
 ## 💡 Ideas from the maintainer, 2026-12-29 (not tested)
 
 - **A render lifted to a splat fitted to the camera.** We know depth and camera exactly, so a

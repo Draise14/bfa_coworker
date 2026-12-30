@@ -792,7 +792,7 @@ had none; its cell repeats camera 1's).*
 
 - ✅ **The six dreams are one gnome.** Same hat, beard, coat, boots and boulder all the way round,
   including a believable back, and one forest. The "paint so far" reference did that; nothing was
-  tuned. 27 s of model time for the six.
+  tuned. 26 s of model time for the six.
 - ✅ **The scene holds from places no dream camera stood**: gnome, boulder, floor and a forest
   around it, from seven primitives and a dome. The visibility test works: paint no longer goes
   through the gnome onto what is behind it.

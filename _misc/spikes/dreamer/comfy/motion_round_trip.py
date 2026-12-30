@@ -16,6 +16,8 @@ Ways to make the sequence, all with one seed and the same per-object prompts:
 * ``carry``   the previous dreamed frame goes in as a second reference, as it is
 * ``anchor``  the previous dreamed frame is first carried into this view (traced, with grey where
               nothing is known), then goes in as the second reference
+* ``first``   like ``anchor``, but always the first dreamed frame carried straight into this view
+              (one hop, so mistakes cannot pile up; less of the view is covered as the move goes on)
 * ``keys``    only every Nth frame is dreamed (taken from ``fresh``); the frames between are the
               two neighbouring key frames carried into place and cross-faded.  No model runs for them
 * ``live``    (needs ``--live-port``) the StreamDiffusion worker with depth and edge guidance
@@ -198,7 +200,7 @@ def sheet_and_clip(out_dir, move, rows, frames_n, w, h):
     """Contact strip (every 4th frame) and a side-by-side GIF."""
     pw = 300
     ph = int(round(pw * h / w))
-    picks = list(range(0, frames_n, 4)) + [frames_n - 1]
+    picks = list(range(0, frames_n, 4)) + [frames_n - 2, frames_n - 1]   # the last-but-one is not a key frame
     strip = Image.new("RGB", (pw * len(picks), (ph + 2) * len(rows)), (255, 255, 255))
     for r, (label, images) in enumerate(rows):
         for c, k in enumerate(picks):
@@ -242,7 +244,7 @@ def main():
     if os.path.exists(old):                 # a later run (for example only ``live``) adds to the earlier results
         R = json.load(open(old, encoding="utf-8"))
     client = None
-    if any(v in variants for v in ("fresh", "carry", "anchor", "keys")):
+    if any(v in variants for v in ("fresh", "carry", "anchor", "first", "keys")):
         from comfy_client import ComfyClient
         from round_trip_real import timed_job
         from object_mask_round_trip import build
@@ -294,7 +296,7 @@ def main():
             save()
             print(move, name, M["scores"][name], flush=True)
 
-        for name in ("fresh", "carry", "anchor", "keys"):          # made by an earlier run: show them, do not redo them
+        for name in ("fresh", "carry", "anchor", "first", "keys"):          # made by an earlier run: show them, do not redo them
             stack = os.path.join(args.out, "%s_%s.npy" % (move, name))
             if name not in variants and os.path.exists(stack):
                 results[name] = list(np.load(stack))
@@ -332,6 +334,22 @@ def main():
                 ms.append(t)
             keep("anchor", imgs, ms)
             M["anchor_share_not_traced"] = round(float(np.mean(holes)), 3)
+        if "first" in variants:
+            prompt = second_prompt(objs, "Image 2 is the finished render of this exact view; flat mid-grey patches in it are places not painted yet.")
+            imgs, ms, holes = [results["fresh"][0] if "fresh" in results else dream(frames[0], fresh_prompt(objs))[0]], [], []
+            for k in range(1, len(frames)):
+                warped, ok = carry(imgs[0], frames[0], frames[k])          # always from frame 0: one hop, nothing piles up
+                second = np.where(ok[..., None], warped, 128).astype(np.uint8)
+                sky = frames[k].region == NAMES.index("background")
+                second[sky] = imgs[0][sky]
+                holes.append(1.0 - float(ok.mean()))
+                if k == len(frames) - 1:
+                    save_rgb(second, os.path.join(args.out, "%s_first_second_reference_%02d.jpg" % (move, k)))
+                im, t = dream(frames[k], prompt, second)
+                imgs.append(im)
+                ms.append(t)
+            keep("first", imgs, ms)
+            M["first_share_not_traced_last_frame"] = round(holes[-1], 3)
         if "keys" in variants:
             n, src = args.key_every, results["fresh"]
             key_ids = sorted(set(list(range(0, len(frames), n)) + [len(frames) - 1]))

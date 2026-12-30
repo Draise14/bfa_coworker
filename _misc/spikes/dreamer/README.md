@@ -1061,3 +1061,36 @@ running; the spike started the server itself on a spare port and stopped it afte
    TAESD, SDXL Lightning, the SDXL depth ControlNet, FLUX.2 klein 4B and its text encoder and VAE
    (klein is reported as Apache-2.0 by its maker).
 7. Websocket return path for ComfyUI; reproduce or rule out the quit crash on a release build.
+
+## A queue of things, and a splat for each one
+
+🧩 **Overview.** The dream is split into named things by a segmenter (SAM 3.1, asked with plain words), the
+things are listed as a numbered queue on the picture, and each queued thing is cut out and turned into its own
+Gaussian splat (TripoSplat). This is the first poke of the "point at what you want made real" idea. It works for
+things that are whole in the picture and fails in a clear way for things that are partly hidden.
+
+**What happened, and why it matters.**
+
+| Thing | Found by the word | Splat | Verdict |
+|---|---|---|---|
+| gnome | ✅ one clean mask | 15.6 s | ✅ reads from all eight sides, back is invented but plausible |
+| mushroom (50 px wide in the dream) | ✅ one of about six | 14.3 s | ✅ a whole mushroom from a tiny crop; soft, as expected |
+| rock | ⚠️ only the bare stone, the moss was left out | 13.9 s | ❌ became a hollow ring |
+| mossy boulder | ✅ stone and moss together | 14.9 s | ⚠️ whole, but the place where the gnome sits is a dark hole |
+| tree (cut by the picture edge) | ✅ the left one only | 14.6 s | ❌ a flat slab, the missing half is not invented |
+
+- The word decides the mask: "rock" and "mossy boulder" gave two different things. A queue needs either good
+  words or a click on the picture.
+- Finding everything takes about 4 s for four to six words, model load included. Each splat takes about 15 s.
+- What is hidden stays missing. The boulder has a gnome-shaped notch, and the splat keeps it as black blobs.
+  The step that is missing is a clean plate: dream the thing again without what stands in front of it, then splat.
+- Only one tree, one mushroom, one leaf and one grass tuft were found at threshold 0.5. Repeated small things
+  need a lower threshold or a count.
+
+**Details.** `comfy/segment_and_splat_round_trip.py`; dream 1024×1024 from the six-camera poke (view 0);
+SAM3_Detect threshold 0.5, 2 refine passes; cut-out on a transparent square with 25 % margin; TripoSplat 131,072
+Gaussians, 20 steps, 8.9 MB per .ply; `--fill-holes` closes enclosed gaps (none were enclosed here, 0 % filled).
+One run each, on a busy RTX 4090. The tints in the queue pictures are the overlay, not the dream's colours.
+Files: `results/seg_queue_1.jpg`, `results/seg_queue_2.jpg`, `results/seg_splats_sheet_1.jpg`,
+`results/seg_splats_sheet_2.jpg`, `results/segment_and_splat_results_1.json`, `results/segment_and_splat_results_2.json`.
+The SAM 3.1 licence is unread.

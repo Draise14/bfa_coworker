@@ -1,0 +1,89 @@
+{
+ "detect_seconds_including_model_load": 4.1,
+ "threshold": 0.5,
+ "found_before_tidying": 4,
+ "queue": [
+  {
+   "n": 1,
+   "thing": "tree",
+   "share_of_picture": 0.1031,
+   "box": [
+    0,
+    0,
+    325,
+    730
+   ]
+  },
+  {
+   "n": 2,
+   "thing": "gnome",
+   "share_of_picture": 0.1016,
+   "box": [
+    354,
+    121,
+    658,
+    699
+   ]
+  },
+  {
+   "n": 3,
+   "thing": "rock",
+   "share_of_picture": 0.0554,
+   "box": [
+    248,
+    696,
+    794,
+    914
+   ]
+  },
+  {
+   "n": 4,
+   "thing": "mushroom",
+   "share_of_picture": 0.0018,
+   "box": [
+    627,
+    618,
+    677,
+    673
+   ]
+  }
+ ],
+ "splats": {
+  "gnome": {
+   "pieces": 1,
+   "box_in_dream": [
+    354,
+    121,
+    659,
+    700
+   ],
+   "gaussians": 131072,
+   "seconds": 15.6,
+   "ply_bytes": 8913312
+  },
+  "mushroom": {
+   "pieces": 1,
+   "box_in_dream": [
+    627,
+    618,
+    678,
+    674
+   ],
+   "gaussians": 131072,
+   "seconds": 14.3,
+   "ply_bytes": 8913312
+  },
+  "rock": {
+   "pieces": 1,
+   "box_in_dream": [
+    248,
+    696,
+    795,
+    915
+   ],
+   "gaussians": 131072,
+   "seconds": 13.9,
+   "ply_bytes": 8913312
+  }
+ }
+}

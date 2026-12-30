@@ -394,7 +394,7 @@ def moss_on_mesh(ob):
     dist = N("GeometryNodeDistributePointsOnFaces")
     dist.distribute_method = 'RANDOM'
     L(gin.outputs[0], dist.inputs["Mesh"])
-    L(fmath('MULTIPLY', green, 4000.0 / (k * k)), dist.inputs["Density"])
+    L(fmath('MULTIPLY', green, 7000.0 / (k * k)), dist.inputs["Density"])
     out = N("FunctionNodeCombineColor")
     for c in ("Red", "Green", "Blue"):                               # mesh colour is linear; splats keep display values as 0.5 + 0.2821 * v
         L(fmath('DIVIDE', fmath('SUBTRACT', fmath('POWER', rgb.outputs[c], 1.0 / 2.2), 0.5), 0.28209), out.inputs[c])
@@ -411,13 +411,13 @@ def moss_on_mesh(ob):
     val = next(x for x in rnd.outputs if x.enabled)
     size = N("ShaderNodeVectorMath")
     size.operation = 'SCALE'
-    size.inputs[0].default_value = Vector((0.008, 0.008, 0.016)) * k
+    size.inputs[0].default_value = Vector((0.012, 0.012, 0.024)) * k
     L(val, size.inputs["Scale"])
     geo = store(geo, "scale", 'FLOAT_VECTOR', size.outputs["Vector"])
     lift = N("ShaderNodeVectorMath")
     lift.operation = 'SCALE'
     L(dist.outputs["Normal"], lift.inputs[0])
-    L(fmath('MULTIPLY', val, 0.008 * k), lift.inputs["Scale"])
+    L(fmath('MULTIPLY', val, 0.012 * k), lift.inputs["Scale"])
     setp = N("GeometryNodeSetPosition")
     L(geo, setp.inputs["Geometry"])
     L(lift.outputs["Vector"], setp.inputs["Offset"])

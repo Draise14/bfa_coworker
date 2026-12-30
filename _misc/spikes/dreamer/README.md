@@ -516,6 +516,48 @@ shows it in an Image Editor (`results/still_window_with_image_editor.jpg`).
 
 Results: `results/still_results.json`.
 
+### Permanence of a still under small changes
+
+![Rows: one prompt changed, the monkey moved, the camera turned. "fresh" and "carry" columns](results/permanence_sheet.jpg)
+
+*Row 1: the base still, the same with only the seed changed, then the ball's prompt changed to
+brushed gold, rendered fresh and with the last render carried along. Row 2: the monkey moved.
+Row 3: the camera turned 7°.*
+
+`comfy/permanence_round_trip.py`, klein 4B, 4 steps, 768 × 496, the coloured frames of the object
+poke. Each change is rendered `fresh` (new capture, same seed) and `carry` (new capture plus the
+previous render as a second reference, told to keep its look). Score: mean difference to the
+previous render per object region, 0 to 255, over pixels that show the same thing in both.
+
+| Change | Way | Monkey | Ball | Block | Floor |
+|---|---|---|---|---|---|
+| Seed only (nothing else) | – | 17.2 | 65.2 | 39.7 | 6.5 |
+| Ball's prompt → gold | fresh | 5.9 | 27.7 (meant to change) | 13.6 | 4.9 |
+| Ball's prompt → gold | carry | 3.4 | 16.0 (meant to change) | 13.7 | 1.9 |
+| Monkey moved | fresh | 10.1 | 7.7 | 4.3 | 2.3 |
+| Monkey moved | carry | 4.0 | 5.8 | 4.4 | 1.4 |
+
+- **The seed matters most.** With only the seed changed the picture is a different picture
+  (ball 65, block 40; the monkey even changes pose). Keeping the seed is the first rule of
+  permanence, and it is free.
+- **With the seed kept, a small change stays fairly local.** Moving the monkey left the ball,
+  block and floor close to the previous render (8, 4, 2). Changing the ball's prompt moved the
+  untouched block by 14, though: its green shifts.
+- **Carrying the last render is not a fix as tried here: it wins the score by ignoring the
+  change.** In the sheet, `move_carry` shows the monkey where it was before, and `camera_carry`
+  is the old camera angle. The model copied picture 2 and dropped the new layout from picture 1.
+  Its low scores in those rows are therefore meaningless, and the camera rows are left out of the
+  table for the same reason (and because pixels do not line up after a camera turn).
+- **Carrying did work where the layout was unchanged**: for the prompt change it kept monkey,
+  floor and background closer (3.4, 1.9 against 5.9, 4.9) while the ball turned gold, less
+  strongly than fresh.
+- So for stills: fixed seed by default, and "keep the last render" only for look changes, not
+  for moves. A way to carry the look across a move without overriding the layout (other wording,
+  reference order, a mask from the object IDs) is open.
+- One base picture, one seed, one wording per case.
+
+Results: `results/permanence_results.json` (all scores including the camera rows, timings, prompts).
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Worth trying next: StreamDiffusion with TensorRT and an

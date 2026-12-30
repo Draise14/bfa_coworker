@@ -592,6 +592,9 @@ def tick():
                     ("ui_12_tandem_turned_75", tandem, True, (G["ring"](75.0), tuple(TARGET))),
                     ("ui_13_tandem_both_seen", have(["gnome", "gnome_mesh", "lit_boulder", "lit_mushroom"]), True, dreamcam),
                     ("ui_14_splat_alone_for_comparison", have(["gnome", "lit_boulder", "lit_mushroom"]), True, dreamcam),
+                    ("ui_15_check_only_the_splat", have(["gnome"]), True, dreamcam),                 # does a splat cast a shadow by itself?
+                    ("ui_16_check_only_the_unseen_mesh", have(["shadow:gnome_mesh"]), True, dreamcam),  # does a mesh hidden from the camera still cast one?
+                    ("ui_17_check_nothing", [], True, dreamcam),
                 ]
             if close:
                 S["shots"].append(("ui_10_mushroom_close", have(["boulder", "gnome", "mushroom"]), False, close))

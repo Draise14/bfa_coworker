@@ -1,0 +1,86 @@
+{
+ "size": 1024,
+ "errors": [],
+ "notes": [
+  "the hat object was tilted 28 degrees about its base. The moss is generated in the hat's own space, so it should stay on the same spots; the projected picture is in world space, so it slides on the hat"
+ ],
+ "views": [
+  "gnome_projected_dream_camera.png",
+  "gnome_projected_left_40.png",
+  "gnome_projected_right_45.png",
+  "gnome_projected_high_close.png",
+  "gnome_moss_splats_dream_camera.png",
+  "gnome_moss_splats_left_40.png",
+  "gnome_moss_splats_right_45.png",
+  "gnome_moss_splats_high_close.png",
+  "gnome_hat_tilted_dream_camera.png",
+  "gnome_hat_tilted_left_40.png",
+  "gnome_hat_tilted_right_45.png",
+  "gnome_hat_tilted_high_close.png"
+ ],
+ "prompt": "Redraw this picture as a stylised cartoon 3D illustration, hand-painted look, chunky shapes, soft green forest light. It is a garden gnome statue carved from weathered grey stone, sitting on a boulder in a forest, overgrown with moss. The red object is his tall pointed hat, carved stone almost hidden under thick green moss. The orange object is his round carved stone face, weathered grey stone with lichen. The pink object is his big round stone nose, smooth worn grey stone. The yellow object is his long carved stone beard with tufts of moss. The blue object is his stout carved stone body, grey stone with patches of moss. The purple object is his chunky carved stone boots. The teal object is a boulder he sits on, covered in moss with tiny mushrooms. The grey ground is forest floor with short grass and fallen leaves. Do not keep the flat key colours. Keep every object's position, size and shape exactly.",
+ "dream_ms_including_model_load": 6530.8,
+ "splats": {
+  "Hat": {
+   "points": 1361,
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radius": "FLOAT",
+    "id": "INT",
+    "radiance:base": "FLOAT_COLOR",
+    "rotation": "QUATERNION",
+    "scale": "FLOAT_VECTOR"
+   }
+  },
+  "Beard": {
+   "points": 1812,
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radius": "FLOAT",
+    "id": "INT",
+    "radiance:base": "FLOAT_COLOR",
+    "rotation": "QUATERNION",
+    "scale": "FLOAT_VECTOR"
+   }
+  },
+  "Body": {
+   "points": 1295,
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radius": "FLOAT",
+    "id": "INT",
+    "radiance:base": "FLOAT_COLOR",
+    "rotation": "QUATERNION",
+    "scale": "FLOAT_VECTOR"
+   }
+  },
+  "Stone": {
+   "points": 24908,
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radius": "FLOAT",
+    "id": "INT",
+    "radiance:base": "FLOAT_COLOR",
+    "rotation": "QUATERNION",
+    "scale": "FLOAT_VECTOR"
+   }
+  },
+  "Head": {
+   "points": 227,
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radius": "FLOAT",
+    "id": "INT",
+    "radiance:base": "FLOAT_COLOR",
+    "rotation": "QUATERNION",
+    "scale": "FLOAT_VECTOR"
+   }
+  }
+ },
+ "finished": true
+}

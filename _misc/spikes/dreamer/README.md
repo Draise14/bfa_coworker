@@ -44,6 +44,7 @@ monkey, watercolor, then oil and pencil after turning the camera.*
 | Permanence of a still under a small change | 🟡 Fixed seed keeps most of it. Carrying the last render only works when the layout is unchanged | "Permanence" |
 | A sequence of stills held steady with Blender's depth, IDs and matrices | 🟡 Anchoring every frame to one dreamed frame carried into view holds a scene with a moving object; a camera move needs more. Chaining from the previous frame falls apart | "A sequence of stills" |
 | Full-size still that is the viewport picture, not a new dream | 🟡 An upscaling model keeps the picture; the reference recipe used so far re-dreams it | "Making the still larger" |
+| Dream back into the scene (first poke, a gnome) | 🟡 Projection matches from the dream camera only; moss as native Gaussian splats bound to the mesh works but is rough; image-to-3D gives a usable untextured mesh in 37 s | "Dream to 3D, first poke" |
 | Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
 | Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
 | Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
@@ -699,6 +700,71 @@ shrink the result back and compare with the source (0 = the same picture).
 
 Results: `results/upres_results.json`.
 
+### Dream to 3D, first poke: a mossy stone gnome
+
+`gnome_poke.py`, `comfy/image_to_mesh_round_trip.py`, `gnome_mesh_view.py`. Bforartists 5.3.1, FLUX.2 klein 4B
+(4 steps, 1024 × 1024), one seed, one run of each.
+
+**1. Blockout to dream.** Seven primitives in flat key colours, one prompt that names each colour.
+
+![Blockout, dream, and the dream projected back, seen from the dream camera and three other places](results/gnome_sheet_1.jpg)
+
+*Top: the blockout, klein's dream of it, the dream projected back onto the blockout seen from the
+dream camera. Bottom: the same projection from 40° left, 45° right, and high and close.*
+
+- The dream is a charming cartoon gnome and it keeps the layout, but it **changed shapes**: the
+  flat teal disc became a tall boulder, arms and mushrooms appeared. It also kept the key colours
+  as paint (red hat, yellow beard, purple boots) although the prompt asked for grey stone.
+- **Projection back** is a camera-space lookup in each material, no UVs. From the dream camera the
+  blockout shows the dream exactly. From elsewhere it shows what one view cannot give: the dreamed
+  boulder is larger than the blockout stone, so its paint lands on the floor and stretches; whatever
+  was behind something gets the picture of the thing in front. Hat and face hold up about 40° round.
+- So the "does this object need more than a texture" check matters at once: here the stone's
+  outline disagrees with the dream and would need a new shape, while hat, face and beard would do
+  with paint from a few more views.
+
+**2. Moss as Gaussian splats bound to the surface.** A Geometry Nodes modifier on the gnome parts
+scatters points only where the projected dream is green, lifts them a little along the normal,
+colours them from the dream, and turns them into Blender's native Gaussian-splat point cloud type.
+
+![With moss splats, from four places; below, the same after tilting the hat](results/gnome_sheet_2.jpg)
+
+![Close: projection only, with moss splats, hat tilted](results/gnome_close_plain_moss_tilted.jpg)
+
+![The Bforartists window with the scene](results/gnome_window.jpg)
+
+- ✅ **It works natively.** The evaluated objects carry point clouds of type `GAUSSIAN_SPLAT`
+  (about 25 000 points on the stone, 1 300 on the hat) and EEVEE draws them as soft tufts over the
+  mesh, in the viewport, with no add-on renderer.
+- ✅ **They are bound to the mesh.** They are generated from the surface on every evaluation, so
+  when the hat is tilted its moss goes with it. (The projected picture does not: it is in world
+  space, which is why a real bake to UVs is the next step.) A deforming mesh was not tested; a
+  first try with a bend modifier did not bend visibly and was replaced by the tilt.
+- The attributes a splat point cloud needs were found by importing a small 3DGS file and listing
+  what arrived: `radiance:base` (colour and opacity), `scale`, `rotation`. Colour is stored as such
+  files store it (shown colour = 0.5 + 0.2821 × value); a first run with plain colours drew pale
+  grey tufts.
+- 🟡 **It is rough.** The tufts are darker than the dream's moss, there is a dark fuzzy rim along the hat's
+  outline (where the projection picks up the green background behind it), and every tuft is the
+  same kind of blob. Nothing here reads the dream's depth or texture detail; it only reads "green".
+
+**3. A new mesh from the dreamed element.** The dream, cut out with Blender's own mask of the
+blockout (grown by 30 px, white outside), went to an image-to-3D model in ComfyUI.
+
+![The cut-out element and the mesh from four sides](results/gnome_mesh_sheet.jpg)
+
+- ✅ 36.5 s including loading the model: a recognisable gnome statue with face, beard, hat, arms,
+  boots and base. 238 000 vertices, 613 000 faces, **no UVs, no texture**.
+- 🟡 Thin upright sheets stand behind it: the grown mask let some forest background through and the
+  model built it as geometry. A tighter mask (from the dream, not from the blockout) is needed.
+- The model used was Hunyuan3D 2.1's shape step, only because its ComfyUI recipe is ten nodes and
+  the file was on the machine. Its licence is restricted (see `research_dream_to_3d.md`); TRELLIS.2 is
+  the candidate for a default and was not run.
+- Not done: placing the new mesh in the scene at the gnome's position and scale, texturing it,
+  reducing it.
+
+Results: `results/gnome_results.json`, `results/image_to_mesh_results.json`, `results/gnome_mesh_view.json`.
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
@@ -727,6 +793,8 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `still_render_spike.py` | Bforartists, in a window, with ComfyUI | Render still at render size through the camera, to disk and the Image Editor |
 | `comfy/object_prompt_round_trip.py`, `comfy/object_mask_round_trip.py`, `comfy/permanence_round_trip.py` | plain Python, with ComfyUI | Dream the object frames: by colour, by name or ID picture, and the permanence test |
 | `comfy/motion_round_trip.py` | plain Python with numpy and Pillow, with ComfyUI | The sequence test: six ways to hold the look over 24 frames, scores, strips and clips |
+| `gnome_poke.py` | Bforartists, in a window, with ComfyUI | Blockout, dream, projection back, moss as surface-bound Gaussian splats, captures from four places |
+| `comfy/image_to_mesh_round_trip.py`, `gnome_mesh_view.py` | plain Python with ComfyUI; Bforartists in a window | A dreamed element to a mesh, and captures of that mesh |
 | `comfy/upres_round_trip.py` | same | Enlarges one dreamed frame three ways and scores how much the picture changed |
 | `research_dream_to_3d.md` | – | Reading notes for the steps after this one: dream to textures, meshes, splats, lights, and video between key frames |
 | `comfy/make_object_sheets.py`, `comfy/make_mask_sheet.py` | plain Python with Pillow | Contact sheets and clips from those results |

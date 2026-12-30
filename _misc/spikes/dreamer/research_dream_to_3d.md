@@ -202,7 +202,18 @@ Their code builds on the original Gaussian-splatting code, whose licence is comm
 - None of the listings read describes per-object prompts from the scene, keeping the artist's
   layout, or a splat detail layer.
 
-"Somos" and "Unbound" could not be found by name in this pass.
+**Two browser tools the maintainer pointed to** (their own pages, read 2026-12-30; workflow shape only):
+
+- [Unbound Loop](https://loop.unbound.io/): a chain of tools in the browser. Block out with simple
+  blended shapes while an AI picture of them updates live (the page says up to 40 frames per
+  second), make or bring a concept picture, turn one or more views into a textured model, then
+  retopologize, bake and rig, and export GLB. Generation runs on their servers and is paid in
+  credits. The nearest thing found to "view to dream, then dream to 3D" as one product, but cloud
+  only and starting from its own shapes, not from an artist's scene.
+- [Womp](https://womp.com/): browser modelling with clay-like blended shapes, an assistant that builds
+  or edits the scene from a description, and a 3D printing service. Its front page does not mention
+  an AI render of the view or picture-to-3D.
+- What neither does: run locally, work on an existing Blender scene, or keep per-object prompts.
 
 ## 💡 Ideas from the maintainer, 2026-12-29 (not tested)
 

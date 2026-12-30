@@ -605,6 +605,8 @@ def show(names, lights):
         ob.hide_viewport = key not in names and "shadow:" + key not in names
         ob.visible_camera = "shadow:" + key not in names          # "shadow:name": not seen, but still in the sun's way
     scene.objects["Floor"].hide_viewport = any(n.endswith("forest") for n in names)
+    if S["man"].get("set_is_wide"):                                # a set that reaches past the sky dome: the dome would hide it
+        scene.objects["Backdrop"].hide_viewport = any(n.endswith("forest") for n in names)
     S["space"].shading.type = 'RENDERED' if lights else 'MATERIAL'   # material preview draws no cast shadows from the sun here; rendered mode does
     S["space"].shading.use_scene_lights = lights
     S["sun"].hide_viewport = not lights
@@ -674,6 +676,11 @@ def tick():
             for item in S["man"]["items"]:
                 name = item["name"]
                 try:
+                    if item.get("kind") == "placed":              # already in the scene's own coordinates: nothing to fit
+                        ob, how = import_splat(name, item["ply"])
+                        S["obs"][name] = ob
+                        R["items"][name] = {"import": how, "type": ob.data.type, "points": len(ob.data.points), "placed_as_written": True}
+                        continue
                     if item.get("kind") == "mesh":
                         ob, rec = import_mesh(name, item["glb"]), {"import": "glTF import", "vertices": 0}
                         rec["vertices"] = len(ob.data.vertices)
@@ -755,6 +762,8 @@ def tick():
                 ]
             if close:
                 S["shots"].append(("ui_10_mushroom_close", have(["boulder", "gnome", "mushroom"]), False, close))
+            for sh in S["man"].get("shots", []):                  # [name, [things], lights, camera place or null, look-at or null]
+                S["shots"].append((sh[0], have(sh[1]), bool(sh[2]), None if sh[3] is None else (tuple(sh[3]), tuple(sh[4]))))
             if S["man"].get("only"):
                 S["shots"] = [x for x in S["shots"] if any(k in x[0] for k in S["man"]["only"])]
             S["phase"] = "shot_set"

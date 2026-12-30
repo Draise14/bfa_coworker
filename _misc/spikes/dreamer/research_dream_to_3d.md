@@ -283,6 +283,14 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   resolution, fewer steps, a smaller face count before unwrapping and smaller textures are all
   untried.
 
+- **The artist's loop, as the maintainer put it** (2026-12-30): "I model my props, set and
+  characters. Dream with them, with light. If the dream adds details, helps me change style or
+  makes things more, I can **selectively recast it to 3D** as more detailed props, sets or
+  characters." Routes, all valid: only the set with added props; only props or characters; a bit of
+  both; everything at once. Then **effects**: water, fire, atmosphere, magic. Splats look like the
+  way to turn what was 2D into editable, immersive 3D there, since none of those has a surface to
+  texture.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

@@ -2,10 +2,11 @@
 
 Throwaway (not shipped).  Run in a window:
 
-    bforartists --factory-startup --enable-event-simulate --python gnome_mesh_view.py -- <mesh.glb> <out_dir>
+    bforartists --factory-startup --enable-event-simulate --python gnome_mesh_view.py -- <mesh.glb> <out_dir> [name] [keep]
 
-Imports the .glb, gives it a plain clay material, and captures it from four sides as EEVEE draws it.
-Writes the vertex and face counts and the size of the mesh.
+Imports the .glb and captures it from four sides as EEVEE draws it.  It gets a plain clay material
+unless ``keep`` is given, which leaves the file's own materials and textures on.  Writes the vertex
+and face counts, the size of the mesh and what textures it came with.
 """
 
 import json
@@ -21,6 +22,8 @@ from mathutils import Vector
 
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 GLB, OUT = ARGS[0], ARGS[1]
+NAME = ARGS[2] if len(ARGS) > 2 else "gnome_mesh"
+KEEP = "keep" in ARGS[3:]
 os.makedirs(OUT, exist_ok=True)
 SIZE = 768
 S = {"phase": "wait"}
@@ -28,7 +31,7 @@ R = {"errors": []}
 
 
 def save():
-    with open(os.path.join(OUT, "gnome_mesh_view.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(OUT, NAME + "_view.json"), "w", encoding="utf-8") as fh:
         json.dump(R, fh, indent=1)
 
 
@@ -91,9 +94,12 @@ def tick():
             bsdf.inputs["Base Color"].default_value = (0.55, 0.5, 0.45, 1)
             bsdf.inputs["Roughness"].default_value = 0.75
             lo, hi = Vector((1e9,) * 3), Vector((-1e9,) * 3)
+            R["textures"] = sorted({"%s %dx%d" % (n.image.name, n.image.size[0], n.image.size[1]) for o in meshes for m in o.data.materials if m and m.use_nodes
+                                    for n in m.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image})
             for o in meshes:
-                o.data.materials.clear()
-                o.data.materials.append(clay)
+                if not KEEP:
+                    o.data.materials.clear()
+                    o.data.materials.append(clay)
                 for c in o.bound_box:
                     w = o.matrix_world @ Vector(c)
                     lo, hi = Vector(map(min, lo, w)), Vector(map(max, hi, w))
@@ -113,7 +119,7 @@ def tick():
                 cam.location = loc
                 cam.rotation_euler = (c - loc).to_track_quat('-Z', 'Y').to_euler()
                 bpy.context.view_layer.update()
-                capture(cam, "gnome_mesh_" + name)
+                capture(cam, NAME + "_" + name)
             R["finished"] = True
             save()
             S["phase"] = "quit"

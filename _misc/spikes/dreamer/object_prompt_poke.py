@@ -2,10 +2,12 @@
 
 Throwaway (not shipped).  This half runs in a window and only makes the inputs:
 
-    bforartists --factory-startup --enable-event-simulate --python object_prompt_poke.py -- <out_dir> [grey]
+    bforartists --factory-startup --enable-event-simulate --python object_prompt_poke.py -- <out_dir> [grey] [motion]
 
 With ``grey`` every object gets the same grey clay material, so nothing in the colour capture
-tells them apart and only the object-ID picture can.
+tells them apart and only the object-ID picture can.  With ``motion`` the two moves are shot in
+24 finer steps and every frame also gets its depth buffer (``.npy``), its view-projection matrix
+and the monkey's world matrix, so a later script can carry a picture from one frame to the next.
 
 Three plainly coloured objects on a floor, each carrying its own prompt in a custom property
 (``dreamer_prompt``), plus a style prompt on the scene.  It captures the view as EEVEE draws it for
@@ -26,9 +28,11 @@ from mathutils import Euler
 
 _ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = _ARGS[0] if _ARGS else os.path.join(os.path.expanduser("~"), "dreamer_objects")
-GREY = len(_ARGS) > 1 and _ARGS[1] == "grey"
+GREY = "grey" in _ARGS[1:]
+MOTION = "motion" in _ARGS[1:]
 os.makedirs(OUT, exist_ok=True)
-W, FRAMES = 768, 8
+W, FRAMES = 768, (24 if MOTION else 8)
+PER_FRAME = {}
 S = {"phase": "wait", "ofs": None}
 
 OBJECTS = [   # name, colour word used to point at it, viewport colour, prompt the artist put on the object
@@ -104,6 +108,29 @@ def grab(shading_setup):
     return np.frombuffer(buf, dtype=np.uint8).reshape(S["h"], S["w"], 4).copy()
 
 
+def grab_depth():
+    """Depth buffer (rows bottom first) and view-projection matrix.  Drawn with overlays on: with
+    them off the depth read back empty in earlier pokes (cause unknown)."""
+    space, win = S["space"], S["win"]
+    old = (space.shading.type, space.overlay.show_overlays)
+    try:
+        space.shading.type = 'MATERIAL'
+        space.overlay.show_overlays = True
+        ofs = S["ofs"]
+        with bpy.context.temp_override(window=win, screen=win.screen, area=S["area"], region=S["region"]):
+            rv3d = space.region_3d
+            vp = np.array(rv3d.window_matrix, dtype=np.float64) @ np.array(rv3d.view_matrix, dtype=np.float64)
+            with ofs.bind():
+                gpu.state.active_framebuffer_get().clear(color=(0.0, 0.0, 0.0, 1.0), depth=1.0)
+            ofs.draw_view3d(win.scene, win.view_layer, space, S["region"], rv3d.view_matrix, rv3d.window_matrix, do_color_management=True)
+            with ofs.bind():
+                dep = gpu.state.active_framebuffer_get().read_depth(0, 0, S["w"], S["h"])
+                depth = np.frombuffer(dep, dtype=np.float32).reshape(S["h"], S["w"]).copy()
+    finally:
+        space.shading.type, space.overlay.show_overlays = old
+    return depth, vp
+
+
 def as_material(sh):
     sh.type = 'MATERIAL'
 
@@ -125,6 +152,11 @@ def save_png(rgba_bottom_up, path):
 def shoot(tag):
     save_png(grab(as_material), os.path.join(OUT, "%s_colour.png" % tag))
     save_png(grab(as_ids), os.path.join(OUT, "%s_ids.png" % tag))
+    if MOTION:
+        depth, vp = grab_depth()
+        np.save(os.path.join(OUT, "%s_depth.npy" % tag), depth.astype(np.float32))
+        PER_FRAME[tag] = {"vp": vp.tolist(), "monkey": [list(r) for r in S["win"].scene.objects["Monkey"].matrix_world],
+                          "depth_min_max": [float(depth.min()), float(depth.max())]}
 
 
 def tick():
@@ -170,7 +202,7 @@ def tick():
             for i in range(FRAMES):                       # move B: the camera moves, objects still
                 set_view(35 + 50 * i / (FRAMES - 1))
                 shoot("B_%02d" % i)
-            meta = {"grey_materials": GREY, "size": [S["w"], S["h"]], "frames": FRAMES, "style": scene["dreamer_style"],
+            meta = {"per_frame": PER_FRAME, "backend": gpu.platform.backend_type_get(), "grey_materials": GREY, "size": [S["w"], S["h"]], "frames": FRAMES, "style": scene["dreamer_style"],
                     "objects": [{"name": n, "colour": c, "rgba": list(rgba), "prompt": scene.objects[n]["dreamer_prompt"]} for n, c, rgba, _p in OBJECTS]}
             with open(os.path.join(OUT, "scene.json"), "w", encoding="utf-8") as fh:
                 json.dump(meta, fh, indent=1)

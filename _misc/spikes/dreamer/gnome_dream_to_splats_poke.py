@@ -143,7 +143,13 @@ def register(ob, item, dream, cam_ob, scene):
     C, keep = None, np.ones(n, dtype=bool)
     try:
         c4 = np.empty(n * 4, dtype=np.float32)
-        pc.attributes["radiance:base"].data.foreach_get("color", c4)
+        for prop in ("value", "color", "vector"):                 # the import stores it as a plain 4-float attribute
+            try:
+                pc.attributes["radiance:base"].data.foreach_get(prop, c4)
+                break
+            except Exception:
+                if prop == "vector":
+                    raise
         c4 = c4.reshape(n, 4)
         C = np.clip(0.5 + 0.28209 * c4[:, :3], 0.0, 1.0)
         keep = c4[:, 3] > 0.3

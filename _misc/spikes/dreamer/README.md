@@ -47,6 +47,7 @@ monkey, watercolor, then oil and pencil after turning the camera.*
 | Dream back into the scene (first poke, a gnome) | 🟡 Projection matches from the dream camera only; moss as native Gaussian splats bound to the mesh works but is rough; image-to-3D gives a usable untextured mesh in 37 s | "Dream to 3D, first poke" |
 | A scene that holds from any side, from a ring of dream cameras | 🟡 Six dreams stay one gnome and the built scene reads from new angles; holes in the backdrop, ghosting where views overlap, shape mismatch remains | "second iteration" |
 | One dreamed picture to a coloured 3D model (TRELLIS.2) | ✅ A whole gnome with a plausible back in 229 s, colour per vertex. 🔴 The textured path stalled in the bake | "third poke" |
+| One dreamed picture to a Gaussian splat (TripoSplat) | ✅ A whole gnome in 18 s; the whole picture becomes a stage set with a flat backdrop. 🟡 Colour drifts on unseen sides | "fourth poke" |
 | Live view speed (StreamDiffusion, SD-Turbo, 512 px) | ✅ 15.5 per second end to end in one run, rough look | "Both halves joined" |
 | Live view steadiness while orbiting | 🟡 Score 5.8 → 4.1 with depth and edge guidance; the capture itself scores 1.5 | three ladder sections |
 | Feeding the last picture back in (live) | 🔴 Drifts without guidance; with guidance it stays on the scene but does not beat none | same |
@@ -849,6 +850,43 @@ It costs about six times the time on this machine.
 
 Results: `results/trellis_results.json`, `results/gnome_trellis_view.json`.
 
+### Dream to 3D, fourth poke: one dreamed picture to a Gaussian splat with TripoSplat
+
+`comfy/triposplat_round_trip.py`. The same dreamed picture as the TRELLIS.2 poke, through ComfyUI's core
+TripoSplat nodes, 262 144 Gaussians, renders made by ComfyUI's own splat renderer. Three model files
+(3 GB together) were downloaded for this with the maintainer's go-ahead.
+
+**As an object** (background removed first), 17.9 s including loading the models:
+
+![The dream, the cut-out the model saw, then the splat from eight sides](results/gnome_triposplat_object_sheet.jpg)
+
+**As a whole scene** (nothing removed), 15.4 s:
+
+![The dream, what the model saw, then the splat from eight sides](results/gnome_triposplat_scene_sheet.jpg)
+
+- ✅ **A whole gnome in 18 seconds**, with a back, mushrooms and moss, from one picture. Thirteen
+  times faster than the TRELLIS.2 run, and softer in a way that suits moss.
+- 🟡 Its colours drift on the sides the picture did not show: the hat turns blue and purple from
+  behind, the boulder's moss goes pale. The front matches the dream well.
+- ✅ **The whole picture becomes a stage set**: the forest as a flat painted backdrop standing
+  behind, the ground as a floor with the leaves on it, and the gnome as a real 3D figure on its
+  boulder in front. Nobody asked for that split; the model made it.
+- 🔴 That stage set is a pop-up book, not a forest: from the side the backdrop is a thin wall, and
+  behind it there is nothing. Fine for a camera that stays in front, not for walking round.
+- Not done: bringing the .ply files into Blender (they are standard splat files, 17.8 MB each, and
+  Bforartists 5.3.1 imported a small one in an earlier probe), placing them at the blockout's
+  position and scale, any other number of Gaussians.
+
+Results: `results/triposplat_object_results.json`, `results/triposplat_scene_results.json`.
+
+**Three ways back to 3D, same picture, same machine, one run each**
+
+| Way | Time | What you get | Weak spot |
+|---|---|---|---|
+| Projection onto the blockout (six dream cameras) | 26 s of dreaming | The artist's own meshes with the dream on them, and a backdrop | Holes, ghosting, shapes do not change |
+| TRELLIS.2 | 229 s | A new dense mesh with colour per vertex | Slow as run, textured path stalled, heavy |
+| TripoSplat | 18 s | A splat of the subject, or a stage set of the whole picture | Colour drifts on unseen sides; not a surface |
+
 **Where this leaves the speed question.** Fast and good are in two different places today: klein
 through ComfyUI looks right at about 3 per second, StreamDiffusion with SD-Turbo runs at 19 to 24
 per second (model only) and looks rough. Still worth trying: StreamDiffusion with TensorRT, an SDXL-class model in the fork, and klein
@@ -879,6 +917,7 @@ Captured passes: `results/poke3_eevee_capture_512.png`, `results/poke3_depth_cap
 | `comfy/motion_round_trip.py` | plain Python with numpy and Pillow, with ComfyUI | The sequence test: six ways to hold the look over 24 frames, scores, strips and clips |
 | `gnome_poke.py` | Bforartists, in a window, with ComfyUI | Blockout, dream, projection back, moss as surface-bound Gaussian splats, captures from four places |
 | `comfy/trellis_round_trip.py` | plain Python, with ComfyUI | Runs ComfyUI's own TRELLIS.2 template on a picture: reads it from the install, converts it for the HTTP API, saves the model |
+| `comfy/triposplat_round_trip.py` | plain Python, with ComfyUI | A picture to a Gaussian splat with ComfyUI's core TripoSplat nodes, as an object or as a whole scene; saves the .ply and renders |
 | `gnome_multicam_poke.py` | Bforartists, in a window, with ComfyUI | Six dream cameras, each dreamed with the paint so far; all blended on the surfaces with a visibility test; backdrop dome; moss splats; captures from 12 new places |
 | `comfy/image_to_mesh_round_trip.py`, `gnome_mesh_view.py` | plain Python with ComfyUI; Bforartists in a window | A dreamed element to a mesh, and captures of that mesh |
 | `comfy/upres_round_trip.py` | same | Enlarges one dreamed frame three ways and scores how much the picture changed |

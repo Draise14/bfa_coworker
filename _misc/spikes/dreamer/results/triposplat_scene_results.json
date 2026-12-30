@@ -1,0 +1,19 @@
+{
+ "name": "scene",
+ "mode": "scene",
+ "gaussians": 262144,
+ "ply": "scene_splat.ply",
+ "renders": [
+  "scene_input_00.png",
+  "scene_render_01.png",
+  "scene_render_02.png",
+  "scene_render_03.png",
+  "scene_render_04.png",
+  "scene_render_05.png",
+  "scene_render_06.png",
+  "scene_render_07.png",
+  "scene_render_08.png"
+ ],
+ "seconds_including_model_load": 15.4,
+ "ply_bytes": 17826208
+}

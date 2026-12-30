@@ -2,7 +2,10 @@
 
 Throwaway (not shipped).  This half runs in a window and only makes the inputs:
 
-    bforartists --factory-startup --enable-event-simulate --python object_prompt_poke.py -- <out_dir>
+    bforartists --factory-startup --enable-event-simulate --python object_prompt_poke.py -- <out_dir> [grey]
+
+With ``grey`` every object gets the same grey clay material, so nothing in the colour capture
+tells them apart and only the object-ID picture can.
 
 Three plainly coloured objects on a floor, each carrying its own prompt in a custom property
 (``dreamer_prompt``), plus a style prompt on the scene.  It captures the view as EEVEE draws it for
@@ -21,7 +24,9 @@ import gpu
 import numpy as np
 from mathutils import Euler
 
-OUT = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.join(os.path.expanduser("~"), "dreamer_objects")
+_ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+OUT = _ARGS[0] if _ARGS else os.path.join(os.path.expanduser("~"), "dreamer_objects")
+GREY = len(_ARGS) > 1 and _ARGS[1] == "grey"
 os.makedirs(OUT, exist_ok=True)
 W, FRAMES = 768, 8
 S = {"phase": "wait", "ofs": None}
@@ -50,10 +55,10 @@ def build(scene):
         m = bpy.data.materials.new(name)
         m.use_nodes = True
         bsdf = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
-        bsdf.inputs["Base Color"].default_value = rgba
+        bsdf.inputs["Base Color"].default_value = (0.5, 0.5, 0.5, 1) if GREY else rgba
         bsdf.inputs["Roughness"].default_value = 0.6
         me.materials.append(m)
-        ob.color = rgba
+        ob.color = rgba                       # the object-ID picture uses this, whatever the material is
         if prompt:
             ob["dreamer_prompt"] = prompt
         scene.collection.objects.link(ob)
@@ -165,7 +170,7 @@ def tick():
             for i in range(FRAMES):                       # move B: the camera moves, objects still
                 set_view(35 + 50 * i / (FRAMES - 1))
                 shoot("B_%02d" % i)
-            meta = {"size": [S["w"], S["h"]], "frames": FRAMES, "style": scene["dreamer_style"],
+            meta = {"grey_materials": GREY, "size": [S["w"], S["h"]], "frames": FRAMES, "style": scene["dreamer_style"],
                     "objects": [{"name": n, "colour": c, "rgba": list(rgba), "prompt": scene.objects[n]["dreamer_prompt"]} for n, c, rgba, _p in OBJECTS]}
             with open(os.path.join(OUT, "scene.json"), "w", encoding="utf-8") as fh:
                 json.dump(meta, fh, indent=1)

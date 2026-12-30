@@ -37,6 +37,12 @@ engine, and a stability ladder that starts with the data Blender already has.
 - The look should be "a bit more dreamy" than DLSS; flicker over animation is a stated concern.
 - Many usable Look templates.
 - Setup has to be easy, similar to how the local LLM setup is built.
+- **What you see is what you render (2026-12-29).** A full-size still is the picture the artist
+  saw dreamed in the viewport through the camera, made larger by an enlarging recipe. It is not a
+  second dream. First test (spike README, "Making the still larger"): an upscaling model keeps the
+  picture; giving the picture to FLUX.2 klein as a reference re-dreams and reframes it, so the
+  reference recipe cannot be the enlarger. Enlarging then repainting in tiles at low strength is
+  untested.
 
 ### 0.2a The three workflows and their order (maintainer, 2026-12-29)
 

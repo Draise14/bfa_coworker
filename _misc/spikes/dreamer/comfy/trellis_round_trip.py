@@ -1,0 +1,123 @@
+"""Dreamer spike: a dreamed picture -> a textured mesh with TRELLIS.2, using ComfyUI's own template.
+
+Throwaway (not shipped).  Plain Python (standard library) against a running ComfyUI that has the
+TRELLIS.2 files its "Pixal3D / TRELLIS.2 image to model" template asks for:
+
+    python trellis_round_trip.py --url http://127.0.0.1:8188 --template <.../3d_pixal3d_trellis2_image_to_model.json>
+                                 --image dream.png --comfy-output <ComfyUI output dir> --out <dir> [--pixal3d]
+
+Nothing of the template is copied into this repository: the script reads it from the ComfyUI
+install at run time, turns it from the editor's format into the format the HTTP API takes (using the
+server's own node list to name the values), swaps in our picture, and runs it.  The template removes
+the background itself, builds the shape, textures it, unwraps it and bakes colour, roughness,
+metallic, normal and occlusion maps.
+"""
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from comfy_client import ComfyClient  # noqa: E402
+
+PLAIN = {"INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"}
+
+
+def to_api(template, info):
+    """Editor format -> API format.  Returns (prompt dict, list of notes about anything odd)."""
+    links = {l[0]: (str(l[1]), l[2]) for l in template["links"]}
+    prompt, notes = {}, []
+    for node in template["nodes"]:
+        kind = node["type"]
+        if kind in ("MarkdownNote", "Note") or node.get("mode", 0) in (2, 4):
+            continue
+        spec = info.get(kind)
+        if spec is None:
+            notes.append("unknown node type %s (id %s)" % (kind, node["id"]))
+            continue
+        sockets = {i["name"]: i for i in node.get("inputs", [])}
+        values = list(node.get("widgets_values") or [])
+        inputs, at = {}, 0
+        for section in ("required", "optional"):
+            for name, decl in spec["input"].get(section, {}).items():
+                typ = decl[0]
+                opts = decl[1] if len(decl) > 1 and isinstance(decl[1], dict) else {}
+                sock = sockets.get(name)
+                is_widget = isinstance(typ, list) or typ in PLAIN
+                if is_widget and (sock is None or "widget" in sock):
+                    if at < len(values):
+                        inputs[name] = values[at]
+                    at += 1
+                    if opts.get("control_after_generate"):
+                        at += 1                                # the "fixed / randomize" box next to a seed
+                if sock is not None and sock.get("link") is not None:
+                    src, slot = links[sock["link"]]
+                    inputs[name] = [src, slot]
+        prompt[str(node["id"])] = {"class_type": kind, "inputs": inputs}
+    return prompt, notes
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8188")
+    ap.add_argument("--template", required=True)
+    ap.add_argument("--image", required=True)
+    ap.add_argument("--comfy-output", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--pixal3d", action="store_true", help="use the template's other model instead of TRELLIS.2")
+    ap.add_argument("--dump", action="store_true", help="only write the converted job and stop")
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    template = json.load(open(args.template, encoding="utf-8"))
+    info = json.load(urllib.request.urlopen(args.url + "/object_info", timeout=30))
+    prompt, notes = to_api(template, info)
+    for node in prompt.values():
+        if node["class_type"] == "LoadImage":
+            node["inputs"]["image"] = "dreamer_trellis_in.png"
+        if node["class_type"] == "PrimitiveBoolean":
+            node["inputs"]["value"] = not args.pixal3d          # the template's switch: true = TRELLIS.2
+        if node["class_type"] == "Save3DAdvanced":
+            node["inputs"]["filename_prefix"] = "dreamer_trellis/gnome"
+    with open(os.path.join(args.out, "trellis_job_as_sent.json"), "w", encoding="utf-8") as fh:
+        json.dump(prompt, fh, indent=1)
+    print("notes:", notes, flush=True)
+    if args.dump:
+        return
+    client = ComfyClient(args.url, timeout=1800.0)
+    before = set(glob.glob(os.path.join(args.comfy_output, "**", "*.glb"), recursive=True))
+    t0 = time.perf_counter()
+    client.upload_image("dreamer_trellis_in.png", open(args.image, "rb").read())
+    try:
+        pid = client.submit(prompt)
+    except Exception as exc:
+        details = getattr(exc, "details", None)
+        print("submit refused:", repr(exc)[:400], json.dumps(details)[:3000] if details else "", flush=True)
+        raise SystemExit(2)
+    try:
+        client.wait(pid, poll=0.5, timeout=1800)
+    except Exception as exc:
+        print("wait ended with:", repr(exc)[:600], json.dumps(getattr(exc, "details", None))[:2500], flush=True)
+    new = []
+    for _ in range(20):
+        new = sorted(set(glob.glob(os.path.join(args.comfy_output, "**", "*.glb"), recursive=True)) - before, key=os.path.getmtime)
+        if new:
+            break
+        time.sleep(0.5)
+    R = {"model": "pixal3d" if args.pixal3d else "trellis2", "seconds_including_model_load": round(time.perf_counter() - t0, 1),
+         "glb": None, "notes": notes}
+    if new:
+        dst = os.path.join(args.out, "gnome_trellis.glb")
+        shutil.copy2(new[-1], dst)
+        R["glb"], R["glb_bytes"] = os.path.basename(dst), os.path.getsize(dst)
+    with open(os.path.join(args.out, "trellis_results.json"), "w", encoding="utf-8") as fh:
+        json.dump(R, fh, indent=1)
+    print(json.dumps(R), flush=True)
+
+
+if __name__ == "__main__":
+    main()

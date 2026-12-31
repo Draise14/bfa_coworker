@@ -1155,7 +1155,8 @@ def tick():
         if ph == "end":
             show([n for n in ("forest", "lit_boulder", "gnome_mesh", "lit_mushroom") if n in S["obs"]], True)
             through(S["cams"][0])
-            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "gnome_dream_to_splats.blend"))
+            if S["man"].get("save_blend"):                         # off unless asked: every run left an 80 MB file and filled the maintainer's C: drive
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "gnome_dream_to_splats.blend"))
             R["finished"] = True
             save()
             S["phase"] = "quit"

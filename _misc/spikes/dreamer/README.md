@@ -1939,3 +1939,29 @@ Seconds: flat 5.9, each lit dream 3 to 5, splat 14.5.
 Files: `results/flat_then_lit_dreams.jpg` (top: blockout, flat, lit from scene, lit free, lit same seed; bottom: normals, and the
 light of each pair), `results/flat_then_lit_dream_against_viewport.jpg` (left the dream, right the viewport: flat; scene; free; last
 row: the scene's own sun, and the splat seen from the side), `results/flat_then_lit_results.json`. One run.
+
+### The stages, on one board
+
+🪜 **Overview.** The maintainer could not tell which picture was which stage, and saw cast shadows left on the unlit
+splat's shoulder and neck. So each stage was made once more on the bust, named, and laid out in order on one board:
+`results/dreamer_stages_board.jpg`. The unlit dream got one more edit to remove what shadow was left, and the lamp
+read from a dream is now taken to stand in front of the thing, which is what made stage 5 line up.
+
+| # | Stage | How it was made | Result |
+|---|---|---|---|
+| 1 | The dream | an edit of the unlit dream: once with a creative light, once with the scene's sun put into words | ✅ both keep the drawing (outline kept 0.99 and 0.95) |
+| 2 | The unlit dream | the blockout dreamed under even light, then a second edit "remove every remaining shadow" | ⚠️ better, not clean: darker-than-half share 12.9 % → 5.4 %, left over right 0.59 → 0.68, outline kept 1.00 |
+| 3 | The unlit splat | from the unlit dream; shown with no lights and under flat light | ✅ |
+| 4 | Three light setups, hard shadows | Rembrandt, hard sun, neon | ✅ |
+| 5 | Splat with 3D lamps against the creative dream | lamp read from lit ÷ unlit (one lamp explains 80 %), taken to stand in front | ✅ same side, same warm colour, dark far side. ⚠️ strengths and backdrop set by hand; the dream's soft glow and its long ground shadow are not there |
+
+- **Putting the scene's light into words worked** where "light it like that other picture" had not: the scene-lit
+  dream is lit from the upper left as told, and the lamp read back from it comes from the left.
+- **The order of making is not the order of the board.** The unlit dream is made first and the lit dreams are edits
+  of it; the board shows them in the order the artist thinks in.
+- **I filled the maintainer's C: drive.** The viewport script saved an 80 MB scene file after every run and the
+  image server kept every splat; C: reached 0.0 GB free and the last run could not save. Removed: those scene files
+  (all but the second capture's) and the server's leftover output, 1,285 files, 2.8 GB, all inside the spike's own
+  temp folder. The script no longer saves a scene file unless the manifest asks.
+
+Files: `results/dreamer_stages_board.jpg`, `results/stages_results.json`. One run.

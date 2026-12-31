@@ -1,0 +1,80 @@
+{
+ "seconds": {
+  "unlit_first": 5.7,
+  "unlit": 3.1,
+  "dream_creative": 3.1,
+  "dream_from_scene": 2.9,
+  "splat": 14.0
+ },
+ "pairs": {
+  "creative": {
+   "outline_kept": 0.993,
+   "lamp": {
+    "share_of_light_explained_by_one_lamp": 0.799,
+    "towards_light_in_scene_axes": [
+     0.984,
+     0.013,
+     0.177
+    ],
+    "height_above_horizon_degrees": 10.2,
+    "seen_from_the_camera": "from the right, front-lit",
+    "colour_of_the_lamp": [
+     1.0,
+     0.478,
+     0.001
+    ],
+    "colour_of_the_shade": [
+     0.398,
+     0.691,
+     1.0
+    ],
+    "shade_over_lit_side": 0.22,
+    "background_colour_of_the_dream": [
+     0.51,
+     0.506,
+     0.518
+    ]
+   }
+  },
+  "from_scene": {
+   "outline_kept": 0.954,
+   "lamp": {
+    "share_of_light_explained_by_one_lamp": 0.653,
+    "towards_light_in_scene_axes": [
+     -0.458,
+     -0.888,
+     -0.039
+    ],
+    "height_above_horizon_degrees": -2.3,
+    "seen_from_the_camera": "from the left, front-lit",
+    "colour_of_the_lamp": [
+     1.0,
+     0.981,
+     0.863
+    ],
+    "colour_of_the_shade": [
+     0.869,
+     0.909,
+     1.0
+    ],
+    "shade_over_lit_side": 0.16,
+    "background_colour_of_the_dream": [
+     0.847,
+     0.855,
+     0.859
+    ]
+   }
+  }
+ },
+ "unlit": {
+  "first": {
+   "left_half_over_right_half_brightness": 0.59,
+   "share_of_the_thing_darker_than_half_its_usual_brightness": 0.129
+  },
+  "after_removing_what_shadow_was_left": {
+   "left_half_over_right_half_brightness": 0.68,
+   "share_of_the_thing_darker_than_half_its_usual_brightness": 0.054
+  },
+  "outline_kept_by_the_second_edit": 0.997
+ }
+}

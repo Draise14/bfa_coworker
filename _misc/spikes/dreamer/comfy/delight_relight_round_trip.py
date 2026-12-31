@@ -11,6 +11,10 @@ them wherever it goes.  Three steps, one cut-out in:
    colour (the dream's colour over the flat colour, on the lit side and on the shaded side).
    The first try at this (``sun_from_dream.py``) had no flat colour and explained 6 % of the brightness.
 3. **Splat** of the delit picture: a thing with no light of its own, to be lit by the scene's lamps.
+4. **A second way to delight, by division.**  The repaint flattens more than the light: it also simplifies the
+   painting (the face, the cracks, the brushwork).  So the repaint is used only to *measure* the light: the
+   shading (dream / flat) is smoothed, and the dream itself is divided by it.  Broad light and shadow go, the
+   dream's own detail stays.  That picture gets its own splat.
 
     python delight_relight_round_trip.py --url http://127.0.0.1:8199 --cut cut_gnome.png --what "a garden gnome" --box 354,121,659,700
         --camera 3.899,-6.593,3.0 --target 0,0,1.55 --out <dir> --comfy-output <dir>
@@ -174,6 +178,51 @@ def main():
     with open(os.path.join(args.out, "delight_results.json"), "w", encoding="utf-8") as fh:
         json.dump(R, fh, indent=1)
 
+    # the second way: divide the dream by its own smoothed shading (full size)
+    If = np.asarray(white, dtype=np.float64) / 255.0
+    Af = np.asarray(flat.filter(ImageFilter.GaussianBlur(2)), dtype=np.float64) / 255.0
+    mf = np.asarray(cut.split()[-1], dtype=np.uint8) > 127
+    lif, laf = (If ** 2.2) @ w, (Af ** 2.2) @ w
+    okf = mf & (laf > 0.03) & (lif > 0.004)
+    sh = np.where(okf, lif / np.maximum(laf, 1e-3), 0.0)
+    num = np.asarray(Image.fromarray(sh.astype(np.float32), mode="F").filter(ImageFilter.GaussianBlur(9)), dtype=np.float64)
+    den = np.asarray(Image.fromarray(okf.astype(np.float32), mode="F").filter(ImageFilter.GaussianBlur(9)), dtype=np.float64)
+    smooth = np.where(den > 0.05, num / np.maximum(den, 1e-3), 1.0)
+    smooth = smooth / max(float(np.median(smooth[okf])), 1e-3)
+    divided = np.clip((If ** 2.2) / np.clip(smooth, 0.25, 4.0)[..., None], 0.0, 1.0) ** (1.0 / 2.2)
+    divided[~mf] = 1.0
+    div = Image.fromarray((divided * 255).astype(np.uint8))
+    div.putalpha(cut.split()[-1])
+    div.save(os.path.join(args.out, "divided.png"))
+    D = np.asarray(div.convert("RGB").resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float64) / 255.0
+    R["brightness_spread_within_colours_after_division"] = round(spread_within_colours(D, m0), 3)
+    R["fine_detail_kept"] = {}
+    for tag, pic in (("dream", white), ("repainted_flat", flat), ("divided", div.convert("RGB"))):   # fine detail: how much the picture differs from a blurred copy of itself
+        g = np.asarray(pic.convert("L"), dtype=np.float64)
+        gb = np.asarray(pic.convert("L").filter(ImageFilter.GaussianBlur(3)), dtype=np.float64)
+        R["fine_detail_kept"][tag] = round(float(np.abs(g - gb)[mf].mean()), 2)
+    three = Image.new("RGB", (S * 3 + 8, S), (255, 255, 255))
+    for i, im in enumerate((white, flat, div.convert("RGB"))):
+        three.paste(im.resize((S, S), Image.LANCZOS), (i * (S + 4), 0))
+    three.save(os.path.join(args.out, "delight_three_ways.jpg"), quality=90)
+
+    for tag, pic in (("delit", delit), ("divided", div)):
+        buf = io.BytesIO()
+        pic.save(buf, format="PNG")
+        client.upload_image("dreamer_splat_in.png", buf.getvalue())
+        pat = os.path.join(args.comfy_output, "**", "*.ply")
+        before = set(glob.glob(pat, recursive=True))
+        t0 = time.perf_counter()
+        client.wait(client.submit(splat_job("scene", args.gaussians, tag, 4)), poll=0.25, timeout=900)
+        R["splat_seconds_" + tag] = round(time.perf_counter() - t0, 1)
+        new = sorted(set(glob.glob(pat, recursive=True)) - before, key=os.path.getmtime)
+        if new:
+            shutil.copy2(new[-1], os.path.join(args.out, "splat_%s.ply" % tag))
+    with open(os.path.join(args.out, "delight_results.json"), "w", encoding="utf-8") as fh:
+        json.dump(R, fh, indent=1)
+    print(json.dumps(R), flush=True)
+    print("DELIGHT DONE", flush=True)
+    return
     buf = io.BytesIO()
     delit.save(buf, format="PNG")
     client.upload_image("dreamer_splat_in.png", buf.getvalue())

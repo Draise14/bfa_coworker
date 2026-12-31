@@ -1330,3 +1330,35 @@ ground and everything between the trees is missing. A first version of the right
 Files: `comfy/set_from_views_round_trip.py`, `results/forest_set_from_six_views.jpg` (dream camera; between two
 cameras; turned 90°; from behind; low and close; from above; the set alone from above; in the sun),
 `results/forest_set_ui_between_cameras.jpg`, `results/set_from_views_results.json`. One run.
+
+### The set, second build: whole dream frame, clean plates, a layer behind the trees, a ground disc
+
+🌲 **Overview.** Through the dream camera the set is now a whole forest again: framing trees, mist, and the painted
+path with its leaves, with no hole where the gnome stood. From above it is a clearing with trees around it rather
+than scattered slivers. Away from the dream camera it still breaks: mist is built as if it were a solid wall, and
+from some sides it stands between the camera and the gnome. The panorama try failed.
+
+| Tried | Result |
+|---|---|
+| Dream camera keeps its whole frame, others only fill what it cannot see | ✅ the dream camera's view is filled; ⚠️ "behind its surfaces" also lets in mist walls from other views |
+| A clean plate per view (klein removes gnome and boulder, about 4 s each) | ✅ no gnome-shaped holes; ⚠️ the plates of the six views do not agree with each other on what stands where |
+| Shapes read from the dream, colours from the plate | ✅ needed: on the empty plate of view 0 the estimator took the ground for a wall and found no floor at all |
+| A second layer behind the trees (klein removes the nearest trunks) | ⚠️ kept for 3 of 6 views (110,902 points, nearly all from the view behind); 3 left out because they could not be tied to the floor |
+| Ground disc in the dreams' ground colour | ✅ no dark gaps under the set; first placed 6 cm under the floor it drowned the painted ground, at 45 cm it does not |
+| One panorama dream with the estimator's panorama mode | ❌ klein drew a wide forest picture, not a true all-round panorama (no sky overhead, no ground underfoot); the floor fit explains 6 % and the set came out as a small lump at the centre. The panorama mode itself ran (61 s) |
+
+- **Numbers.** 933,112 points; about 8.5 s of plates and 2.5 s of depth per view; floor lands within 2 to 5 cm on the
+  views that have a floor fit. One view (from behind) had no usable floor in its first layer and was left out there.
+- **The main fault now is mist.** A depth estimator gives fog a surface. From the camera that painted it that is
+  harmless; from another camera it is a pale wall. Sky is handled (pushed to a far shell); mist is not.
+- **Still true.** Trees are flat cut-outs; long streaks where the ground was seen at a grazing angle; no light on it.
+- **Next for this route.** Treat pale low-contrast areas as far, like sky; make the six plates agree by dreaming
+  each one with its neighbour as a reference; for an all-round picture use a model or recipe made for panoramas, or
+  dream cameras that look outward from the centre.
+
+Files: `comfy/set_v2_round_trip.py`, `comfy/panorama_set_round_trip.py`, `results/forest_set_second_build.jpg`
+(dream camera; between cameras; turned 90°; from behind; low and close; from above; the set alone from above; the set
+alone through the dream camera), `results/forest_set_second_build_ui_dream_camera.jpg`,
+`results/forest_set_plates_and_behind.jpg` (top: the six clean plates; bottom: the same without their nearest
+trunks), `results/forest_panorama_and_depth.jpg`, `results/set_v2_results.json`, `results/panorama_set_results.json`.
+One run each; the set was built three times (the first two had the faults named above).

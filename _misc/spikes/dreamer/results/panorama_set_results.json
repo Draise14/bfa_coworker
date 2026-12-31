@@ -1,0 +1,18 @@
+{
+ "prompt": "A full 360 degree equirectangular panorama of this same forest clearing, seen from the middle of the clearing at eye height. The same painting style, the same kind of trees, mist, ground with fallen leaves and light as in the reference picture. The horizon is a straight level line across the middle of the picture. The left and right edges join seamlessly. No gnome, no boulder, no people.",
+ "dream_seconds": 7.4,
+ "panorama_estimator_settings": {
+  "resolution_level": 9,
+  "split_resolution": 512,
+  "merge_resolution": 1920,
+  "batch_size": 4,
+  "refine_steps": 3
+ },
+ "depth_seconds": 61.1,
+ "depth_picture_is": "distance",
+ "fit_on_ground_r2": 0.055,
+ "ground_pixels": 227328,
+ "floor_lands_off_by_m_median": 0.663,
+ "points": 450811,
+ "sky_pixels": 8330
+}

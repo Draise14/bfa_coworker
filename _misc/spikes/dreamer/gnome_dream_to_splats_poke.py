@@ -598,8 +598,12 @@ def through(cam):
             pass
 
 
-def show(names, lights):
-    """Only these made objects are visible; the grey floor only when no forest set covers it."""
+def show(names, lights, world=False):
+    """Only these made objects are visible; the grey floor only when no forest set covers it.
+
+    ``world``: the scene's world (an all-round picture as a dome shader) is what stands behind
+    everything and what lights it; floor, sky dome and sun are taken away.
+    """
     scene = S["win"].scene
     for key, ob in S["obs"].items():
         ob.hide_viewport = key not in names and "shadow:" + key not in names
@@ -610,6 +614,12 @@ def show(names, lights):
     S["space"].shading.type = 'RENDERED' if lights else 'MATERIAL'   # material preview draws no cast shadows from the sun here; rendered mode does
     S["space"].shading.use_scene_lights = lights
     S["sun"].hide_viewport = not lights
+    S["space"].shading.use_scene_world = world
+    S["space"].shading.use_scene_world_render = world
+    if world:
+        scene.objects["Floor"].hide_viewport = True
+        scene.objects["Backdrop"].hide_viewport = True
+        S["sun"].hide_viewport = True
     for ob in bpy.context.selected_objects:
         ob.select_set(False)
     bpy.context.view_layer.update()
@@ -646,6 +656,15 @@ def tick():
             sun = bpy.data.objects.new("DreamSun", bpy.data.lights.new("DreamSun", 'SUN'))
             sun.data.energy, sun.data.angle = 4.0, math.radians(3.0)
             G["look_at"](sun, (-5.0, -5.0, 8.0), Vector((0.0, 0.0, 0.5)))
+            if S["man"].get("world_image"):                         # the far band: an all-round picture on the world
+                w = bpy.data.worlds.new("Dreamer Dome")
+                w.use_nodes = True
+                tex = w.node_tree.nodes.new("ShaderNodeTexEnvironment")
+                tex.image = bpy.data.images.load(S["man"]["world_image"])
+                bg = next(x for x in w.node_tree.nodes if x.type == 'BACKGROUND')
+                w.node_tree.links.new(tex.outputs["Color"], bg.inputs["Color"])
+                bg.inputs["Strength"].default_value = float(S["man"].get("world_strength", 1.0))
+                win.scene.world = w
             if S["man"].get("sun_towards"):                         # a sun guessed from the dream (sun_from_dream.py)
                 G["look_at"](sun, tuple(TARGET + Vector(S["man"]["sun_towards"]) * 10.0), TARGET)
             win.scene.collection.objects.link(sun)
@@ -774,7 +793,7 @@ def tick():
                 return 0.3
             shot = S["shots"].pop(0)
             name, names, lights, place = shot[:4]
-            show(names, lights)
+            show(names, lights, any(k in name for k in S["man"].get("world_shots", [])))
             if len(shot) > 4:
                 pose(shot[4], scene)
             if "gnome_mesh" in S["obs"]:

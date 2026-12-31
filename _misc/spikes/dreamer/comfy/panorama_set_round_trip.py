@@ -37,18 +37,23 @@ EYE, FAR, W, H = 1.6, 45.0, 1024, 512
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8188")
-    ap.add_argument("--plate", required=True)
+    ap.add_argument("--plate", default="")
+    ap.add_argument("--panorama", default="", help="an all-round picture that already exists (2:1); then nothing is dreamed here")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=600.0)
     R = {"prompt": PROMPT}
     t0 = time.perf_counter()
-    pano, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, 5, ["dreamer_pano_ref.png"], 2048, 1024, PROMPT),
-                         {"dreamer_pano_ref.png": open(args.plate, "rb").read()})
-    with open(os.path.join(args.out, "panorama.png"), "wb") as fh:
-        fh.write(pano)
-    R["dream_seconds"] = round(time.perf_counter() - t0, 1)
+    if args.panorama:
+        pano = open(args.panorama, "rb").read()
+        R = {"panorama_from": os.path.basename(args.panorama)}
+    else:
+        pano, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, 5, ["dreamer_pano_ref.png"], 2048, 1024, PROMPT),
+                             {"dreamer_pano_ref.png": open(args.plate, "rb").read()})
+        with open(os.path.join(args.out, "panorama.png"), "wb") as fh:
+            fh.write(pano)
+        R["dream_seconds"] = round(time.perf_counter() - t0, 1)
 
     spec = json.loads(urllib.request.urlopen(args.url + "/object_info/MoGePanoramaInference", timeout=20).read())["MoGePanoramaInference"]["input"]
     inputs, used = {}, {}

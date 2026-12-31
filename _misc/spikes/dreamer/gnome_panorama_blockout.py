@@ -43,6 +43,7 @@ try:
     cam.location = pos
     cam.rotation_euler = heading.to_track_quat('-Z', 'Y').to_euler()        # level, looking where the dream camera looks
     cam.data.type = 'PANO'
+    cam.data.clip_end = 5000.0
     where = None
     for holder, name in ((cam.data, "camera"), (getattr(cam.data, "cycles", None), "camera.cycles")):
         if holder is not None and hasattr(holder, "panorama_type"):

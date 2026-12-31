@@ -10,7 +10,8 @@ Throwaway (not shipped).  Changes against ``set_from_views_round_trip.py``:
 3. **The dream camera keeps its whole frame.**  View 0 is used complete, so through the dream camera
    the set is that plate.  The other views only add what view 0 cannot see: what lies outside its
    frame, or behind its surfaces.
-4. **A ground disc** in the dreams' ground colour under everything.
+4. **A ground disc** in the dreams' ground colour under everything (45 cm under: nearer, its large
+   points rose through the painted ground and hid it).
 
     python set_v2_round_trip.py --url http://127.0.0.1:8199 --dreams <dir with dream_0..5.png> --out <dir>
 """
@@ -142,7 +143,11 @@ def main():
         if b["info"]["fit_on_ground_r2"] < 0.9 or b["info"]["ground_pixels"] < 3000:      # a layer that cannot be tied to the floor is left out
             behind &= False
             R["views"][str(i)]["behind_left_out"] = True
-        for lay, base, key in ((a, ~a["edge"], "points_front"), (b, behind, "points_behind")):
+        front = ~a["edge"]
+        if a["info"]["ground_pixels"] < 3000:                      # no floor to tie this view to: its points would land anywhere
+            front &= False
+            R["views"][str(i)]["front_left_out"] = True
+        for lay, base, key in ((a, front, "points_front"), (b, behind, "points_behind")):
             P = lay["P"]
             keep = base & (P[..., 2] > -0.6)
             if i > 0:                                             # only what the dream camera cannot see
@@ -167,7 +172,7 @@ def main():
     step = 0.45
     gx, gy = np.meshgrid(np.arange(-FAR, FAR, step), np.arange(-FAR, FAR, step))
     disc = np.hypot(gx, gy) < FAR
-    D = np.stack([gx[disc], gy[disc], np.full(int(disc.sum()), -0.06)], axis=1)
+    D = np.stack([gx[disc], gy[disc], np.full(int(disc.sum()), -0.45)], axis=1)
     rng = np.random.default_rng(3)
     allP.append(D)
     allC.append(np.clip(col[None, :] + rng.normal(0.0, 0.025, (len(D), 1)), 0.0, 1.0))

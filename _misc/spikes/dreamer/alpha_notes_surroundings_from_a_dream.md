@@ -154,6 +154,9 @@ First poke on the gnome. The order is: take the light off the picture → read w
 1. **Delight before the splat, not after.** The generator copies painted light into 3D and invents a dark side for what it never saw.
 2. **The flat-colour picture is also the light meter.** Dream ÷ flat colour is the shading; a lamp fitted to it explained 37 % (6 % without).
 3. **A repaint delights fully but redraws; a division keeps the drawing but delights little.** The delight that keeps the drawing is open.
+5. **The light in a splat comes from the picture it was made from.** Three gentler ways (lamp only, delight in 3D, division) kept the
+   drawing and left the splat as it was, dark back included. The generator invents the back to match how the front is shaded, and
+   shifts its hue, so a later fix by colour cannot find it. Open: flat repaint for the broad colour, the dream's fine drawing over it.
 4. **The look is a dial, not a switch.** Emission = the dream exactly; diffuse on a delit splat = fully relit; most shots want between.
 
 ## 🧱 What the alpha needs from this

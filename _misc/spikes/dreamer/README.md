@@ -1835,3 +1835,37 @@ Files: `results/delight_three_ways.jpg` (dream, repainted flat, divided), `resul
 shading, normals, shading as fitted), `results/delight_relight_in_scene.jpg` (columns: as dreamed, repainted flat, divided;
 rows: no material, recovered lamp, warm low sun, one warm lamp seen from behind), `results/delight_results.json`,
 `results/delight_in_scene_results.json`. One run (the repaint ran twice with the same seed and gave the same numbers).
+
+### Delight, second round: three gentler ways, none of which moved the splat
+
+🧪 **Overview.** The maintainer found the division more usable than the flat repaint ("total flat missed all
+shading"), so this round tried to delight while keeping the drawing: take off only the fitted lamp, take the light
+off the finished splat in 3D, and a dial between emission and diffuse. All three keep the drawing. None of them
+changes the splat enough to matter, and the dark back stays. That is a result: it says where the light in a splat
+comes from, and it is not where these methods act.
+
+| Poke | Result |
+|---|---|
+| Take off only the lamp (dream ÷ fitted lamp on the estimated normals) | ⚠️ the picture stays the dream, no mud, a little more even (spread 0.72 → 0.63). As a splat it looks like the undelit one from every side |
+| Delight the finished splat in 3D (each point against the lit brightness of its own colour family, averaged over its neighbourhood) | ❌ no visible change, at half or full strength. Points in shade got twice as bright in numbers (0.078 → 0.158) and it does not show. On a made-up ball the same code brought a dark back up to the front exactly |
+| Emission-to-diffuse dial (0, 50, 100 %) | ✅ works as a material; the difference between the stops is small on this gnome under this lamp |
+| Key and fill from the dream (key from the fit, an unshadowed fill in the shade's colour) | ✅ as a rig; brighter and softer than the single sun |
+
+- **Why the 3D delight missed.** The back of the hat is not "the same red, darker". The generator painted it dark
+  maroon, a different hue, so it sits in another colour family and is compared only with itself. The made-up ball
+  had one hue. A colour-family rule cannot see a shadow that also shifts hue.
+- **Where the light in a splat comes from.** Only one thing so far changed the back: the flat repaint, the picture
+  the splat was made from. The generator reads how strongly the front is shaded and invents the back to match. So
+  the lever is the input picture, and "gentle" there means "dark back stays".
+- **A mistake of mine.** For the lamp-only way I refitted the lamp as ambient plus lamp and held the ambient above
+  zero by clamping it. The clamped fit explains less than nothing (−0.11); the lamp picture that was divided out
+  was too hard-edged as a result. The direction and colour of the lamp come from the first fit and stand.
+
+**What this points to.** The repaint is the tool that works; what was wrong with it is how much else it changed.
+Next is one picture built from two: the flat repaint for the broad colour, the dream for the fine drawing
+(outlines, cracks, brushwork) laid back over it. Then the generator sees an evenly lit thing and the artist still
+sees the dream's hand.
+
+Files: `results/delight_lamp_removed_ways.jpg` (dream, divided, lamp removed, the lamp taken off),
+`results/delight_lamp_removed_in_scene.jpg` (columns: as dreamed, divided, lamp removed; last row: the dial at 0, 50, 100 %),
+`results/delight_in_3d_in_scene.jpg` (columns: as dreamed, 3D delight half, full), `results/delight_*_results.json`. One run each.

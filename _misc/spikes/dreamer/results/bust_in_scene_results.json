@@ -1,0 +1,116 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "bust_as_dreamed": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.427,
+    0.415,
+    0.386
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 4.2,
+   "outline_overlap": 0.687,
+   "colour_difference": 0.219,
+   "best_score": 0.468,
+   "second_best_score": 0.458,
+   "worst_score": 0.138,
+   "turn_about_up_degrees": 260,
+   "moved_up_to_rest_on_floor": 0.377
+  },
+  "bust_flat": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.737,
+    0.746,
+    0.708
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 4.0562,
+   "outline_overlap": 0.645,
+   "colour_difference": 0.161,
+   "best_score": 0.484,
+   "second_best_score": 0.482,
+   "worst_score": 0.299,
+   "turn_about_up_degrees": 280,
+   "moved_up_to_rest_on_floor": 0.496
+  },
+  "bust_delit": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.465,
+    0.468,
+    0.454
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 4.1172,
+   "outline_overlap": 0.688,
+   "colour_difference": 0.27,
+   "best_score": 0.417,
+   "second_best_score": 0.414,
+   "worst_score": 0.139,
+   "turn_about_up_degrees": 265,
+   "moved_up_to_rest_on_floor": 0.393
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_b11_as_dreamed_no_material_plain.png",
+  "ui_b12_flat_no_material_plain.png",
+  "ui_b13_delit_no_material_plain.png",
+  "ui_b21_as_dreamed_rembrandt.png",
+  "ui_b22_flat_rembrandt.png",
+  "ui_b23_delit_rembrandt.png",
+  "ui_b31_as_dreamed_outdoors.png",
+  "ui_b32_flat_outdoors.png",
+  "ui_b33_delit_outdoors.png",
+  "ui_b41_as_dreamed_neon.png",
+  "ui_b42_flat_neon.png",
+  "ui_b43_delit_neon.png",
+  "ui_b51_as_dreamed_warm.png",
+  "ui_b52_flat_warm.png",
+  "ui_b53_delit_warm.png",
+  "ui_b61_as_dreamed_outdoors_from_behind.png",
+  "ui_b62_flat_outdoors_from_behind.png",
+  "ui_b63_delit_outdoors_from_behind.png"
+ ],
+ "blockout_parts": [
+  "Plinth",
+  "Socle",
+  "Chest",
+  "Neck",
+  "Head",
+  "BustBeard",
+  "BustNose"
+ ],
+ "splats_given_a_diffuse_material": 3,
+ "rigs_used": {
+  "ui_b11_as_dreamed_no_material_plain": "plain",
+  "ui_b12_flat_no_material_plain": "plain",
+  "ui_b13_delit_no_material_plain": "plain",
+  "ui_b21_as_dreamed_rembrandt": "rembrandt",
+  "ui_b22_flat_rembrandt": "rembrandt",
+  "ui_b23_delit_rembrandt": "rembrandt",
+  "ui_b31_as_dreamed_outdoors": "outdoors",
+  "ui_b32_flat_outdoors": "outdoors",
+  "ui_b33_delit_outdoors": "outdoors",
+  "ui_b41_as_dreamed_neon": "neon",
+  "ui_b42_flat_neon": "neon",
+  "ui_b43_delit_neon": "neon",
+  "ui_b51_as_dreamed_warm": "warm",
+  "ui_b52_flat_warm": "warm",
+  "ui_b53_delit_warm": "warm",
+  "ui_b61_as_dreamed_outdoors_from_behind": "outdoors",
+  "ui_b62_flat_outdoors_from_behind": "outdoors",
+  "ui_b63_delit_outdoors_from_behind": "outdoors"
+ },
+ "finished": true
+}

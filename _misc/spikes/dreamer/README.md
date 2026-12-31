@@ -1869,3 +1869,38 @@ sees the dream's hand.
 Files: `results/delight_lamp_removed_ways.jpg` (dream, divided, lamp removed, the lamp taken off),
 `results/delight_lamp_removed_in_scene.jpg` (columns: as dreamed, divided, lamp removed; last row: the dial at 0, 50, 100 %),
 `results/delight_in_3d_in_scene.jpg` (columns: as dreamed, 3D delight half, full), `results/delight_*_results.json`. One run each.
+
+### A second subject from scratch: a marble bust, delit, under four lamp setups
+
+🗿 **Overview.** No more gnome. A bust was blocked out from seven plain shapes, dreamed as marble, delit, made into
+splats and lit four ways in the viewport: Rembrandt, outdoors, neon, warm. The whole chain ran on a new subject at
+the first go, and the four setups read as four different shots of the same statue. The delight that the gnome
+pointed to (broad colour from a flat repaint, fine drawing from the dream) took the painted light off the picture
+and kept the veins and the face. Two things did not come out as asked: the dream is smooth marble, not gouache
+with brush strokes, and it did not keep the blockout's size.
+
+| Step | Result |
+|---|---|
+| Blockout (plinth, socle, chest, neck, head, beard, nose) rendered through the dream camera | ✅ |
+| Dream (5.8 s) | ⚠️ a convincing marble bust with veins. ❌ not gouache: no visible brush strokes. ❌ larger than the blockout and with a second plinth step (outlines overlap 0.22) |
+| The painted light, read from the dream | ✅ one lamp explains 72 % of the shading (the gnome: 37 %). It says "from the right"; the dream was asked for upper left and painted it from the right, so the reading agrees with the picture, not with the prompt |
+| Delight: broad colour × fine drawing | ✅ left half over right half brightness 0.44 → 0.81 (flat repaint: 0.86). Fine drawing kept: 7.9 → 8.8 (flat repaint: 1.9, veins and face gone) |
+| Three splats (13 to 15 s each), registered to the blockout | ✅ outline overlap 0.65 to 0.69, lower than the gnome's because the dream outgrew the blockout |
+| Four lamp setups, rendered mode, diffuse material | ✅ Rembrandt (one warm lamp high to the side, dark room), outdoors (sun, sky fill), neon (magenta and cyan), warm (one low orange lamp). All read correctly on all splats |
+
+- **What the delight buys here.** On the as-dreamed splat the old painted shadow stays on its side whatever the new
+  lamp does; under the Rembrandt lamp, which comes from the other side, the face is dim where the dream had shade.
+  The delit splat is evenly white marble that the lamp alone shapes. The difference is real but modest in front views.
+- **The back is not settled.** Seen from behind under the outdoor sun, as-dreamed and delit are dark at the back and
+  the flat repaint is white. But with a lamp behind (neon, last row) every version's back lights up fully. So part
+  of that darkness is honest shadow from my sun standing in front, and I cannot separate the two from these shots.
+  The 3D delight (which suits a one-colour thing like marble) lifted shaded points from 0.22 to 0.49 in numbers
+  and changed the picture little.
+- **Flaws to know.** The cut-out took a crescent of the floor's shadow with it: a black ring at the plinth.
+  The flat repaint's splat shows grain under a hard lamp. My first outdoor setup was blown out (white marble, sun 5,
+  full sky); the second run halves it.
+
+Files: `results/bust_blockout_dream_delight.jpg` (blockout, dream, cut-out; flat repaint, delit, the painted light),
+`results/bust_relight_four_lamp_setups.jpg` (columns: as dreamed, delit, delit + 3D; rows: Rembrandt, outdoors, neon, warm,
+outdoors from behind, neon from behind), `results/bust_relight_first.jpg` (first run, with the flat repaint as middle column),
+`results/bust_results.json`, `results/bust_in_scene_results.json`, `results/bust_delit_3d_results.json`. One run.

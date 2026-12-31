@@ -159,6 +159,18 @@ First poke on the gnome. The order is: take the light off the picture → read w
    shifts its hue, so a later fix by colour cannot find it. Open: flat repaint for the broad colour, the dream's fine drawing over it.
 4. **The look is a dial, not a switch.** Emission = the dream exactly; diffuse on a delit splat = fully relit; most shots want between.
 
+### Second subject: a marble bust (2026-12-31)
+
+The chain held on a new thing at the first go: blockout → dream → delight → splat → four lamp setups (Rembrandt, outdoors, neon, warm).
+
+6. **Delight = broad colour × fine drawing.** Broad colour from a flat repaint, fine drawing from the dream (each pixel against its
+   own surroundings). It took the painted light off (left over right 0.44 → 0.81) and kept the veins and the face.
+7. **One-material things are the easy case.** One lamp explained 72 % of the bust's painted light, 37 % of the gnome's.
+8. **Lamp setups are data.** A setup is a few lamps, the surrounding light and the backdrop; four of them were a dozen lines.
+   Named setups ("Rembrandt", "neon") are an obvious thing to ship.
+9. **The dream does not obey size or style reliably.** It outgrew the blockout and ignored "gouache with brush strokes".
+   The blockout has to bind harder (as a layout that is checked), and style needs more than a sentence.
+
 ## 🧱 What the alpha needs from this
 
 | Piece | From the spike | Still to design |

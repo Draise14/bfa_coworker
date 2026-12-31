@@ -1,0 +1,130 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "boulder": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.328,
+    0.405,
+    0.286
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.6459,
+   "outline_overlap": 0.665,
+   "colour_difference": 0.133,
+   "best_score": 0.532,
+   "second_best_score": 0.532,
+   "worst_score": 0.432,
+   "turn_about_up_degrees": 285,
+   "moved_up_to_rest_on_floor": 0.105
+  },
+  "gnome": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.309,
+    0.331,
+    0.278
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0599,
+   "outline_overlap": 0.809,
+   "colour_difference": 0.188,
+   "best_score": 0.62,
+   "second_best_score": 0.615,
+   "worst_score": 0.35,
+   "turn_about_up_degrees": 220,
+   "moved_up_to_rest_on_boulder": 0.089
+  },
+  "mushroom": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.335,
+    0.357,
+    0.34
+   ],
+   "points": 131072,
+   "depth_from": "ray onto Stone",
+   "scale": 0.3589,
+   "outline_overlap": 0.776,
+   "colour_difference": 0.215,
+   "best_score": 0.561,
+   "second_best_score": 0.56,
+   "worst_score": 0.396,
+   "turn_about_up_degrees": 275,
+   "moved_up_to_rest_on_boulder": 0.127
+  },
+  "gnome_delit": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.463,
+    0.434,
+    0.329
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 2.9998,
+   "outline_overlap": 0.787,
+   "colour_difference": 0.233,
+   "best_score": 0.553,
+   "second_best_score": 0.549,
+   "worst_score": 0.296,
+   "turn_about_up_degrees": 215,
+   "moved_up_to_rest_on_boulder": 0.052
+  },
+  "gnome_divided": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.313,
+    0.324,
+    0.271
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0177,
+   "outline_overlap": 0.82,
+   "colour_difference": 0.19,
+   "best_score": 0.63,
+   "second_best_score": 0.625,
+   "worst_score": 0.37,
+   "turn_about_up_degrees": 215,
+   "moved_up_to_rest_on_boulder": 0.068
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_e11_as_dreamed_no_material.png",
+  "ui_e12_repainted_flat_no_material.png",
+  "ui_e13_divided_no_material.png",
+  "ui_e21_as_dreamed_recovered_lamp.png",
+  "ui_e22_repainted_flat_recovered_lamp.png",
+  "ui_e23_divided_recovered_lamp.png",
+  "ui_e31_as_dreamed_warm_low_right.png",
+  "ui_e32_repainted_flat_warm_low_right.png",
+  "ui_e33_divided_warm_low_right.png",
+  "ui_e41_as_dreamed_lamp_only_from_the_side.png",
+  "ui_e42_repainted_flat_lamp_only_from_the_side.png",
+  "ui_e43_divided_lamp_only_from_the_side.png"
+ ],
+ "splats_given_a_diffuse_material": 5,
+ "rigs_used": {
+  "ui_e21_as_dreamed_recovered_lamp": "recovered",
+  "ui_e22_repainted_flat_recovered_lamp": "recovered",
+  "ui_e23_divided_recovered_lamp": "recovered",
+  "ui_e31_as_dreamed_warm_low_right": "warm_low_right",
+  "ui_e32_repainted_flat_warm_low_right": "warm_low_right",
+  "ui_e33_divided_warm_low_right": "warm_low_right",
+  "ui_e41_as_dreamed_lamp_only_from_the_side": "lamp_only",
+  "ui_e42_repainted_flat_lamp_only_from_the_side": "lamp_only",
+  "ui_e43_divided_lamp_only_from_the_side": "lamp_only"
+ },
+ "finished": true
+}

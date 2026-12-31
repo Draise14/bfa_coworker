@@ -1797,3 +1797,41 @@ splat with no material. And the capture is in rendered mode with the sun on, whi
 Files: `results/dreamer_spike_proof_of_work_lit.mp4` (the new capture, 17 s), `results/dreamer_spike_proof_of_work_lit_sheet.jpg`,
 `results/splats_take_light_hero.jpg` (top left: no material; top right and bottom left: diffuse; bottom right: world, no
 material), `results/splats_take_light_world.jpg` (world with the diffuse material), `results/splats_take_light_results.json`. One run.
+
+### Delight, then relight: the gnome without its painted light, under new lamps
+
+🔦 **Overview.** A splat made from a dream carries the dream's light and shadows wherever it goes. This poke takes
+the light off before the splat is made, and reads what that light was. The principle works: a gnome repainted in
+flat colour becomes a splat that answers cleanly to any lamp, from any side. But the repaint changed the drawing
+(a simpler face, no brushwork), and my gentler second way, dividing the dream by its own shading, kept the drawing
+and removed too little. The right delight sits between the two and is not found yet. Reading the lamp from the
+picture went from useless to usable.
+
+| Step | Result |
+|---|---|
+| Delight by repaint (the image model: "flat even colour only", 6.5 s) | ✅ light gone: brightness spread within one colour 0.72 → 0.43, outline kept 98 %. ❌ it is another drawing: flat cartoon, new eyes and nose, cracks and brushwork gone |
+| What the light was (shading = dream / flat; then ambient + normal · lamp) | ✅ the shading picture looks like a clay render of the gnome. One lamp explains 37 % of it (the first try, with no flat colour, explained 6 %): from the right, above, in front, 50° up, warm (1.00, 0.87, 0.76), shade slightly violet |
+| Delight by division (dream ÷ its smoothed shading) | ⚠️ keeps the drawing, but removes little (0.72 → 0.57) and muddies some colours (hat, nose). As a splat it behaves like the undelit one |
+| Splats of both (13 to 14 s each), registered like the original | ✅ outline overlap 0.79 and 0.82 (original 0.81) |
+| Under new lamps, rendered mode, diffuse material | ✅ repainted flat: lit side bright, shaded side dark, clean colour on the back. As dreamed and divided: the painted light stays and the new light adds on top |
+
+- **The back shows why this matters most.** Seen from behind under one warm lamp, the as-dreamed splat's back is
+  near black: the generator invented a shadow side for the part the dream never showed, and that darkness is baked
+  in. The delit splat's back is the hat's own red and the coat's own green, lit by the lamp.
+- **"Recovered lamp" does not give the dream back.** Lighting the delit gnome with the lamp read from the dream gives
+  a correctly lit flat cartoon, not the dream: the painterly detail the repaint threw away is not in the light.
+- **My detail measure is misleading** (it scores the flat repaint above the dream, because black outlines count as
+  detail). Judged by eye.
+
+**Next for this route.**
+1. A delight that keeps the drawing: tell the image model what to keep (brushwork, cracks, the face) as firmly as
+   what to remove; or use a model made for delighting (one is on the Z drive, `hunyuan3d-delight-v2-0`, not wired
+   up here, licence unread).
+2. Lamps from the picture as a rig, not one sun: key from the fit, fill from the shade colour, and a second lamp for
+   what one lamp leaves unexplained (63 %).
+3. Emission and diffuse mixed per splat: a slider from "exactly the dream" to "fully relit".
+
+Files: `results/delight_three_ways.jpg` (dream, repainted flat, divided), `results/delight_light_found.jpg` (dream, flat,
+shading, normals, shading as fitted), `results/delight_relight_in_scene.jpg` (columns: as dreamed, repainted flat, divided;
+rows: no material, recovered lamp, warm low sun, one warm lamp seen from behind), `results/delight_results.json`,
+`results/delight_in_scene_results.json`. One run (the repaint ran twice with the same seed and gave the same numbers).

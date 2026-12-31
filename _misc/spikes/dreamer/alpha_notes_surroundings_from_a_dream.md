@@ -145,6 +145,17 @@ the second "lit points" copy made to get around that is not needed.
 Consequence for the design: one object per thing, and the look is a choice per splat: emission keeps the dream's painted light
 exactly (WYSIWYG with the dream), diffuse lets the scene's lamps relight it.
 
+## 🔦 Usable splats: delight, then relight (maintainer's question, 2026-12-31)
+
+> "Shadows and light are baked in... not usable to relight or move around in a new scene context."
+
+First poke on the gnome. The order is: take the light off the picture → read what the light was → splat → diffuse material → lamps.
+
+1. **Delight before the splat, not after.** The generator copies painted light into 3D and invents a dark side for what it never saw.
+2. **The flat-colour picture is also the light meter.** Dream ÷ flat colour is the shading; a lamp fitted to it explained 37 % (6 % without).
+3. **A repaint delights fully but redraws; a division keeps the drawing but delights little.** The delight that keeps the drawing is open.
+4. **The look is a dial, not a switch.** Emission = the dream exactly; diffuse on a delit splat = fully relit; most shots want between.
+
 ## 🧱 What the alpha needs from this
 
 | Piece | From the spike | Still to design |

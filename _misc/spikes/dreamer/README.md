@@ -1426,3 +1426,37 @@ empty 360; the finished 360), `results/dome_from_dream_ground_truth_check.jpg`, 
 `results/dome_from_dream_sheet.jpg` (dome alone; dome and props; set, dome and props; turned 45°; turned 90°; stepped
 3 m right; dome and props turned 90°; the set alone from above), `results/dome_from_dream_results.json`,
 `results/dome_from_dream_depth_set_results.json`. One run (two for the dome's facing).
+
+## Walking the frustum out: the dream's own forest, all the way round
+
+🚶 **Overview.** This is the first build where the surroundings are the dream's own forest on every side. The dream
+camera's plate was widened, then the camera turned in 40° steps, right and left in turn, and each new view was
+dreamed only where earlier views showed nothing yet. Stitched into one all-round band and put on the world dome,
+the gnome sits in his own forest from the front, the side and behind. Where the two ways round meet at the back
+they do not agree, the forest repeats itself, and it is still a dome without depth.
+
+| Step | Result |
+|---|---|
+| Widen the plate from 40° to 75° | ✅ a believable wider view of the same place. ⚠️ klein redrew the plate itself by 8.5 % while doing it; the plate is laid back afterwards, so the source view stays exact |
+| Turn 40° at a time, eight more views | ✅ each continues its neighbour: same trees crossing the join, same ground, same mist. About 4 s a view, 36 s for all nine. klein changed what was already known by 2 to 4 %; grey left unpainted in at most 3 % of a new part |
+| Why turning needs no depth | A camera that only turns sees the same world from the same point, so what a neighbour shows can be laid into the new view exactly. That is what makes the overlap a hard fact rather than a hint |
+| Closing the ring (+160° meets −160°) | ❌ they were built without seeing each other and they differ by 0.23 where they overlap (neighbours built one from the other: 0.0004). The stitch has a hard seam behind the camera |
+| One all-round picture | ⚠️ a band from 48° below to 27° above the horizon (41 % of the sphere); above and below are flat colours |
+| On the world dome, with the props | ✅ through the dream camera it is the plate; turned 40°, 90°, 180° and 270° it is still the same forest in the same style |
+
+**What is wrong in the pictures.**
+
+- **It repeats.** Nearly every view got the same big tree with the same forked branch and the same grass tuft: one
+  prompt, one seed, and each view copies what it sees. Around the ring that reads as a pattern.
+- **The ground rolls.** Each view tilts its ground a little differently, so the stitched floor waves.
+- **Soft ghosts at joins.** Where a laid-in part fades into a painted part there is sometimes a faint double edge.
+- **No depth, no light.** It is a picture on a dome: no parallax when the camera moves, and splats take no light from it.
+
+**Next for this route.** A last view that sees both ends, to close the ring; a ring looking up and one looking down
+for the whole sphere; vary seed and wording per view against the repeats; then the depth estimate on the finished
+360, as in the dome poke, with the safe zone and far cut.
+
+Files: `comfy/walk_out_round_trip.py`, `results/walk_out_360.jpg`, `results/walk_out_steps.jpg` (plate in the wide
+view; painted; the next view with its neighbour laid in; painted), `results/walk_out_views_strip.jpg` (the nine views,
+left to right as you turn), `results/walk_out_closing_pair.jpg`, `results/walk_out_dome_sheet.jpg` (dome alone; with
+props; turned 40°, 90°, 180°, 270°), `results/walk_out_ui_turned_40.jpg`, `results/walk_out_results.json`. One run.

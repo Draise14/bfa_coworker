@@ -165,7 +165,7 @@ def quat_of(m):
     return np.array([w, math.copysign(x, m[2, 1] - m[1, 2]), math.copysign(y, m[0, 2] - m[2, 0]), math.copysign(z, m[1, 0] - m[0, 1])])
 
 
-def place(v, centre, cam, mask, dream):
+def place(v, centre, cam, mask, dream, trim=True):
     """Put a block's splat on its square.  Returns the rewritten points, what was measured, and (positions, colours) of what is kept."""
     P = np.stack([v["x"], v["y"], v["z"]], axis=1).astype(np.float64)
     seen = 1.0 / (1.0 + np.exp(-v["opacity"].astype(np.float64))) > 0.3
@@ -217,6 +217,8 @@ def place(v, centre, cam, mask, dream):
     half = SIDE / 2.0
     out_of_square = (np.abs(W[:, 0] - centre[0]) > half + 0.15) | (np.abs(W[:, 1] - centre[1]) > half + 0.15)
     keep = (W[:, 2] > -0.03) & ~(out_of_square & (W[:, 2] < 1.0))
+    if not trim:                                                 # the first trim cut holes into uneven ground: keep every point
+        keep = np.ones(len(W), dtype=bool)
     q = quat_of(Rz @ BASE)
     r = np.stack([v["rot_0"], v["rot_1"], v["rot_2"], v["rot_3"]], axis=1).astype(np.float64)
     r /= np.maximum(np.linalg.norm(r, axis=1, keepdims=True), 1e-9)
@@ -248,8 +250,35 @@ def main():
     ap.add_argument("--see-neighbours", action="store_true")
     ap.add_argument("--gaussians", type=int, default=262144)
     ap.add_argument("--layout-only", action="store_true")
+    ap.add_argument("--no-trim", action="store_true", help="keep every point of each block (soil edge included)")
+    ap.add_argument("--place-only", action="store_true", help="no dreaming: stand the splats already in --out on their squares again")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    if args.place_only:
+        R, items = {"block_side_metres": SIDE, "trimmed": not args.no_trim, "tiles": {}}, []
+        for gx, gy in ORDER:
+            name = "tile_%d_%d" % (gx, gy)
+            raw = os.path.join(args.out, "raw_%s.ply" % name)
+            if not os.path.exists(raw):
+                continue
+            centre = [gx * SIDE, gy * SIDE]
+            cut = Image.open(os.path.join(args.out, "cut_%s.png" % name))
+            placed, info, _pts = place(read_ply(raw), centre, camera_for(centre), np.asarray(cut.split()[-1]) > 127, cut.convert("RGB"), trim=not args.no_trim)
+            ply = os.path.join(args.out, "placed_%s%s.ply" % ("whole_" if args.no_trim else "", name))
+            write_ply(ply, placed)
+            P = np.stack([placed["x"], placed["y"], placed["z"]], axis=1)
+            g = P[P[:, 2] < 0.3]
+            cover = np.histogram2d(g[:, 0] - centre[0], g[:, 1] - centre[1], bins=20, range=[[-5, 5], [-5, 5]])[0] > 3
+            info["ground_covers_share_of_the_square"] = round(float(cover.mean()), 2)
+            info["lowest_point_metres"] = round(float(np.percentile(P[:, 2], 1)), 2)
+            R["tiles"][name] = info
+            items.append({"name": "block_%d_%d" % (gx, gy), "kind": "placed", "ply": ply})
+        tag = "whole" if args.no_trim else "trimmed"
+        json.dump(items, open(os.path.join(args.out, "tile_items_%s.json" % tag), "w", encoding="utf-8"), indent=1)
+        json.dump(R, open(os.path.join(args.out, "tile_grid_results_%s.json" % tag), "w", encoding="utf-8"), indent=1)
+        print(json.dumps(R)[:2500], flush=True)
+        print("PLACED AGAIN", flush=True)
+        return
     R, items, rows, built = {"block_side_metres": SIDE, "tiles_see_their_neighbours": args.see_neighbours, "tiles": {}}, [], [], []
     if not args.layout_only:
         from comfy_client import ComfyClient

@@ -389,6 +389,50 @@ def place_block(ob, item, cam_ob, P, C):
             "height_metres": round(float((z_high - mid[2]) * s), 2)}
 
 
+def splat_material(ob, on=True):
+    """A real splat that takes light: it arrives with no material; give it one whose surface is diffuse, not emission.
+
+    (From the maintainer: new material slot, swap the emission for a diffuse BSDF.)  The colour is the
+    splat's own, read from the attribute the import stores.
+    """
+    pc = ob.data
+    pc.materials.clear()
+    if not on:
+        return
+    mat = bpy.data.materials.get("Dreamer splat diffuse")
+    if mat is None:
+        mat = bpy.data.materials.new("Dreamer splat diffuse")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        for nd in list(nt.nodes):
+            nt.nodes.remove(nd)
+        N, L = nt.nodes.new, nt.links.new
+        att = N("ShaderNodeAttribute")
+        att.attribute_type, att.attribute_name = 'GEOMETRY', "radiance:base"
+        mad = N("ShaderNodeVectorMath")
+        mad.operation = 'MULTIPLY_ADD'                              # shown colour = 0.5 + 0.2821 * stored value
+        L(att.outputs["Vector"], mad.inputs[0])
+        mad.inputs[1].default_value = (0.28209, 0.28209, 0.28209)
+        mad.inputs[2].default_value = (0.5, 0.5, 0.5)
+        gam = N("ShaderNodeGamma")
+        L(mad.outputs["Vector"], gam.inputs["Color"])
+        gam.inputs["Gamma"].default_value = 2.2
+        dif = N("ShaderNodeBsdfDiffuse")
+        L(gam.outputs["Color"], dif.inputs["Color"])
+        out = N("ShaderNodeOutputMaterial")
+        L(dif.outputs["BSDF"], out.inputs["Surface"])
+    pc.materials.append(mat)
+
+
+def splats_take_light(on):
+    n = 0
+    for ob in S["obs"].values():
+        if getattr(ob.data, "type", None) == 'GAUSSIAN_SPLAT':
+            splat_material(ob, on)
+            n += 1
+    return n
+
+
 def lit_copy(ob):
     """The same points as plain lit points: a diffuse surface that takes light and casts shadows."""
     lit = ob.copy()
@@ -736,6 +780,10 @@ def film_apply(fr, scene):
             for nm in parts:
                 scene.objects[nm].hide_viewport = False
                 scene.objects[nm].display_type = 'WIRE'
+        if fr.get("sun"):                                         # rendered mode with the sun: light and cast shadows
+            S["space"].shading.type = 'RENDERED'
+            S["space"].shading.use_scene_lights = True
+            S["sun"].hide_viewport = False
     cam.data.show_background_images = what == "dream"
     if fr.get("head") is not None:
         deg = fr["head"][0] + (fr["head"][1] - fr["head"][0]) * fr["t"]
@@ -833,7 +881,8 @@ def tick():
                     if item.get("kind") == "placed":              # already in the scene's own coordinates: nothing to fit
                         ob, how = import_splat(name, item["ply"])
                         S["obs"][name] = ob
-                        R["items"][name] = {"import": how, "type": ob.data.type, "points": len(ob.data.points), "placed_as_written": True}
+                        R["items"][name] = {"import": how, "type": ob.data.type, "points": len(ob.data.points), "placed_as_written": True,
+                                            "materials_on_import": len(ob.data.materials)}
                         continue
                     if item.get("kind") == "mesh":
                         ob, rec = import_mesh(name, item["glb"]), {"import": "glTF import", "vertices": 0}
@@ -940,6 +989,8 @@ def tick():
             if not S["shots"]:
                 if S["man"].get("film") and "film" not in S:
                     S["film"], S["film_n"] = film_frames(S["man"]["film"]), 0
+                    if S["man"].get("splat_material"):
+                        R["splats_given_a_diffuse_material"] = splats_take_light(True)
                     R["film"] = {"frames": len(S["film"]), "labels": [[st["label"], int(st.get("frames", 1))] for st in S["man"]["film"]]}
                     S["phase"] = "film_set"
                     return 0.3
@@ -948,6 +999,12 @@ def tick():
             shot = S["shots"].pop(0)
             name, names, lights, place = shot[:4]
             show(names, lights, any(k in name for k in S["man"].get("world_shots", [])))
+            if S["man"].get("splat_material"):
+                R["splats_given_a_diffuse_material"] = splats_take_light("no_material" not in name)
+            if "with_sun" in name:                                # sun together with the world (show() takes the sun away when the world is on)
+                S["space"].shading.type = 'RENDERED'
+                S["space"].shading.use_scene_lights = True
+                S["sun"].hide_viewport = False
             if len(shot) > 4:
                 pose(shot[4], scene)
             if "gnome_mesh" in S["obs"]:
@@ -973,7 +1030,11 @@ def tick():
                 return 0.3
             film_apply(S["film"][S["film_n"]], scene)
             S["phase"] = "film_take"
-            return 0.45 if S["film_n"] == 0 or S["film"][S["film_n"]]["label"] != S["film"][S["film_n"] - 1]["label"] else 0.12
+            fr = S["film"][S["film_n"]]
+            new = S["film_n"] == 0 or fr["label"] != S["film"][S["film_n"] - 1]["label"]
+            if fr.get("sun"):                                     # rendered mode needs a moment to settle after every change
+                return 2.5 if new else float(S["man"].get("film_wait", 0.6))
+            return 0.45 if new else 0.12
         if ph == "film_take":
             screenshot("ui_film_%04d" % S["film_n"])
             R["screenshots"].pop()

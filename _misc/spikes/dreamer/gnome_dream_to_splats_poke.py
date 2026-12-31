@@ -789,6 +789,95 @@ def blockout(scene, spec):
     return names
 
 
+def hands_on(spec, base):
+    """One file to open and play with: a scene per light setup, each with the splat, its own lamps, world and backdrop.
+
+    Everything is real scene data (lamps, a world), nothing depends on the viewport's own studio light,
+    so what is seen in rendered mode is what a render gives.
+    """
+    made = []
+    floor, back, cam0 = base.objects["Floor"], base.objects["Backdrop"], S["cams"][0]
+    for sc in spec["scenes"]:
+        rig = S["man"]["rigs"][sc["rig"]]
+        scene = bpy.data.scenes.new(sc["name"])
+        scene.render.engine = base.render.engine
+        scene.render.resolution_x = scene.render.resolution_y = base.render.resolution_x
+        scene.view_settings.view_transform = base.view_settings.view_transform
+        ob = S["obs"][sc["thing"]]
+        if not sc.get("material", True):                         # the splat exactly as made: its own copy, with no material
+            ob = ob.copy()
+            ob.data = ob.data.copy()
+            ob.data.materials.clear()
+            ob.name = sc["thing"] + " (no material)"
+        ob.hide_viewport = False
+        scene.collection.objects.link(ob)
+        scene.collection.objects.link(floor)
+        bd = back.copy()
+        bd.data = back.data.copy()
+        bm = bpy.data.materials.new("Backdrop " + sc["name"])
+        bm.use_nodes = True
+        next(n for n in bm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs["Base Color"].default_value = tuple(rig.get("backdrop", (0.55, 0.75, 0.95))) + (1.0,)
+        bd.data.materials.clear()
+        bd.data.materials.append(bm)
+        bd.visible_shadow = False
+        bd.hide_viewport = False
+        scene.collection.objects.link(bd)
+        cam = cam0.copy()
+        cam.data = cam0.data.copy()
+        cam.name = "Camera " + sc["name"]
+        cam.data.background_images.clear()
+        cam.data.show_background_images = False
+        if sc.get("behind"):                                      # the dream this setup is compared with: switch "Background Images" on at the camera
+            bg = cam.data.background_images.new()
+            bg.image = bpy.data.images.load(sc["behind"], check_existing=True)
+            bg.alpha, bg.display_depth = 0.5, 'FRONT'
+            bg.image.pack()
+        scene.collection.objects.link(cam)
+        scene.camera = cam
+
+        def sun(name, towards, energy, color, angle, shadow=True):
+            lo = bpy.data.objects.new(name, bpy.data.lights.new(name, 'SUN'))
+            lo.data.energy, lo.data.color, lo.data.angle, lo.data.use_shadow = float(energy), tuple(color), math.radians(angle), shadow
+            G["look_at"](lo, tuple(TARGET + Vector(towards).normalized() * 10.0), TARGET)
+            scene.collection.objects.link(lo)
+
+        if float(rig.get("sun_energy", 4.0)) > 0.0:
+            sun("Sun " + sc["name"], rig.get("sun_towards", (-5.0, -5.0, 7.5)), rig.get("sun_energy", 4.0), rig.get("sun_color", (1.0, 1.0, 1.0)), rig.get("sun_angle_degrees", 3.0))
+        if rig.get("fill"):
+            sun("Fill " + sc["name"], rig["fill"]["towards"], rig["fill"]["energy"], rig["fill"].get("color", (1.0, 1.0, 1.0)), 10.0, False)
+        for key in ("point", "point2"):
+            if rig.get(key):
+                lo = bpy.data.objects.new("Lamp %s %s" % (key, sc["name"]), bpy.data.lights.new("Lamp %s %s" % (key, sc["name"]), 'POINT'))
+                lo.location = rig[key]["at"]
+                lo.data.energy, lo.data.color = float(rig[key]["energy"]), tuple(rig[key].get("color", (1.0, 1.0, 1.0)))
+                lo.data.shadow_soft_size = float(rig[key].get("soft", 0.25))
+                scene.collection.objects.link(lo)
+        w = bpy.data.worlds.new("World " + sc["name"])
+        w.use_nodes = True
+        bgn = next(x for x in w.node_tree.nodes if x.type == 'BACKGROUND')
+        bgn.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        bgn.inputs["Strength"].default_value = float(rig.get("ambient", 1.0)) * float(spec.get("ambient_scale", 0.5))
+        scene.world = w
+        made.append(sc["name"])
+    for im in bpy.data.images:
+        try:
+            if im.filepath and not im.packed_file:
+                im.pack()
+        except Exception:
+            pass
+    first = bpy.data.scenes[made[0]]
+    S["win"].scene = first
+    sp = S["space"]
+    sp.shading.type = 'RENDERED'
+    sp.shading.use_scene_lights_render = True
+    sp.shading.use_scene_world_render = True
+    sp.overlay.show_overlays = True
+    sp.region_3d.view_perspective = 'CAMERA'
+    os.makedirs(os.path.dirname(spec["save_to"]), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=spec["save_to"])
+    return made
+
+
 def film_frames(steps):
     """A list of steps (see the manifest's ``film``) spread into single frames."""
     out = []
@@ -1155,6 +1244,9 @@ def tick():
         if ph == "end":
             show([n for n in ("forest", "lit_boulder", "gnome_mesh", "lit_mushroom") if n in S["obs"]], True)
             through(S["cams"][0])
+            if S["man"].get("hands_on"):
+                R["hands_on_scenes"] = hands_on(S["man"]["hands_on"], scene)
+                R["hands_on_file"] = S["man"]["hands_on"]["save_to"]
             if S["man"].get("save_blend"):                         # off unless asked: every run left an 80 MB file and filled the maintainer's C: drive
                 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "gnome_dream_to_splats.blend"))
             R["finished"] = True

@@ -26,6 +26,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bust_delight_round_trip import FLAT as FLAT_REPAINT, masked_soft   # noqa: E402
 from comfy_client import ComfyClient                              # noqa: E402
 from delight_relight_round_trip import normals_of                # noqa: E402
 from flat_then_lit_round_trip import FLAT, FREE, W, lum, read_light   # noqa: E402
@@ -56,6 +57,8 @@ def main():
     ap.add_argument("--lens", type=float, default=50.0)
     ap.add_argument("--gaussians", type=int, default=131072)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--unlit-passes", type=int, default=3, help="how many times the unlit dream is edited again to remove what shadow is left")
+    ap.add_argument("--fine", type=int, default=8, help="pixels: shading broader than this is taken off at the end, drawing finer than this stays")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -73,20 +76,36 @@ def main():
         return im
 
     first = dream("unlit_first", [block], FLAT, args.seed)
-    unlit = dream("unlit", [first], UNSHADOW, args.seed + 5)
+    steps, unlit = [("first", first)], first
+    for i in range(args.unlit_passes):                            # the same edit again and again: each takes off a little more
+        unlit = dream("unlit_pass_%d" % (i + 1), [unlit], UNSHADOW, args.seed + 5 + i)
+        steps.append(("edit_%d" % (i + 1), unlit))
+    unlit.save(os.path.join(args.out, "unlit.png"))
     creative = dream("dream_creative", [unlit], FREE, args.seed + 2)
     scene = dream("dream_from_scene", [unlit], SCENE, args.seed + 3)
 
     subject = np.asarray(alpha_of(client, png(unlit)).resize((N, N))) > 127
     s0 = np.asarray(alpha_of(client, png(first)).resize((N, N))) > 127
-    xs = np.nonzero(subject.any(axis=0))[0]
+    R["unlit"]["outline_kept_through_all_edits"] = round(float((s0 & subject).sum()) / max(float((s0 | subject).sum()), 1.0), 3)
+    both = s0 & subject
+    xs = np.nonzero(both.any(axis=0))[0]
     mid = (xs.min() + xs.max()) // 2
-    for tag, im, m in (("first", first, s0 & subject), ("after_removing_what_shadow_was_left", unlit, s0 & subject)):
+
+    def measure(im, m):
         l = lum(im)
         med = float(np.median(l[m]))
-        R["unlit"][tag] = {"left_half_over_right_half_brightness": round(float(l[:, :mid][m[:, :mid]].mean() / max(float(l[:, mid:][m[:, mid:]].mean()), 1e-3)), 2),
-                           "share_of_the_thing_darker_than_half_its_usual_brightness": round(float((l[m] < 0.5 * med).mean()), 3)}
-    R["unlit"]["outline_kept_by_the_second_edit"] = round(float((s0 & subject).sum()) / max(float((s0 | subject).sum()), 1.0), 3)
+        fine = np.log(np.clip(np.where(m, l / np.maximum(masked_soft(l, m, 6), 1e-3), 1.0), 0.3, 3.0))
+        return {"left_half_over_right_half_brightness": round(float(l[:, :mid][m[:, :mid]].mean() / max(float(l[:, mid:][m[:, mid:]].mean()), 1e-3)), 2),
+                "share_darker_than_half_its_usual_brightness": round(float((l[m] < 0.5 * med).mean()), 3),
+                "share_darker_than_three_quarters": round(float((l[m] < 0.75 * med).mean()), 3)}, fine
+
+    fine0 = None
+    for tag, im in steps:
+        rec, fine = measure(im, both)
+        if fine0 is None:
+            fine0 = fine
+        rec["fine_drawing_kept_from_the_first"] = round(float(np.corrcoef(fine0[both], fine[both])[0, 1]), 3)
+        R["unlit"][tag] = rec
 
     cut, box = cut_out(unlit, subject)
     cut = cut.resize((N, N), Image.LANCZOS)
@@ -94,6 +113,38 @@ def main():
     cut.save(cut_path)
     white = Image.new("RGB", (N, N), (255, 255, 255))
     white.paste(cut, (0, 0), cut)
+    # last step, plain numbers: broad colour from a flat repaint, fine drawing from the edited dream.  Takes off the shading
+    # the edits could not (under the beard, on the shoulder) and keeps what is smaller than --fine pixels (veins, curls, creases)
+    t0 = time.perf_counter()
+    flat_data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 9, ["dreamer_stage_flat.png"], N, N, FLAT_REPAINT), {"dreamer_stage_flat.png": png(white)})
+    R["seconds"]["flat_repaint"] = round(time.perf_counter() - t0, 1)
+    flat_rgb = Image.open(io.BytesIO(flat_data)).convert("RGB").resize((N, N))
+    m = np.asarray(cut.split()[-1], dtype=np.uint8) > 127
+    m2 = m & (np.asarray(alpha_of(client, flat_data).resize((N, N)), dtype=np.uint8) > 127)
+    I = (np.asarray(white, dtype=np.float64) / 255.0) ** 2.2
+    A = (np.asarray(flat_rgb, dtype=np.float64) / 255.0) ** 2.2
+    broad = masked_soft(A, m2, 14)
+    broad = np.where((masked_soft(m2.astype(np.float64), m2, 14) > 0.5)[..., None] & m2[..., None], broad, masked_soft(A, m2, 56))
+    li = I @ W
+    fine = np.where(m, li / np.maximum(masked_soft(li, m, args.fine), 1e-3), 1.0)
+    final = np.clip(broad * np.clip(fine, 0.4, 2.0)[..., None], 0.0, 1.0) ** (1.0 / 2.2)
+    final[~m] = 1.0
+    final_img = Image.fromarray((final * 255).astype(np.uint8))
+    final_img.save(os.path.join(args.out, "unlit_final.png"))
+    lf = (final ** 2.2) @ W
+    med = float(np.median(lf[m]))
+    ys, xs2 = np.nonzero(m)
+    mid2 = (xs2.min() + xs2.max()) // 2
+    lw_ = lum(white)
+    R["unlit"]["final_on_the_cut_out"] = {
+        "left_half_over_right_half_brightness": round(float(lf[:, :mid2][m[:, :mid2]].mean() / max(float(lf[:, mid2:][m[:, mid2:]].mean()), 1e-3)), 2),
+        "share_darker_than_half_its_usual_brightness": round(float((lf[m] < 0.5 * med).mean()), 3),
+        "share_darker_than_three_quarters": round(float((lf[m] < 0.75 * med).mean()), 3),
+        "before_this_step_share_darker_than_three_quarters": round(float((lw_[m] < 0.75 * float(np.median(lw_[m]))).mean()), 3)}
+    final_cut = final_img.copy()
+    final_cut.putalpha(cut.split()[-1])
+    cut_path = os.path.join(args.out, "cut_unlit_final.png")
+    final_cut.save(cut_path)
     x0, y0, x1, y1 = box
     fov = math.degrees(2.0 * math.atan(math.tan(math.atan(18.0 / args.lens)) * max(x1 - x0, y1 - y0) * 1.25 / 1024.0))
     S = 512
@@ -119,7 +170,7 @@ def main():
     with open(os.path.join(args.out, "stages_results.json"), "w", encoding="utf-8") as fh:
         json.dump(R, fh, indent=1)
 
-    client.upload_image("dreamer_splat_in.png", png(cut))
+    client.upload_image("dreamer_splat_in.png", png(final_cut))
     pat = os.path.join(args.comfy_output, "**", "*.ply")
     before = set(glob.glob(pat, recursive=True))
     t0 = time.perf_counter()

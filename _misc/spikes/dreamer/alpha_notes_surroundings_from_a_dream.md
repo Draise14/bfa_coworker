@@ -25,7 +25,7 @@ the test machine. It gives surroundings, not yet depth: there is no parallax in 
 | 8 | Stitch into a 2:1 all-round picture, plate laid in last with the same fade | |
 | 9 | Use it as the world: environment picture, rotated by minus the camera's heading | The picture's middle faces +X |
 
-Eight dreams in all (six faces, plus the blend pass, plus nothing else), 4 steps each.
+Seven dreams in all (six faces plus the blend pass), 4 steps each.
 
 ## 🔬 The plate's edge, six ways
 

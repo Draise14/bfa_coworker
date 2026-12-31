@@ -320,6 +320,15 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   on splats. First poke: bind a generated splat to the blockout it replaced, move a blockout part, and see the
   splat follow.
 
+- **A general world builder, not one tuned to this dream (2026-12-30).** Today's set builds leaned on this scene: a
+  flat floor to tie depth to, six cameras in a ring around one prop, cartoon mist. What is wanted is a system that
+  works for any dream: (1) know the full depth of what is already there, (2) dream a full 360 of the surroundings
+  from the clean plates, as an HDRI-like dome or a cylindrical panorama, (3) turn that into Gaussians standing around
+  the artist at real-world distances, held either as sections (for example 9 cameras) or as one cylinder or dome
+  with the scene inside it. Not tested as a whole. Pieces seen so far: clean plates work; depth can be tied to the
+  scene to a few centimetres when there is something known to tie it to; the estimator's panorama mode runs; klein
+  did not draw a true panorama when simply asked; mist becomes a wall; six separately dreamed views do not agree.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

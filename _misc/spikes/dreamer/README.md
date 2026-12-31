@@ -1637,3 +1637,36 @@ the rest left on the dome.
 Files: `results/cube_joins_blend_360.jpg`, `results/cube_joins_blend_before_after.jpg` (before left, after right),
 `results/cube_depth_per_face.jpg` (faces over their depth), `results/cube_depth_per_face_normals.jpg`,
 `results/cube_joins_blend_results.json`, `results/cube_depth_per_face_results.json`. One run each.
+
+### Props found view by view, dreamed one at a time, splatted, stood on the floor
+
+🌿 **Overview.** The whole chain ran end to end with no depth estimate: look around the sphere in eight views, find
+things by word, work out where each stands from where its foot meets the known floor, dream each one alone and crisp,
+make a splat of it, and fit it into the scene through the view it was found in. Six things in 2.5 minutes. The splats
+themselves are good. In context they do not sit right yet, for three reasons that are each a next poke.
+
+| Step | Result |
+|---|---|
+| Look around (8 level views, 90° wide, 45° apart) and find by word | ✅ 39 things found in 27 s. ⚠️ 30 of them were cut off by a view's edge and left out: every tree, the fallen log, the large near ferns |
+| Where it stands, from its foot on the floor | ✅ for things whose foot is visible (ferns, rocks: 3 to 7 m). ❌ for the two "bushes": they are far shapes in the mist whose feet are hidden by the ground in front, so they were put about 5 m away, much too near |
+| Dream per thing (cut-out → alone on white, crisp; 6 s each) | ✅ ferns and rocks keep their shape and gain detail from 60 to 150 pixel cut-outs. ⚠️ the pale bushes came back as small saturated trees with trunks: a blob of mist gives the model nothing to hold |
+| Splat per thing (14 s each) | ✅ clean from all four sides |
+| Fit through its own view (turn searched, size from outline) | ✅ outline overlap 0.75 to 0.78 for four; 0.38 to 0.55 for the two that changed shape most |
+| In the scene with dome and gnome | ⚠️ see below |
+
+- **They stand out of the mist.** The dream per thing removes the fog; the dome keeps it. A crisp green tree in a pale
+  forest reads as pasted in. The haze has to come back by distance (a tint, or a fog volume), or the dream per thing
+  has to keep the haze it was found with.
+- **Each has a twin.** The painted thing is still on the dome behind its splat. From the eye they overlap; one step to
+  the side and there are two. The sphere needs a clean plate per taken thing (that worked on the dream).
+- **Most things are never taken.** A fixed ring of views cuts things at its edges. Next: after finding, cut a new view
+  centred on each thing; and a second ring looking down for what is near.
+- **What worked without trouble:** the fern in the walked-in view. Foot visible, shape kept, placed at 3.8 m, reads
+  as a plant on that ground.
+
+Seconds: finding 27, then about 20 per thing. A word that finds nothing fails its segmenter job (an empty batch cannot
+be saved), so each word runs as its own job; the first run died on that.
+
+Files: `results/props_per_view_found.jpg` (taken in colour, left out in grey), `results/props_per_view_cut_dream_splat.jpg`
+(cut-out, dream, splat from four sides), `results/props_per_view_in_scene.jpg`, `results/props_per_view_from_the_eye.jpg`
+(dome alone left, props added right), `results/props_per_view_results.json`, `results/props_per_view_in_scene_results.json`. One run.

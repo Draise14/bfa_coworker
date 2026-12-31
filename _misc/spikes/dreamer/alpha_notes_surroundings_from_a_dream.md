@@ -82,6 +82,19 @@ Seven dreams in all (six faces plus the blend pass), 4 steps each.
 - **One dream, one style, one seed, one run each.** Not tested: interiors, open landscapes, photoreal, night.
 - **Licences unread**: the image model (klein 4B) and everything else in the chain.
 
+## 🌿 Things out of the surroundings (first run, 2026-12-31)
+
+Find by word in views of the sphere → where it stands from its foot on the known floor → dream that one thing alone → splat →
+fit through the view it was found in. The chain runs with no depth estimate; six things in 2.5 minutes. Rules it taught:
+
+1. **A thing can only be placed if its foot is seen.** Far shapes behind a rise in the ground get a false, near distance. Without a
+   visible foot the thing stays on the dome.
+2. **A dream per thing must keep the thing.** From a clear cut-out it adds detail and keeps the shape. From a pale blob it invents
+   (a bush came back as a tree). Below some size or contrast, do not dream it; leave it on the dome.
+3. **What is taken out must be taken off the dome**, or it is there twice as soon as the camera moves.
+4. **Haze belongs to the place, not to the thing.** A crisp thing in a misty place needs the mist put back by distance.
+5. **Views must follow the things.** A fixed ring of views cut 30 of 39 things at its edges. Find first, then cut a view centred on each.
+
 ## 🧱 What the alpha needs from this
 
 | Piece | From the spike | Still to design |

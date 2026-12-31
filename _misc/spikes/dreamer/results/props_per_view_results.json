@@ -1,0 +1,193 @@
+{
+ "views": {
+  "view_+000": {
+   "words_that_found_nothing": [
+    "fallen log"
+   ],
+   "found": 5,
+   "taken": 2,
+   "seconds": 4.4
+  },
+  "view_+045": {
+   "words_that_found_nothing": [
+    "fallen log"
+   ],
+   "found": 4,
+   "taken": 1,
+   "seconds": 2.9
+  },
+  "view_+090": {
+   "words_that_found_nothing": [],
+   "found": 5,
+   "taken": 0,
+   "seconds": 2.7
+  },
+  "view_+135": {
+   "words_that_found_nothing": [
+    "fallen log",
+    "tree stump"
+   ],
+   "found": 3,
+   "taken": 0,
+   "seconds": 3.2
+  },
+  "view_+180": {
+   "words_that_found_nothing": [],
+   "found": 6,
+   "taken": 1,
+   "seconds": 3.1
+  },
+  "view_-135": {
+   "words_that_found_nothing": [],
+   "found": 5,
+   "taken": 1,
+   "seconds": 2.6
+  },
+  "view_-090": {
+   "words_that_found_nothing": [],
+   "found": 6,
+   "taken": 2,
+   "seconds": 3.4
+  },
+  "view_-045": {
+   "words_that_found_nothing": [],
+   "found": 5,
+   "taken": 2,
+   "seconds": 2.6
+  }
+ },
+ "left_out": {
+  "cut off by the edge of this view": 30,
+  "seen again in a neighbouring view": 1
+ },
+ "things": {
+  "bush_1": {
+   "word": "bush",
+   "found_in_view": "-045",
+   "box": [
+    254,
+    587,
+    478,
+    794
+   ],
+   "stands_at": [
+    -1.76,
+    -6.74,
+    0.0
+   ],
+   "metres_from_the_eye": 5.66,
+   "pixels_wide": 224,
+   "dream_seconds": 6.9,
+   "dream_fills_share_of_picture": 0.318,
+   "splat_seconds": 14.5
+  },
+  "bush_2": {
+   "word": "bush",
+   "found_in_view": "-090",
+   "box": [
+    398,
+    668,
+    502,
+    809
+   ],
+   "stands_at": [
+    -0.23,
+    -9.76,
+    -0.0
+   ],
+   "metres_from_the_eye": 5.21,
+   "pixels_wide": 104,
+   "dream_seconds": 5.7,
+   "dream_fills_share_of_picture": 0.329,
+   "splat_seconds": 13.7
+  },
+  "fern_3": {
+   "word": "fern",
+   "found_in_view": "-045",
+   "box": [
+    482,
+    767,
+    626,
+    916
+   ],
+   "stands_at": [
+    0.29,
+    -5.35,
+    0.0
+   ],
+   "metres_from_the_eye": 3.81,
+   "pixels_wide": 144,
+   "dream_seconds": 6.0,
+   "dream_fills_share_of_picture": 0.262,
+   "splat_seconds": 13.6
+  },
+  "fern_4": {
+   "word": "fern",
+   "found_in_view": "+045",
+   "box": [
+    459,
+    651,
+    528,
+    727
+   ],
+   "stands_at": [
+    5.43,
+    0.39,
+    0.0
+   ],
+   "metres_from_the_eye": 7.15,
+   "pixels_wide": 69,
+   "dream_seconds": 5.8,
+   "dream_fills_share_of_picture": 0.33,
+   "splat_seconds": 13.4
+  },
+  "rock_5": {
+   "word": "rock",
+   "found_in_view": "+180",
+   "box": [
+    548,
+    966,
+    611,
+    998
+   ],
+   "stands_at": [
+    5.15,
+    -9.53,
+    0.0
+   ],
+   "metres_from_the_eye": 3.19,
+   "pixels_wide": 63,
+   "dream_seconds": 5.7,
+   "dream_fills_share_of_picture": 0.247,
+   "splat_seconds": 13.4
+  },
+  "rock_6": {
+   "word": "rock",
+   "found_in_view": "-090",
+   "box": [
+    44,
+    941,
+    107,
+    978
+   ],
+   "stands_at": [
+    2.49,
+    -10.69,
+    0.0
+   ],
+   "metres_from_the_eye": 4.33,
+   "pixels_wide": 63,
+   "dream_seconds": 6.7,
+   "dream_fills_share_of_picture": 0.252,
+   "splat_seconds": 13.5
+  }
+ },
+ "eye": [
+  3.899,
+  -6.593,
+  3.0
+ ],
+ "things_found_once_each": 8,
+ "looking_and_finding_seconds": 26.6,
+ "whole_run_seconds": 153.5
+}

@@ -389,19 +389,21 @@ def place_block(ob, item, cam_ob, P, C):
             "height_metres": round(float((z_high - mid[2]) * s), 2)}
 
 
-def splat_material(ob, on=True):
+def splat_material(ob, on=True, mix=1.0):
     """A real splat that takes light: it arrives with no material; give it one whose surface is diffuse, not emission.
 
     (From the maintainer: new material slot, swap the emission for a diffuse BSDF.)  The colour is the
-    splat's own, read from the attribute the import stores.
+    splat's own, read from the attribute the import stores.  ``mix`` is a dial: 0 = emission only (the
+    picture exactly as made, lamps do nothing), 1 = diffuse only (lamps decide), between = both.
     """
     pc = ob.data
     pc.materials.clear()
     if not on:
         return
-    mat = bpy.data.materials.get("Dreamer splat diffuse")
+    name = "Dreamer splat diffuse" if mix >= 0.999 else "Dreamer splat dial %.2f" % mix
+    mat = bpy.data.materials.get(name)
     if mat is None:
-        mat = bpy.data.materials.new("Dreamer splat diffuse")
+        mat = bpy.data.materials.new(name)
         mat.use_nodes = True
         nt = mat.node_tree
         for nd in list(nt.nodes):
@@ -420,15 +422,24 @@ def splat_material(ob, on=True):
         dif = N("ShaderNodeBsdfDiffuse")
         L(gam.outputs["Color"], dif.inputs["Color"])
         out = N("ShaderNodeOutputMaterial")
-        L(dif.outputs["BSDF"], out.inputs["Surface"])
+        if mix >= 0.999:
+            L(dif.outputs["BSDF"], out.inputs["Surface"])
+        else:
+            emi = N("ShaderNodeEmission")
+            L(gam.outputs["Color"], emi.inputs["Color"])
+            mx = N("ShaderNodeMixShader")
+            mx.inputs[0].default_value = mix
+            L(emi.outputs["Emission"], mx.inputs[1])
+            L(dif.outputs["BSDF"], mx.inputs[2])
+            L(mx.outputs["Shader"], out.inputs["Surface"])
     pc.materials.append(mat)
 
 
-def splats_take_light(on):
+def splats_take_light(on, mix=1.0):
     n = 0
     for ob in S["obs"].values():
         if getattr(ob.data, "type", None) == 'GAUSSIAN_SPLAT':
-            splat_material(ob, on)
+            splat_material(ob, on, mix)
             n += 1
     return n
 
@@ -1000,9 +1011,14 @@ def tick():
             name, names, lights, place = shot[:4]
             show(names, lights, any(k in name for k in S["man"].get("world_shots", [])))
             if S["man"].get("splat_material"):
-                R["splats_given_a_diffuse_material"] = splats_take_light("no_material" not in name)
+                dial = 1.0
+                if "dial" in name:                                # "dial050" in a shot's name: half emission, half diffuse
+                    dial = int(name.split("dial")[1][:3]) / 100.0
+                R["splats_given_a_diffuse_material"] = splats_take_light("no_material" not in name, dial)
             if "DreamPoint" in bpy.data.objects:
                 bpy.data.objects["DreamPoint"].hide_viewport = True
+            if "DreamFill" in bpy.data.objects:
+                bpy.data.objects["DreamFill"].hide_viewport = True
             for key, rig in S["man"].get("rigs", {}).items():    # lamps for this shot, chosen by a word in its name
                 if key not in name:
                     continue
@@ -1021,6 +1037,15 @@ def tick():
                     pt.data.energy, pt.data.color = float(rig["point"]["energy"]), tuple(rig["point"].get("color", (1.0, 1.0, 1.0)))
                     pt.data.shadow_soft_size = 0.25
                     pt.hide_viewport = False
+                fill = bpy.data.objects.get("DreamFill")
+                if rig.get("fill"):                               # a second, weaker sun: the light in the shade
+                    if fill is None:
+                        fill = bpy.data.objects.new("DreamFill", bpy.data.lights.new("DreamFill", 'SUN'))
+                        scene.collection.objects.link(fill)
+                    G["look_at"](fill, tuple(TARGET + Vector(rig["fill"]["towards"]).normalized() * 10.0), TARGET)
+                    fill.data.energy, fill.data.color = float(rig["fill"]["energy"]), tuple(rig["fill"].get("color", (1.0, 1.0, 1.0)))
+                    fill.data.use_shadow = False
+                    fill.hide_viewport = False
                 R.setdefault("rigs_used", {})[name] = key
             if "with_sun" in name:                                # sun together with the world (show() takes the sun away when the world is on)
                 S["space"].shading.type = 'RENDERED'

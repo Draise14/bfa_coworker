@@ -15,6 +15,10 @@ them wherever it goes.  Three steps, one cut-out in:
    painting (the face, the cracks, the brushwork).  So the repaint is used only to *measure* the light: the
    shading (dream / flat) is smoothed, and the dream itself is divided by it.  Broad light and shadow go, the
    dream's own detail stays.  That picture gets its own splat.
+5. **A third way: take off only the lamp.**  The fitted lamp (ambient + lamp on the estimated normals) is exactly
+   the part of the light a scene lamp can put back.  The dream is divided by that alone.  Everything a lamp
+   cannot give (brushwork, cracks, the dark in folds) stays in the colour; and nothing depends on the repaint's
+   colours pixel by pixel, which is what muddied the division.  ``--lamp-strength`` below 1 takes off less.
 
     python delight_relight_round_trip.py --url http://127.0.0.1:8199 --cut cut_gnome.png --what "a garden gnome" --box 354,121,659,700
         --camera 3.899,-6.593,3.0 --target 0,0,1.55 --out <dir> --comfy-output <dir>
@@ -107,6 +111,7 @@ def main():
     ap.add_argument("--comfy-output", required=True)
     ap.add_argument("--gaussians", type=int, default=131072)
     ap.add_argument("--seed", type=int, default=5)
+    ap.add_argument("--lamp-strength", type=float, default=1.0)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -220,7 +225,32 @@ def main():
         three.paste(im.resize((S, S), Image.LANCZOS), (i * (S + 4), 0))
     three.save(os.path.join(args.out, "delight_three_ways.jpg"), quality=90)
 
-    for tag, pic in (("delit", delit), ("divided", div)):
+    # the third way: divide by the fitted lamp only.  Refit as ambient + strength * (how far the surface faces the lamp), neither below zero
+    facing = np.maximum(nrm[ok] @ light_cam, 0.0)
+    M2 = np.stack([np.ones(y.size), facing], axis=1)
+    (amb2, dir2), *_ = np.linalg.lstsq(M2, y, rcond=None)
+    amb2 = float(max(amb2, 0.05))
+    dir2 = float(max(dir2, 0.0))
+    fit2 = amb2 + dir2 * facing
+    R["light"]["as_ambient_plus_lamp"] = {"ambient": round(amb2, 3), "lamp": round(dir2, 3),
+                                           "share_of_shading_explained": round(1.0 - float(((y - fit2) ** 2).sum() / max(float(((y - y.mean()) ** 2).sum()), 1e-9)), 3)}
+    nf = np.asarray(nimg.resize((N, N), Image.LANCZOS).filter(ImageFilter.GaussianBlur(3)), dtype=np.float64) / 127.5 - 1.0
+    nf /= np.maximum(np.linalg.norm(nf, axis=2, keepdims=True), 1e-6)
+    lamp = amb2 + dir2 * np.maximum(nf @ light_cam, 0.0)
+    lamp = lamp / max(float(np.median(lamp[mf])), 1e-3)
+    taken = np.clip((If ** 2.2) / (np.clip(lamp, 0.3, 3.0) ** args.lamp_strength)[..., None], 0.0, 1.0) ** (1.0 / 2.2)
+    taken[~mf] = 1.0
+    lr = Image.fromarray((taken * 255).astype(np.uint8))
+    lr.putalpha(cut.split()[-1])
+    lr.save(os.path.join(args.out, "lamp_removed.png"))
+    Lr = np.asarray(lr.convert("RGB").resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float64) / 255.0
+    R["brightness_spread_within_colours_after_lamp_removed"] = round(spread_within_colours(Lr, m0), 3)
+    four = Image.new("RGB", (S * 4 + 12, S), (255, 255, 255))
+    for i, im in enumerate((white, div.convert("RGB"), lr.convert("RGB"), Image.fromarray((np.clip(lamp / 2.0, 0, 1) * mf * 255).astype(np.uint8)).convert("RGB"))):
+        four.paste(im.resize((S, S), Image.LANCZOS), (i * (S + 4), 0))
+    four.save(os.path.join(args.out, "delight_ways.jpg"), quality=90)
+
+    for tag, pic in (("divided", div), ("lamp_removed", lr)):
         buf = io.BytesIO()
         pic.save(buf, format="PNG")
         client.upload_image("dreamer_splat_in.png", buf.getvalue())

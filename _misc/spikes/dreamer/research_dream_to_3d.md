@@ -329,6 +329,23 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   scene to a few centimetres when there is something known to tie it to; the estimator's panorama mode runs; klein
   did not draw a true panorama when simply asked; mist becomes a wall; six separately dreamed views do not agree.
 
+- **Building sets dynamically: bands by distance, chosen by what the camera does (2026-12-30).** The maintainer's
+  layers: a dome world shader from the dream, a safe zone of new props, a mid ground as matte or splat, distance
+  splats. A walk needs full splat trees and ground detail in the mid ground. Proposed rule, not tested: give
+  everything a distance band from depth, then let the camera's travel decide how each band is built. If a thing
+  would slide against what is behind it by more than a few pixels over the shot, it needs real 3D (its own splat);
+  if less, a card or a depth-layered shell; if not at all, it belongs on the dome. Sky and mist always go to the
+  dome. Things that repeat (trees, rocks) are made a few times and scattered. The ground is its own layer. This is
+  the "does it need it" check again, for sets.
+- **360 pieces that exist for ComfyUI (found 2026-12-30, pages only, nothing run, licences unread):** ComfyUI's own
+  template "Equirectangular HDR Skybox Generator" (one photo of a place to a 360 panorama, Qwen-Image 2.1 edit with a
+  pano360 LoRA, upscale, 16-bit EXR out); a 360 LoRA and a seam-fix LoRA for FLUX.2 klein 9B (we have 4B);
+  ComfyUI-SpheRoPE (seamless 360 for FLUX.2 by patching the model at run time); ComfyUI_pytorch360convert
+  (equirectangular, cubemap and perspective conversions); ComfyUI-DreamCube (cubemap faces with depth).
+  Sources: comfy.org/workflows/templates_text_prompt_to_360hdr.app-f5199b5121f3, civitai.com/models/682349,
+  comfy.icu/extension/cedarconnor__ComfyUI-SpheRoPE, github.com/ProGamerGov/ComfyUI_pytorch360convert,
+  comfy.icu/extension/cedarconnor__ComfyUI-DreamCube.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

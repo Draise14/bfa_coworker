@@ -367,6 +367,16 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
     be kept.
   Sources: project-genie.ai, playableworldai.com, worldlabs.ai/blog/martel, meshshift.app/ai-world-generator.
 
+- **Stitch in paint overlap, drawn top-down by the maintainer (2026-12-30).** One camera. Its frustum holds the
+  subject and the dreamed props, with the background as an arc behind them. A new angle from the same camera overlaps
+  the first frustum; the overlap is the part that is inpainted to agree; the new angle brings new props and a new
+  piece of the background arc, stitched on. The walk-out poke did the overlap part (turn, lay in what the neighbour
+  shows, paint the rest). The drawing adds two things not yet done: props are found and built per frustum, and the
+  background is its own arc, separate from the props.
+- **The panoramic camera for scene awareness (the maintainer, 2026-12-30).** Tested: it renders the blockout all
+  round in about 2 s. Use it as the truth a 360 is dreamed against (a grey-box capture for every view of the walk,
+  exact depth all round, the safe zone), not as one picture for klein to redraw, which klein turns into an ordinary view.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

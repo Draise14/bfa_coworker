@@ -1,0 +1,10 @@
+{
+ "with_props": {
+  "seconds": 9.2,
+  "prompt": "Redraw this picture as a stylised cartoon 3D illustration, hand-painted look, chunky shapes, soft green forest light. This picture is a full 360 degree equirectangular panorama seen from one point: keep that projection exactly, with the horizon level across the middle, straight down at the bottom edge and straight up at the top edge, and the left and right edges joining. It is a garden gnome statue carved from weathered grey stone, sitting on a boulder in a forest, overgrown with moss. The red object is his tall pointed hat, carved stone almost hidden under thick green moss. The orange object is his round carved stone head, weathered grey stone with lichen. The pink object is his big round stone nose, smooth worn grey stone. The yellow object is his long carved stone beard with tufts of moss. The blue object is his stout carved stone body, grey stone with patches of moss. The purple object is his chunky carved stone boots. The teal object is a low boulder he sits on, covered in moss with tiny mushrooms. The grey ground is forest floor with short grass and fallen leaves. The pale blue surroundings are a misty forest of tall old trees with mossy trunks standing all around the clearing at a distance, with pale sky above. Do not keep the flat key colours. Keep every object's position, size and shape exactly."
+ },
+ "stage_empty": {
+  "seconds": 6.4,
+  "prompt": "Redraw this picture as a stylised cartoon 3D illustration, hand-painted look, chunky shapes, soft green forest light. This picture is a full 360 degree equirectangular panorama seen from one point: keep that projection exactly, with the horizon level across the middle, straight down at the bottom edge and straight up at the top edge, and the left and right edges joining. It is an empty clearing in a misty forest. The grey ground is forest floor with short grass and fallen leaves. The pale blue surroundings are a misty forest of tall old trees with mossy trunks standing all around the clearing at a distance, with pale sky above. Do not keep the flat key colours. Keep every object's position, size and shape exactly."
+ }
+}

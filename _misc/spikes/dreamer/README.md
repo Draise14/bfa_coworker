@@ -1460,3 +1460,30 @@ Files: `comfy/walk_out_round_trip.py`, `results/walk_out_360.jpg`, `results/walk
 view; painted; the next view with its neighbour laid in; painted), `results/walk_out_views_strip.jpg` (the nine views,
 left to right as you turn), `results/walk_out_closing_pair.jpg`, `results/walk_out_dome_sheet.jpg` (dome alone; with
 props; turned 40°, 90°, 180°, 270°), `results/walk_out_ui_turned_40.jpg`, `results/walk_out_results.json`. One run.
+
+## The blockout through a panoramic camera: scene awareness for a 360
+
+🧭 **Overview.** The maintainer pointed out that the application has a panoramic camera. It works here: EEVEE
+renders the grey-box scene all round from the dream camera's place in about 2 seconds, with the props and with the
+stage empty. That is the layout of the whole surroundings, as the artist built it, in one picture. Handing that
+picture to klein as a normal "3D to dream" job did **not** give a 360 dream: klein redrew it as an ordinary picture.
+
+| Piece | Result |
+|---|---|
+| Panoramic (equirectangular) camera, EEVEE, 2048×1024 | ✅ 2.2 s with props, 1.3 s with the stage empty. The setting lives on the camera itself. Cycles was not offered in this windowless run and is untested |
+| What the picture holds | The stage and props where they are (the gnome is 5 % of the width at 7.8 m), the floor, the sky dome. The "hill" is the edge of the finite floor, drawn as an all-round picture draws a flat plane |
+| klein dreaming that picture (4 steps, same prompt plus "this is a panorama, keep it") | ❌ it made a nice ordinary forest picture: the gnome blown up to fill the middle, trees upright to the edges, no sky overhead or ground underfoot. Position and size were not kept. 9 s and 6 s |
+| Those dreams on the dome | ❌ wrong by construction: through the dream camera one sees a magnified patch of mist, or a beard |
+
+**What it is good for, then.** Not as the picture to dream from in one go, but as the truth to dream against:
+
+- **A blockout capture for every view of the walk.** klein keeps layout well in ordinary views. Each turned view
+  of the walk-out can get its own grey-box capture (cut from this one panorama, no extra render), so the walk knows
+  where the stage, the props and the floor are instead of inventing a forest blind.
+- **Exact depth.** The same camera can give the depth of everything the artist built, all round. That is the tie
+  for an estimated depth that does not depend on a flat floor, and it is the safe zone, read rather than guessed.
+- **A canvas for the 360 model.** The model that does draw true panoramas can be given this picture to paint over.
+
+Files: `gnome_panorama_blockout.py`, `comfy/pano_dream_round_trip.py`, `results/pano_blockout_and_dream.jpg` (left:
+the blockout all round, with props and with the stage empty; right: what klein made of each),
+`results/pano_dream_dome_sheet.jpg`, `results/panorama_blockout_results.json`, `results/pano_dream_results.json`. One run.

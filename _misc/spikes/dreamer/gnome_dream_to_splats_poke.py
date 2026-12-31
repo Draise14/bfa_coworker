@@ -702,6 +702,57 @@ def show(names, lights, world=False):
     bpy.context.view_layer.update()
 
 
+def film_frames(steps):
+    """A list of steps (see the manifest's ``film``) spread into single frames."""
+    out = []
+    for st in steps:
+        n = int(st.get("frames", 1))
+        for i in range(n):
+            out.append(dict(st, t=(i / (n - 1.0) if n > 1 else 0.0)))
+    return out
+
+
+def film_apply(fr, scene):
+    """Set the viewport up for one frame of the capture."""
+    man = S["man"]["film_setup"]
+    parts, cam = man["parts"], S["cams"][0]
+    what = fr["show"]
+    if what in ("blockout", "dream"):
+        for ob in S["obs"].values():
+            ob.hide_viewport = True
+        for nm in parts + man.get("blockout_extra", []):
+            scene.objects[nm].hide_viewport = False
+            scene.objects[nm].display_type = 'TEXTURED'
+        scene.objects["Floor"].hide_viewport = False
+        scene.objects["Backdrop"].hide_viewport = False
+        S["space"].shading.type = 'MATERIAL'
+        S["space"].shading.use_scene_world = False
+        S["sun"].hide_viewport = True
+    else:
+        show(what, False, bool(fr.get("world")))
+        for nm in parts + man.get("blockout_extra", []):
+            scene.objects[nm].hide_viewport = True
+        if fr.get("cage"):
+            for nm in parts:
+                scene.objects[nm].hide_viewport = False
+                scene.objects[nm].display_type = 'WIRE'
+    cam.data.show_background_images = what == "dream"
+    if fr.get("head") is not None:
+        deg = fr["head"][0] + (fr["head"][1] - fr["head"][0]) * fr["t"]
+        neck = Matrix.Translation((0.0, -0.02, 1.9))
+        turn = neck @ Matrix.Rotation(math.radians(deg), 4, 'Z') @ neck.inverted()
+        for nm in man["head_parts"]:
+            scene.objects[nm].matrix_world = turn
+    bpy.context.view_layer.update()
+    if fr.get("orbit") is not None:
+        deg = fr["orbit"][0] + (fr["orbit"][1] - fr["orbit"][0]) * fr["t"]
+        view = scene.objects["ViewCam"]
+        G["look_at"](view, G["ring"](deg, radius=float(fr.get("radius", 7.66)), z=float(fr.get("z", 3.0))), Vector(fr.get("target", tuple(TARGET))))
+        through(view)
+    else:
+        through(cam)
+
+
 def tick():
     try:
         ph = S["phase"]
@@ -887,6 +938,11 @@ def tick():
             return 0.5
         if ph == "shot_set":
             if not S["shots"]:
+                if S["man"].get("film") and "film" not in S:
+                    S["film"], S["film_n"] = film_frames(S["man"]["film"]), 0
+                    R["film"] = {"frames": len(S["film"]), "labels": [[st["label"], int(st.get("frames", 1))] for st in S["man"]["film"]]}
+                    S["phase"] = "film_set"
+                    return 0.3
                 S["phase"] = "end"
                 return 0.3
             shot = S["shots"].pop(0)
@@ -910,6 +966,20 @@ def tick():
             screenshot(S["shot"])
             S["phase"] = "shot_set"
             return 0.2
+        if ph == "film_set":
+            if S["film_n"] >= len(S["film"]):
+                S["cams"][0].data.show_background_images = False
+                S["phase"] = "end"
+                return 0.3
+            film_apply(S["film"][S["film_n"]], scene)
+            S["phase"] = "film_take"
+            return 0.45 if S["film_n"] == 0 or S["film"][S["film_n"]]["label"] != S["film"][S["film_n"] - 1]["label"] else 0.12
+        if ph == "film_take":
+            screenshot("ui_film_%04d" % S["film_n"])
+            R["screenshots"].pop()
+            S["film_n"] += 1
+            S["phase"] = "film_set"
+            return 0.02
         if ph == "end":
             show([n for n in ("forest", "lit_boulder", "gnome_mesh", "lit_mushroom") if n in S["obs"]], True)
             through(S["cams"][0])

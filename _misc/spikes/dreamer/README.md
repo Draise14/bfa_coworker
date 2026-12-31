@@ -1965,3 +1965,32 @@ read from a dream is now taken to stand in front of the thing, which is what mad
   temp folder. The script no longer saves a scene file unless the manifest asks.
 
 Files: `results/dreamer_stages_board.jpg`, `results/stages_results.json`. One run.
+
+### The unlit dream, another pass; and a file to open and try
+
+🧽 **Overview.** The maintainer found the unlit dream still not usable (cast shadows on shoulder and neck) and asked
+for a file kept open in Bforartists, with a scene per light setup. Both done. The shadows are gone from the unlit
+splat. The price is that the marble's veins went with them: each "remove every remaining shadow" edit also bleached
+the stone. The board is rebuilt with the unlit dream shown in its steps.
+
+| Step of the unlit dream | Left half over right half | Share darker than ¾ of its usual brightness | Fine drawing kept from the first |
+|---|---|---|---|
+| a. first try | 0.59 | 33.9 % | 1.00 |
+| b. one "remove shadows" edit | 0.68 | 29.0 % | 0.93 |
+| c. three edits | 0.77 | 17.7 % | 0.65 |
+| d. final: broad colour × fine drawing (shading broader than 8 pixels taken off) | 0.99 | 2.4 % | not measured; by eye the veins are nearly gone |
+
+- **What worked.** The last step in plain numbers does what three edits could not: it evens the two halves (0.77 →
+  0.99) and takes off the shadow under the beard and on the shoulder. Outline kept through all edits: 0.99.
+- **What it cost.** The edits drift: fine drawing kept falls 0.93, 0.77, 0.65 with each one, and "evenly bright
+  everywhere" was read as "white". By step c the veins are faint, and the last step can only keep what is still there.
+- **What to do instead.** One edit, not three, then the last step. The edit is the lossy part; the last step is not.
+
+**The file.** `build/dreamer_spike/hands_on/dreamer_bust_relight.blend` on the maintainer's D: drive (18 MB, pictures
+packed in), left open in Bforartists. Eight scenes, each with the splat, its own lamps, world and backdrop as real
+scene data: 1 Unlit splat - no lights, 2 Unlit splat - flat light, 3 Rembrandt, 4 Hard sun, 5 Neon, 6 Warm,
+7 Match - creative dream, 8 Match - scene-lit dream. In 7 and 8 the camera carries its dream as a background image,
+switched off, to lay over the view. The scenes use a plain white world for the surrounding light where my screenshots
+used the viewport's studio light, so they will not look exactly like the board.
+
+Files: `results/dreamer_stages_board.jpg` (replaced), `results/unlit_dream_in_steps.jpg`, `results/stages_results.json` (replaced). One run.

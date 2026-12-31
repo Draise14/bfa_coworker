@@ -31,6 +31,9 @@ PROPS = ("Hat", "Head", "Nose", "Beard", "Body", "Boots", "Stone")
 try:
     scene = bpy.context.scene
     G["build"](scene)
+    if len(ARGS) > 5:                                                        # a floor that reaches the horizon, for a layout capture
+        scene.objects["Floor"].scale = (float(ARGS[5]), float(ARGS[5]), 1.0)
+        scene.objects["Backdrop"].scale = (float(ARGS[5]), float(ARGS[5]), float(ARGS[5]))
     dream = G["S"]["cams"][0]
     pos = dream.matrix_world.translation.copy()
     look = Vector(G["TARGET"]) - pos

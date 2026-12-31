@@ -60,6 +60,9 @@ Seven dreams in all (six faces plus the blend pass), 4 steps each.
 
 ## ⚠️ Known limits
 
+- **Overlap stays, blend is added on top** (maintainer, 2026-12-30). Outpainting with overlap may still be needed; the blend by instruction
+  is the second tool, not a replacement. Open: the same blend across the joins between faces.
+
 - **No depth.** The depth estimate on the stitched sphere failed (r² 0.20, floor 0.67 m off); it worked on a sphere
   that was drawn as one panorama (r² 0.98). Next to try: depth per face.
 - **The ground straight below** has a stripe at the very bottom of the picture (the down face's far edge).

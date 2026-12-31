@@ -19,6 +19,9 @@ The plate laid back into the front face showed as a window.  Two ways to hide it
                  (costs ground truth: only the middle of the dream stays exact through the dream camera)
     --blend      after the plate is laid back whole, klein is asked to repaint the whole face as one picture with
                  no pasted-in look (an instruction, not a grey hole); the plate is then laid back once more
+    --blend-joins  after all six faces, eight more views that look across the joins between faces (four level, at the
+                 corners; four looking up) are repainted by the same kind of instruction, one after the other, each
+                 seeing the ones before it; each counts fully in its middle and fades out towards its own edge
     --heal 70    after the plate is laid back whole, a band this many pixels wide just outside it is painted
                  a second time, with the plate inside and the surroundings outside both known
 
@@ -55,6 +58,12 @@ BLEND = ("The middle of this picture was pasted in and it shows: there is a visi
          "in the middle grow on upward past the old edge into full trunks, branches and leafy crowns, and let the ground, grass and fog run on smoothly "
          "into the surroundings. Keep the middle of the picture, its two trees, its path and its fallen leaves exactly where they are and exactly as they "
          "are. Same pale fog, soft light and hand-painted style with dark outlines. No frame, no border, no people, no animals, no statues.")
+JOIN = ("This picture was put together from several separately painted pieces, and it shows: there are visible seams, pale washed-out patches and "
+        "soft ghost edges where the pieces meet. %s Repaint it as one continuous painting with no seams: carry every trunk, branch, crown, patch "
+        "of ground and bank of fog smoothly across, and give the pale patches the same detail and colour as the rest. Keep every tree, trunk, log, "
+        "plant and stone exactly where it is and exactly the same size. Same pale fog, soft light and hand-painted style with dark outlines. "
+        "No frame, no border, no people, no animals, no statues.")
+JOINS = [(a, 0.0, "This is a very wide view.") for a in (45.0, -45.0, 135.0, -135.0)] + [(a, -50.0, "This is a very wide view looking upward into the trees.") for a in (0.0, 90.0, -90.0, 180.0)]
 FACES = [   # name, yaw, pitch down (degrees), k, what the new part is
     # the front is widened once only, and to 90 degrees, not 120: a first run widened twice and drew the framing trees three times over
     ("front", 0.0, 0.0, 0.5, "This is a wide view: more tall mossy trees to both sides, their crowns and pale sky above, the forest floor with fallen leaves below."),
@@ -75,6 +84,7 @@ def main():
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--fade", type=float, default=0.0, help="share of the plate's width, on each side, over which it fades into the painting")
     ap.add_argument("--blend", action="store_true", help="klein repaints the whole front face as one picture after the plate is laid back")
+    ap.add_argument("--blend-joins", action="store_true", help="repaint eight views across the joins between faces, by instruction")
     ap.add_argument("--heal", type=int, default=0, help="width in pixels of a band outside the plate that is painted a second time")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -87,7 +97,7 @@ def main():
     ramp = np.clip(edge / args.fade, 0.0, 1.0) if args.fade > 0 else np.ones((N, N))
     ramp = ramp * ramp * (3.0 - 2.0 * ramp)
     weight_view = {"yaw": 0.0, "pitch": p0, "k": K_SRC, "rgb": ramp[..., None]}
-    views, R = [src], {"face_width_degrees": 120.0, "plate_fades_over_share_of_its_width": args.fade, "healed_band_pixels": args.heal, "blended_by_instruction": args.blend, "faces": {}}
+    views, R = [src], {"face_width_degrees": 120.0, "plate_fades_over_share_of_its_width": args.fade, "healed_band_pixels": args.heal, "blended_by_instruction": args.blend, "joins_blended": args.blend_joins, "faces": {}}
     for index, (name, yaw, pitch_deg, k, what) in enumerate(FACES):
         t0 = time.perf_counter()
         pitch = p0 if pitch_deg is None else math.radians(pitch_deg)
@@ -155,16 +165,48 @@ def main():
         with open(os.path.join(args.out, "cube_out_results.json"), "w", encoding="utf-8") as fh:
             json.dump(R, fh, indent=1)
 
+    layers = []                                                    # blended views across the joins, in the order they were made
+
+    def compose(d):
+        """The sphere as it stands along directions ``d``: six faces, then each blended view, then the plate (ground truth)."""
+        out, have, _n = lay_in(d, views[1:])
+        for lay in layers:
+            col, inside, _c = look_up(d, lay)
+            wl, _i, _c2 = look_up(d, {"yaw": lay["yaw"], "pitch": lay["pitch"], "k": lay["k"], "rgb": lay["w"]})
+            wl = np.where(inside, wl[..., 0], 0.0)[..., None]
+            out = out * (1.0 - wl) + col * wl
+        col, inside, _c = look_up(d, src)
+        pw, _i, _c = look_up(d, weight_view)
+        pw = np.where(inside, pw[..., 0], 0.0)[..., None]
+        return out * (1.0 - pw) + col * pw, have
+
+    if args.blend_joins:
+        window = np.clip(edge / 0.3, 0.0, 1.0)
+        window = (window * window * (3.0 - 2.0 * window))[..., None]
+        R["joins"] = {}
+        for j, (yaw, pitch_deg, what) in enumerate(JOINS):
+            t0 = time.perf_counter()
+            d = rays(yaw, math.radians(pitch_deg), K_FACE)
+            before, _h = compose(d)
+            buf = io.BytesIO()
+            Image.fromarray(before.astype(np.uint8)).save(buf, format="PNG")
+            data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 300 + j, ["dreamer_cube_join.png"], N, N, JOIN % what), {"dreamer_cube_join.png": buf.getvalue()})
+            gen = np.asarray(Image.open(io.BytesIO(data)).convert("RGB").resize((N, N)), dtype=np.float64)
+            tag = "join_%+04d_%+03d" % (yaw, -pitch_deg)
+            Image.fromarray(np.concatenate([before, gen], axis=1).astype(np.uint8)).save(os.path.join(args.out, tag + ".jpg"), quality=86)
+            layers.append({"yaw": yaw, "pitch": math.radians(pitch_deg), "k": K_FACE, "rgb": gen, "w": window})
+            R["joins"][tag] = {"how_far_klein_moved_the_picture": round(float(np.abs(gen - before).mean() / 255.0), 4), "seconds": round(time.perf_counter() - t0, 1)}
+
     W, H = 2048, 1024
     psi = ((np.arange(W) + 0.5) / W - 0.5) * 2.0 * math.pi
     el = (0.5 - (np.arange(H) + 0.5) / H) * math.pi
     PSI, EL = np.meshgrid(psi, el)
     d = np.stack([np.cos(EL) * np.cos(PSI), np.cos(EL) * np.sin(PSI), np.sin(EL)], axis=2)
-    pano, have, _count = lay_in(d, views[1:])                     # the six faces
-    col, inside, _c = look_up(d, src)                              # the plate itself, last: ground truth
-    pw, _i, _c = look_up(d, weight_view)
-    pw = np.where(inside, pw[..., 0], 0.0)[..., None]
-    pano = pano * (1.0 - pw) + col * pw
+    pano, have = compose(d)
+    # the six faces again at 90 degrees each, cut from the finished sphere: ordinary views that cover everything once, for depth
+    for name, yaw, pitch_deg in (("front", 0.0, 0.0), ("right", 90.0, 0.0), ("left", -90.0, 0.0), ("back", 180.0, 0.0), ("up", 0.0, -90.0), ("down", 0.0, 90.0)):
+        tile, _h = compose(rays(yaw, math.radians(pitch_deg), 0.5))
+        Image.fromarray(tile.astype(np.uint8)).save(os.path.join(args.out, "cube_%s.png" % name))
     R["all_round_picture"] = {"size": [W, H], "covered_share": round(float(have.mean()), 3)}
     Image.fromarray(pano.astype(np.uint8)).save(os.path.join(args.out, "cube_out_360.png"))
     by = {f[0]: views[i + 1]["rgb"] for i, f in enumerate(FACES)}

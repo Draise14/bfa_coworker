@@ -117,7 +117,16 @@ Rules it taught:
 2. **The layout decides the shapes.** Balls in the layout gave ball trees. The artist's blockout is the layout.
 3. **A block alone is an island.** Neighbours have to be dreamed seeing each other, and the slab edge must go.
 
-Open, in order: join two neighbouring blocks; a block for the stage itself from the real blockout; haze by distance; more detail
+Second run (a 2×2 grid from the stage, touching, soil cut away) added:
+
+4. **A grid from ground zero.** The stage is tile (0, 0); every tile is a whole step from it. Then edges meet by construction.
+5. **The plan must be able to say "nothing here".** The model adds trees of its own; one landed in the dream camera's view.
+   Safe zone and camera view are part of the plan.
+6. **Showing a neighbour is not the same as the model respecting it.** Painted neighbours in the layout made the model leave
+   parts of the new tile grey. Colour agreement improved, the picture got worse. To be redone another way.
+7. **Trim with a margin.** Cutting exactly at ground level cut holes into the ground where the slab was not flat.
+
+Open, in order: fix the ground trim; neighbours by an edge strip or by words; the plan's "nothing here"; then: join two neighbouring blocks; a block for the stage itself from the real blockout; haze by distance; more detail
 per block (smaller blocks near the stage, or more Gaussians); the plan painted from above in the viewport.
 
 Ideas on the UX were taken from reading about World Labs' Martel (layout first, blocks, a top-down plan as input, local edits, growing

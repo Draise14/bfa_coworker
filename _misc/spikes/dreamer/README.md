@@ -1707,3 +1707,40 @@ the layout. The dome stays as the far band only.
 Files: `results/world_blocks_layout_dream_splat.jpg` (layout, dream, splat from four sides), `results/world_blocks_in_scene_a.jpg`,
 `results/world_blocks_in_scene_b.jpg` (overview, from above, walked into each block), `results/world_blocks_results.json`,
 `results/world_blocks_in_scene_results.json`. One run; placement run twice.
+
+### Blocks on a grid from ground zero: touching, soil cut away; and a first try at seeing neighbours
+
+🗺️ **Overview.** Four blocks on a grid whose tile (0, 0) is the stage, each a whole 10 m step from it. They now meet
+edge to edge, the soil under them is cut away, and the gnome sits inside a small forest that holds from the dream
+camera, from the side, from above and at eye height. Placement moved out of the viewport into plain numbers and was
+checked. Run twice to test one change: tiles dreamed on their own, and tiles dreamed while seeing their finished
+neighbours. On their own is better today; the way I showed the neighbours made the model leave parts grey.
+
+| | Tiles on their own | Tiles seeing neighbours |
+|---|---|---|
+| Grid, touching, no soil edge | ✅ | ✅ |
+| Slab square within | 0.3 to 3.2 % | 0.1 to 3.6 % |
+| Right way round (checked: trunks found against the plan) | ✅ all four, planned trees within 0.4 to 1.0 m | ✅ all four, 0.3 to 0.7 m |
+| Which of four ways: how clear the pick was | weak for one tile (0.52 against 0.51) | clear (0.70 to 0.76 against about 0.5) |
+| Ground colour differs between tiles by at most | 0.17 | 0.09 |
+| How it looks | ✅ a forest (`results/world_grid_alone_in_scene.jpg`) | ❌ trunks, crowns and half the ground left grey in three tiles |
+| Ground actually covered per tile | 93, 51, 62, 100 % | 93, 42, 38, 41 % |
+
+- **Why seeing neighbours failed as done.** I drew the finished tiles into the layout as painted points and said "paint
+  only the grey piece". The model then treated grey as a colour to keep in places, and repainted the finished part
+  anyway (it kept only 15 to 29 % of it). The idea is not dead: the ground colour did come closer. The way of showing
+  has to change (for example: the neighbour's edge strip only, or its ground colour given in words).
+- **Holes in the ground.** Two tiles on their own have ground over only half their square. My cut "everything below
+  the ground" sits 3 cm under a ground level taken from the slab; where the slab came out slightly tilted or dished,
+  the cut took ground with it. A mistake of mine in the trimming, not in the blocks.
+- **The model adds things.** Tile (0, 0) was planned with two trees and got three; the third stands in the dream
+  camera's line of sight. A plan needs to be able to say "nothing here" (the stage's safe zone, the camera's view).
+- **Placement in numbers.** The slab rule was rewritten outside the viewport and tested on a made-up block at five
+  turns before use (it came back within 5 cm). The splat file is rewritten in the scene's coordinates, with the
+  Gaussians' sizes and rotations carried along.
+
+About 23 s per tile (7 dream, 15 splat), 262,144 Gaussians each before trimming.
+
+Files: `results/world_grid_alone_in_scene.jpg` (overview, from above, on the stage tile, along a join),
+`results/world_grid_alone_cameras.jpg`, `results/world_grid_joined_in_scene.jpg`, `results/world_grid_joined_cameras.jpg`,
+`results/world_grid_*_layout_dream_cut_splat.jpg`, `results/world_grid_*_results.json`. One run each.

@@ -1,0 +1,54 @@
+{
+ "face_width_degrees": 120.0,
+ "faces": {
+  "wide": {
+   "already_known_share": 0.22,
+   "seconds": 6.4,
+   "how_far_klein_moved_what_was_known": 0.085,
+   "grey_left_in_the_new_part": 0.055
+  },
+  "front": {
+   "already_known_share": 0.216,
+   "seconds": 3.8,
+   "how_far_klein_moved_what_was_known": 0.1498,
+   "grey_left_in_the_new_part": 0.023
+  },
+  "right": {
+   "already_known_share": 0.307,
+   "seconds": 3.9,
+   "how_far_klein_moved_what_was_known": 0.0372,
+   "grey_left_in_the_new_part": 0.009
+  },
+  "left": {
+   "already_known_share": 0.307,
+   "seconds": 4.2,
+   "how_far_klein_moved_what_was_known": 0.0287,
+   "grey_left_in_the_new_part": 0.003
+  },
+  "back": {
+   "already_known_share": 0.615,
+   "seconds": 4.2,
+   "how_far_klein_moved_what_was_known": 0.0353,
+   "grey_left_in_the_new_part": 0.024
+  },
+  "up": {
+   "already_known_share": 0.888,
+   "seconds": 4.2,
+   "how_far_klein_moved_what_was_known": 0.0285,
+   "grey_left_in_the_new_part": 0.016
+  },
+  "down": {
+   "already_known_share": 0.888,
+   "seconds": 4.6,
+   "how_far_klein_moved_what_was_known": 0.1745,
+   "grey_left_in_the_new_part": 0.01
+  }
+ },
+ "all_round_picture": {
+  "size": [
+   2048,
+   1024
+  ],
+  "covered_share": 1.0
+ }
+}

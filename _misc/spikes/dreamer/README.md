@@ -1516,3 +1516,42 @@ level all the way round, and the forest no longer repeats.
 Files: `results/walk_out_2_360.jpg`, `results/walk_out_2_steps.jpg` (plate on the layout; painted; next view; painted;
 the closing view's canvas; painted), `results/walk_out_2_sheet.jpg`, `results/walk_out_2_results.json`,
 `results/walk_out_2_depth_set_results.json`. One run.
+
+## Cubic outpainting: the dream grown into a whole sphere in seven dreams
+
+🧊 **Overview.** The maintainer's suggestion, and the best surroundings so far. The dream camera's plate was grown
+into six cube faces (front, right, left, back, up, down), each a 120° view painted with its finished neighbours
+laid into its margin. The result is one forest in the dream's style over the **whole** sphere: crowns and sky
+overhead, leaf-covered ground underfoot, and a back that joins, because the back face saw both sides while it was
+painted. Seven dreams, about 31 seconds. On the world dome the gnome stands in it from every side, from below and
+from above.
+
+| Face | Already known when painted | klein changed the known part by | Notes |
+|---|---|---|---|
+| wide (plate 40° to 75°) | 22 % | 8.5 % | as in the first walk |
+| front (to 120°) | 22 % | 15 % | ⚠️ a second widening: the framing trees are drawn a second and third time, one pair inside the other |
+| right, left | 31 % | 3 to 4 % | ✅ continue the front; ferns and a fallen log where asked |
+| back | 62 % | 3.5 % | ✅ joins both sides into one forest, with the stones asked for. The ring is closed |
+| up | 89 % | 2.9 % | ✅ trunks lean in, crowns meet, pale sky between |
+| down | 89 % | 17 % | ⚠️ ground with leaves, but it drew a squarish path patch in the middle and moved its edges most |
+
+- **Why this works where the walk did not close.** The order gives every face its neighbours before it is painted;
+  nothing has to be reconciled afterwards. And 120° faces with 15° margins mean far fewer joins than 40° steps.
+- **What is wrong in the picture.** The middle of the front shows the widening as nested frames (trees inside
+  trees, the ground in steps); soft straight ghosts where a laid-in part fades into a painted one; the new parts
+  are a little paler than the plate; trees look alike in build if not in place.
+- **As a dome.** ✅ Through the dream camera it is the plate. Turned 90°, 180°, 270°, looking up and looking down it
+  holds. ✅ It lights the lit props softly. ⚠️ Still a picture at infinity: no depth, no parallax, and the real
+  splats take no light from it.
+
+**Order of building, as the maintainer put it:** the dome or sphere first, then the props near the safe zone.
+This poke is the first half done that way.
+
+**Next for this route.** Widen once, not twice (plate straight to the front face, or the widening done as a
+zoom so nothing is drawn twice); the depth estimate on this full sphere (a full sphere should tie to the floor much
+better than the band did), then safe zone and far cut; then props found per face.
+
+Files: `comfy/cube_out_round_trip.py`, `results/cube_out_360.jpg`, `results/cube_out_faces.jpg` (the six faces as an
+unfolded cube), `results/cube_out_steps.jpg` (right, back and up: what each was given, what it painted),
+`results/cube_out_dome_sheet.jpg` (dome alone; with props; turned 90°, 180°, 270°; low looking up; high looking down;
+lit props lit by the dome), `results/cube_out_ui_turned_90.jpg`, `results/cube_out_results.json`. One run.

@@ -126,13 +126,24 @@ Second run (a 2×2 grid from the stage, touching, soil cut away) added:
    Safe zone and camera view are part of the plan.
 6. **Showing a neighbour is not the same as the model respecting it.** Painted neighbours in the layout made the model leave
    parts of the new tile grey. Colour agreement improved, the picture got worse. To be redone another way.
-7. **Trim with a margin.** Cutting exactly at ground level cut holes into the ground where the slab was not flat.
+7. **Do not trim the ground.** Cutting at ground level cut holes into the ground where the slab was not flat. Kept whole, every
+   square has its full floor; the soil edge then shows on the outer sides and wants a gentler answer (fade, or sink the block).
 
 Open, in order: fix the ground trim; neighbours by an edge strip or by words; the plan's "nothing here"; then: join two neighbouring blocks; a block for the stage itself from the real blockout; haze by distance; more detail
 per block (smaller blocks near the stage, or more Gaussians); the plan painted from above in the viewport.
 
 Ideas on the UX were taken from reading about World Labs' Martel (layout first, blocks, a top-down plan as input, local edits, growing
 outward). Ideas only: no code or text of theirs is used, and their model is not available to us.
+
+## 💡 Light (corrected 2026-12-31, from the maintainer)
+
+**A real splat takes light and casts shadows once it has a material with a diffuse surface.** It is imported with no material.
+Add one in a new slot, read the splat's colour attribute, and feed a Diffuse BSDF instead of emission. Shadows show in rendered
+mode, not in material preview. Earlier notes in this spike that say splats take no light were about splats with no material, and
+the second "lit points" copy made to get around that is not needed.
+
+Consequence for the design: one object per thing, and the look is a choice per splat: emission keeps the dream's painted light
+exactly (WYSIWYG with the dream), diffuse lets the scene's lamps relight it.
 
 ## 🧱 What the alpha needs from this
 

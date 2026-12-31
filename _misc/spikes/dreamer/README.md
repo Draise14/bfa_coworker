@@ -1772,3 +1772,28 @@ Honest notes on what is in it:
 - The captions were drawn onto the frames afterwards; the pictures under them are untouched.
 
 Files: `results/dreamer_spike_proof_of_work.mp4` (5.7 MB), `results/dreamer_spike_proof_of_work_sheet.jpg` (eight stills).
+
+### Second pass: whole floors, and real splats that take light (correction)
+
+💡 **Overview.** Three corrections from the maintainer, all applied, and a new capture. The floors are whole because
+the blocks are no longer trimmed. The real splats now take light and cast shadows, by giving each one a material whose
+surface is a diffuse BSDF; the earlier claim in this file that "native splats take no light" was only ever true of a
+splat with no material. And the capture is in rendered mode with the sun on, which is where shadows show.
+
+| Change | Result |
+|---|---|
+| No ground trim (the same four splats stood on their squares again, every point kept) | ✅ ground covers 100 % of every square (was 93, 51, 62, 100 %). The soil edge is back on the outer sides (0.4 to 0.6 m deep), and a white scrap of the dream's background lies at one corner of the stage tile |
+| A diffuse material on each real splat (new slot; Attribute `radiance:base` → colour → Diffuse BSDF) | ✅ splats arrive with 0 materials; with this one they take light: sides away from the sun go dark, trunks and logs shade, the ground receives shadows. Same splat, no second copy |
+| Rendered mode with the sun | ✅ cast shadows on the floor and on the blocks |
+
+- **What this retires.** The "lit point copies" made earlier in this spike (a second copy of each splat as plain
+  points with a diffuse material) are not needed. The real splat does it.
+- **What it costs.** Lit by one sun the blocks are darker and greyer than the dream; trunks on the shadow side go
+  near black. Light now has to be designed (sun strength, fill from the world), where before the splat carried the
+  dream's own painted light. Not tuned here.
+- **Not changed:** the grid still lies on the scene's X and Y, not turned to the dream camera. That needs the blocks
+  dreamed again and was not asked for in this pass.
+
+Files: `results/dreamer_spike_proof_of_work_lit.mp4` (the new capture, 17 s), `results/dreamer_spike_proof_of_work_lit_sheet.jpg`,
+`results/splats_take_light_hero.jpg` (top left: no material; top right and bottom left: diffuse; bottom right: world, no
+material), `results/splats_take_light_world.jpg` (world with the diffuse material), `results/splats_take_light_results.json`. One run.

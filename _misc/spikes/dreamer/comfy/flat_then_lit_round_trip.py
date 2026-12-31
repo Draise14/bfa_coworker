@@ -62,7 +62,7 @@ def lum(img):
     return ((np.asarray(img.convert("RGB"), dtype=np.float64) / 255.0) ** 2.2) @ W
 
 
-def read_light(lit, flat, mask, nrm, axes):
+def read_light(lit, flat, mask, nrm, axes, in_front=False):
     """One lamp from a pair: lit over flat, on the normals."""
     S = nrm.shape[0]
     sm = lambda im: im.convert("RGB").resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.5))
@@ -76,6 +76,9 @@ def read_light(lit, flat, mask, nrm, axes):
     v = coef[1:]
     fit = M @ coef
     lc = v / max(float(np.linalg.norm(v)), 1e-9)
+    if in_front:                                                  # a picture says left/right and up/down well, towards/away badly: take the lamp to stand in front
+        lc = np.array([lc[0], lc[1], max(float(lc[2]), 0.6 * float(np.hypot(lc[0], lc[1])))])
+        lc /= np.linalg.norm(lc)
     right, up, fwd = axes
     lw = lc[0] * right + lc[1] * up + lc[2] * (-fwd)
     ratio = L[ok] / np.maximum(F[ok], 0.02)

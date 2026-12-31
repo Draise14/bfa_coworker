@@ -1076,6 +1076,7 @@ def tick():
                 sun.data.color = tuple(rig.get("sun_color", (1.0, 1.0, 1.0)))
                 if rig.get("sun_towards"):
                     G["look_at"](sun, tuple(TARGET + Vector(rig["sun_towards"]).normalized() * 10.0), TARGET)
+                sun.data.angle = math.radians(float(rig.get("sun_angle_degrees", 3.0)))   # small = hard-edged shadows
                 sun.hide_viewport = sun.data.energy <= 0.0
                 if rig.get("point"):
                     pt = bpy.data.objects.get("DreamPoint")
@@ -1084,7 +1085,7 @@ def tick():
                         scene.collection.objects.link(pt)
                     pt.location = rig["point"]["at"]
                     pt.data.energy, pt.data.color = float(rig["point"]["energy"]), tuple(rig["point"].get("color", (1.0, 1.0, 1.0)))
-                    pt.data.shadow_soft_size = 0.25
+                    pt.data.shadow_soft_size = float(rig["point"].get("soft", 0.25))
                     pt.hide_viewport = False
                 if rig.get("point2"):
                     p2 = bpy.data.objects.get("DreamPoint2")
@@ -1093,7 +1094,7 @@ def tick():
                         scene.collection.objects.link(p2)
                     p2.location = rig["point2"]["at"]
                     p2.data.energy, p2.data.color = float(rig["point2"]["energy"]), tuple(rig["point2"].get("color", (1.0, 1.0, 1.0)))
-                    p2.data.shadow_soft_size = 0.25
+                    p2.data.shadow_soft_size = float(rig["point2"].get("soft", 0.25))
                     p2.hide_viewport = False
                 if rig.get("ambient") is not None:                # how strong the viewport's own surrounding light is
                     S["space"].shading.studiolight_intensity = float(rig["ambient"])

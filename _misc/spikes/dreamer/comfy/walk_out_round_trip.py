@@ -101,7 +101,8 @@ def main():
     for yaw in ORDER:
         t0 = time.perf_counter()
         d = rays(yaw, pitch, K_WIDE)
-        canvas, known = lay_in(d, ([src] if not views else []) + views)
+        near = [v for v in views if abs(v["yaw"] - yaw) < 100.0]     # only the way it came: the two ways round must not see each other
+        canvas, known = lay_in(d, ([src] if not views else []) + near)
         inner = np.asarray(Image.fromarray((known * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(17)), dtype=np.float64) > 127
         buf = io.BytesIO()
         Image.fromarray(canvas.astype(np.uint8)).save(buf, format="PNG")

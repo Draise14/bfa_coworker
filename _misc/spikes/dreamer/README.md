@@ -1362,3 +1362,38 @@ alone through the dream camera), `results/forest_set_second_build_ui_dream_camer
 `results/forest_set_plates_and_behind.jpg` (top: the six clean plates; bottom: the same without their nearest
 trunks), `results/forest_panorama_and_depth.jpg`, `results/set_v2_results.json`, `results/panorama_set_results.json`.
 One run each; the set was built three times (the first two had the faults named above).
+
+## The far band: a real 360 dream, as a world dome and as a set with depth
+
+🌐 **Overview.** A model pairing made for all-round pictures gave a true 360 forest in 23 seconds, and both uses of it
+work as a first version. As a **world dome** it puts forest behind the props from every angle, with no holes, and
+lights them. Given a depth estimate it becomes a **set with real depth**: trunks standing around the stage, a
+leaf-covered ground on the scene's floor, parallax when the camera moves. Neither is tied to the gnome scene: no
+ring of cameras, no plates. It is text only for now, so it is a forest like the dream's, not the dream's forest.
+
+| Piece | Result |
+|---|---|
+| 360 picture (Qwen-Image, 360 LoRA, 8-step LoRA; 2048×1024) | ✅ a real all-round picture: sky overhead, ground underfoot, edges that join; 22.6 s with model load |
+| As the world's dome shader | ✅ forest behind the props from every side and from below; no holes, no mist walls. ⚠️ No depth: its ground is not the scene's ground, and its trees look giant or tiny depending on where the camera stands |
+| The dome as light | ✅ in rendered mode the lit props take the dome's soft blue-green light. ⚠️ Soft only, no direction, and dark from behind; the splats still take none |
+| Depth for the 360 (the estimator's panorama mode, 63 s) | ✅ tied to the floor far better than any single view today: fit r² 0.98, floor lands within 4 cm (viewpoint taken as 1.6 m up) |
+| As a set with depth (483,308 points) | ✅ trunks in the round near the centre, ground with leaves at floor level, parallax. ⚠️ A trunk stands in the stage area, right beside the gnome and in front of some cameras; walking 4 m off centre the view is blocked; behind every trunk is a hole; the canopy is a lid seen from above |
+
+**What it says about a general system.**
+
+- One all-round picture plus its depth is the simplest thing that gave a world with a floor in the right place. It
+  needed nothing from the scene but an eye height.
+- The picture knows nothing of the stage. A safe zone has to be asked for (an empty clearing of a given radius in
+  the prompt, or by removing what the depth puts inside it) so that trees do not grow through the props.
+- The two uses want to be one thing: near and middle from the depth set, everything beyond a distance left to the
+  dome. Here they were shown separately.
+- Not from the dream yet. Next is to give the 360 the dream as a reference (ComfyUI's skybox template does this
+  with an edit model; a larger download), or to describe the dream in words automatically.
+
+Files: `comfy/dome_round_trip.py`, `comfy/panorama_set_round_trip.py --panorama`, `results/dome_360_forest.jpg`,
+`results/dome_world_shader_sheet.jpg` (dream camera; turned 90°; from behind; low looking up; lit points lit by the
+dome; the same turned 120°), `results/dome_depth_set_sheet.jpg` (dream camera; turned 90°; low and close; walked 4 m off
+centre; from above; the set alone from above), two full-window shots `results/dome_ui_*.jpg`,
+`results/dome_results.json`, `results/dome_depth_set_results.json`. One run each. Two LoRA files were downloaded to
+the Z models folder (0.38 GB, MIT; 0.85 GB, Apache-2.0, as their pages state); the base model was already there and
+its licence is unread.

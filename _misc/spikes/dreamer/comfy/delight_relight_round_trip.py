@@ -60,6 +60,21 @@ def normals_of(client, png, fov):
     return Image.open(io.BytesIO(client.fetch_image(ref))).convert("RGB")
 
 
+def soft(a, r=9):
+    """A soft blur of a plain array (three box blurs, each 2r+1 wide: close to a Gaussian of about r pixels)."""
+    a = np.asarray(a, dtype=np.float64)
+    for _ in range(3):
+        for ax in (0, 1):
+            pad = [(0, 0), (0, 0)]
+            pad[ax] = (r + 1, r)
+            c = np.cumsum(np.pad(a, pad, mode="edge"), axis=ax)
+            n = a.shape[ax]
+            hi = np.take(c, np.arange(2 * r + 1, 2 * r + 1 + n), axis=ax)
+            lo = np.take(c, np.arange(0, n), axis=ax)
+            a = (hi - lo) / (2 * r + 1)
+    return a
+
+
 def spread_within_colours(rgb, mask):
     """How much brightness varies among pixels of the same colour: what lighting adds to a flat-coloured thing."""
     lum = (rgb ** 2.2) @ np.array([0.2126, 0.7152, 0.0722])
@@ -185,8 +200,7 @@ def main():
     lif, laf = (If ** 2.2) @ w, (Af ** 2.2) @ w
     okf = mf & (laf > 0.03) & (lif > 0.004)
     sh = np.where(okf, lif / np.maximum(laf, 1e-3), 0.0)
-    num = np.asarray(Image.fromarray(sh.astype(np.float32), mode="F").filter(ImageFilter.GaussianBlur(9)), dtype=np.float64)
-    den = np.asarray(Image.fromarray(okf.astype(np.float32), mode="F").filter(ImageFilter.GaussianBlur(9)), dtype=np.float64)
+    num, den = soft(sh), soft(okf.astype(np.float64))
     smooth = np.where(den > 0.05, num / np.maximum(den, 1e-3), 1.0)
     smooth = smooth / max(float(np.median(smooth[okf])), 1e-3)
     divided = np.clip((If ** 2.2) / np.clip(smooth, 0.25, 4.0)[..., None], 0.0, 1.0) ** (1.0 / 2.2)

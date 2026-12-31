@@ -1001,6 +1001,27 @@ def tick():
             show(names, lights, any(k in name for k in S["man"].get("world_shots", [])))
             if S["man"].get("splat_material"):
                 R["splats_given_a_diffuse_material"] = splats_take_light("no_material" not in name)
+            if "DreamPoint" in bpy.data.objects:
+                bpy.data.objects["DreamPoint"].hide_viewport = True
+            for key, rig in S["man"].get("rigs", {}).items():    # lamps for this shot, chosen by a word in its name
+                if key not in name:
+                    continue
+                sun = S["sun"]
+                sun.data.energy = float(rig.get("sun_energy", 4.0))
+                sun.data.color = tuple(rig.get("sun_color", (1.0, 1.0, 1.0)))
+                if rig.get("sun_towards"):
+                    G["look_at"](sun, tuple(TARGET + Vector(rig["sun_towards"]).normalized() * 10.0), TARGET)
+                sun.hide_viewport = sun.data.energy <= 0.0
+                if rig.get("point"):
+                    pt = bpy.data.objects.get("DreamPoint")
+                    if pt is None:
+                        pt = bpy.data.objects.new("DreamPoint", bpy.data.lights.new("DreamPoint", 'POINT'))
+                        scene.collection.objects.link(pt)
+                    pt.location = rig["point"]["at"]
+                    pt.data.energy, pt.data.color = float(rig["point"]["energy"]), tuple(rig["point"].get("color", (1.0, 1.0, 1.0)))
+                    pt.data.shadow_soft_size = 0.25
+                    pt.hide_viewport = False
+                R.setdefault("rigs_used", {})[name] = key
             if "with_sun" in name:                                # sun together with the world (show() takes the sun away when the world is on)
                 S["space"].shading.type = 'RENDERED'
                 S["space"].shading.use_scene_lights = True

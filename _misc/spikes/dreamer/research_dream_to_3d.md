@@ -422,3 +422,24 @@ The add-on stays GPL either way: models are downloaded by the user's choice and 
 - PartCrafter: <https://arxiv.org/abs/2506.05573>; MV-Adapter: <https://arxiv.org/abs/2412.03632>; Step1X-3D: <https://arxiv.org/abs/2505.07747>
 - GaMeS: <https://arxiv.org/abs/2402.01459>; Gaussian Frosting: <https://arxiv.org/abs/2403.14554>
 - Superhive listings: <https://superhivemarket.com/products/textures-diffusion>, <https://superhivemarket.com/products/image-to-3d-local>, <https://superhivemarket.com/products/genmesh>
+
+
+## 📄 SceneAnything (arXiv 2611.25340), read 2026-12-31: ideas only
+
+NVIDIA with Manchester and UC San Diego. One continuous video in, an editable Blender scene of separate mesh objects, materials and
+lights out, built by agents that write Blender generators. Read through a summary of the paper; nothing of theirs is copied or used.
+At the time of reading a release was promised, with no licence stated and nothing seen available. Paper: <https://arxiv.org/abs/2611.25340>
+
+It is the slow, precise road (agent hours, model tokens in the tens of dollars per scene, best with commercial models); our splat
+blocks are the fast sketch. They chain: dream the world in seconds, then have Coworker rebuild the parts that matter as real meshes.
+
+| Their idea | For Dreamer |
+|---|---|
+| Agents write parameterised Blender generators per component | Coworker's home ground: hand a splat block or prop to Coworker to rebuild as geometry when meshes are wanted |
+| A rule picks how much detail each thing gets (recipe, fitted instance, part by part), from visibility and a silhouette fit | Our bands, as a rule instead of a habit; our outline-overlap score is the same kind of test |
+| Lights fitted to observed lit and shaded regions; albedo checked under that light | The better-posed version of the sun fit that failed here; see the delight poke |
+| Audits before a change is kept (floating things, interpenetration), then blind pairwise judging against the frames | Would have caught our floating blocks and the tree in the camera's way |
+| A library of accepted generators and lessons | Maintained recipes |
+| Unseen surfaces completed and marked as inferred | "What is dreamed and what is dreamed on" |
+
+Does not fit: not local-first; no people or characters; one shot per run.

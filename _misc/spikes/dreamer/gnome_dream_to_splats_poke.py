@@ -663,6 +663,12 @@ def tick():
                 tex.image = bpy.data.images.load(S["man"]["world_image"])
                 bg = next(x for x in w.node_tree.nodes if x.type == 'BACKGROUND')
                 w.node_tree.links.new(tex.outputs["Color"], bg.inputs["Color"])
+                if S["man"].get("world_heading_degrees") is not None:   # the picture's middle looks this way in the scene
+                    co = w.node_tree.nodes.new("ShaderNodeTexCoord")
+                    mp = w.node_tree.nodes.new("ShaderNodeMapping")
+                    mp.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(180.0 - float(S["man"]["world_heading_degrees"])))
+                    w.node_tree.links.new(co.outputs["Generated"], mp.inputs["Vector"])
+                    w.node_tree.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
                 bg.inputs["Strength"].default_value = float(S["man"].get("world_strength", 1.0))
                 win.scene.world = w
             if S["man"].get("sun_towards"):                         # a sun guessed from the dream (sun_from_dream.py)

@@ -40,7 +40,15 @@ def main():
     ap.add_argument("--plate", default="")
     ap.add_argument("--panorama", default="", help="an all-round picture that already exists (2:1); then nothing is dreamed here")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--eye", type=float, default=EYE, help="height of the viewpoint above the floor")
+    ap.add_argument("--origin", default="0,0", help="where the viewpoint stands in the scene (x,y)")
+    ap.add_argument("--heading", type=float, default=0.0, help="compass direction (degrees, from +x towards +y) that the middle of the picture looks in")
+    ap.add_argument("--stage", default="", help="x,y of the stage: with --clear, nothing of the set may stand there")
+    ap.add_argument("--clear", type=float, default=0.0, help="radius of the safe zone around the stage, metres")
+    ap.add_argument("--far-cut", type=float, default=0.0, help="leave out everything further than this: the dome shows there instead")
     args = ap.parse_args()
+    eye = args.eye
+    ox, oy = [float(x) for x in args.origin.split(",")]
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=600.0)
     R = {"prompt": PROMPT}
@@ -96,12 +104,12 @@ def main():
     rgb = np.asarray(Image.open(io.BytesIO(pano)).convert("RGB").resize((W, H), Image.LANCZOS), dtype=np.float64) / 255.0
     v = np.asarray(got["dpano_depth"].convert("L").resize((W, H), Image.BILINEAR), dtype=np.float64) / 255.0
     valid = np.asarray(got["dpano_mask"].convert("L").resize((W, H)), dtype=np.float64) > 127
-    az = ((np.arange(W) + 0.5) / W - 0.5) * 2.0 * math.pi
+    az = math.radians(args.heading) - ((np.arange(W) + 0.5) / W - 0.5) * 2.0 * math.pi   # to the right in the picture is clockwise seen from above
     el = (0.5 - (np.arange(H) + 0.5) / H) * math.pi
     AZ, EL = np.meshgrid(az, el)
     ray = np.stack([np.cos(EL) * np.cos(AZ), np.cos(EL) * np.sin(AZ), np.sin(EL)], axis=2)
     with np.errstate(divide="ignore", invalid="ignore"):
-        t_floor = np.where(EL < -0.05, EYE / np.sin(-EL), np.inf)
+        t_floor = np.where(EL < -0.05, eye / np.sin(-EL), np.inf)
     ground = valid & (EL < math.radians(-12.0)) & (t_floor < 25.0)
     best = None
     for name, y in (("distance", t_floor[ground]), ("one_over_distance", 1.0 / t_floor[ground])):
@@ -118,8 +126,17 @@ def main():
     d[~valid] = FAR
     gy, gx = np.gradient(d)
     edge = ((np.hypot(gx, gy) / d) > 0.08) & valid
-    P = np.array([0.0, 0.0, EYE])[None, None, :] + ray * d[..., None]
+    P = np.array([ox, oy, eye])[None, None, :] + ray * d[..., None]
     keep = ~edge & (P[..., 2] > -0.8)
+    R["points_before_rules"] = int(keep.sum())
+    if args.clear > 0.0 and args.stage:                           # the safe zone: only ground may lie on the stage
+        sx, sy = [float(x) for x in args.stage.split(",")]
+        on_stage = (np.hypot(P[..., 0] - sx, P[..., 1] - sy) < args.clear) & (P[..., 2] > 0.25)
+        R["points_cleared_from_the_stage"] = int((keep & on_stage).sum())
+        keep &= ~on_stage
+    if args.far_cut > 0.0:                                        # beyond this the dome is the set
+        R["points_left_to_the_dome"] = int((keep & (d >= args.far_cut)).sum())
+        keep &= d < args.far_cut
     R.update({"depth_picture_is": name, "fit_on_ground_r2": round(r2, 3), "ground_pixels": int(ground.sum()),
               "floor_lands_off_by_m_median": round(float(np.median(np.abs(P[..., 2][ground]))), 3) if ground.any() else None,
               "points": int(keep.sum()), "sky_pixels": int((~valid).sum())})

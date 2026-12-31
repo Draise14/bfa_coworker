@@ -1487,3 +1487,32 @@ picture to klein as a normal "3D to dream" job did **not** give a 360 dream: kle
 Files: `gnome_panorama_blockout.py`, `comfy/pano_dream_round_trip.py`, `results/pano_blockout_and_dream.jpg` (left:
 the blockout all round, with props and with the stage empty; right: what klein made of each),
 `results/pano_dream_dome_sheet.jpg`, `results/panorama_blockout_results.json`, `results/pano_dream_results.json`. One run.
+
+### The walk, second round: layout under it, varied views, a closing view. Worse than the first
+
+🚶 **Overview.** Three changes were tried on the walk at once, and the result is a step back. The first walk
+(`walk_out_360.jpg`) is still the better one. With the grey-box layout laid under each view, klein stopped
+continuing the picture and started painting around it: the dream camera's plate sits in the 360 as a framed
+rectangle, every view shows as its own tile, and the style drifted paler. Two things did improve: the horizon is
+level all the way round, and the forest no longer repeats.
+
+| Change | Result |
+|---|---|
+| The scene's layout (flat grey floor, flat pale blue surroundings, from the panoramic camera) as the unpainted part of each view | ❌ klein read it as "a picture lying on a grey and blue card". It painted a paler, thinner forest around the laid-in part instead of growing out of it, and left up to 10 % of the flat colour unpainted. ✅ The floor meets the background at one level horizon in every view: the rolling ground of the first walk is gone |
+| A different seed and one named feature per view (ferns, birches, a stump, a log…) | ✅ the repeats are gone; the features appear where asked |
+| A last view looking back that sees both ends | ❌ it painted the disagreement as folding panels. The two ways round still differ by 0.21 where they meet |
+| Depth for the finished 360, safe zone, far cut | ❌ not usable on this picture: floor fit r² 0.25, 0.69 m off. The flat bands above and below and the tiled look leave the estimator little to read |
+
+**What to take from it.**
+
+- The overlap has to be the only thing klein is given to continue from. Anything else in the unpainted part, even
+  a helpful layout, reads as a second picture.
+- The layout should come in beside the canvas, not inside it: as a second reference picture, or by only fixing
+  where the horizon is.
+- Closing a ring by asking one view to reconcile two finished ones does not work. Either the last view is dreamed
+  before its neighbours are final, or the ring is blended, not repainted.
+- One change at a time next round: variety alone on the first walk is the safe gain.
+
+Files: `results/walk_out_2_360.jpg`, `results/walk_out_2_steps.jpg` (plate on the layout; painted; next view; painted;
+the closing view's canvas; painted), `results/walk_out_2_sheet.jpg`, `results/walk_out_2_results.json`,
+`results/walk_out_2_depth_set_results.json`. One run.

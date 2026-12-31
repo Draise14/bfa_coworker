@@ -6,6 +6,7 @@ Throwaway (not shipped).  Changes against ``set_from_views_round_trip.py``:
    has a hole where they stood.
 2. **A second layer.**  Each plate is redrawn once more without its nearest tree trunks.  Its points
    are kept only where they lie well behind the first layer: forest behind the trees.
+   The shapes of the first layer are read from the dream itself and only coloured from the plate.
 3. **The dream camera keeps its whole frame.**  View 0 is used complete, so through the dream camera
    the set is that plate.  The other views only add what view 0 cannot see: what lies outside its
    frame, or behind its surfaces.
@@ -23,7 +24,7 @@ import sys
 import time
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comfy_client import ComfyClient                       # noqa: E402
@@ -39,17 +40,26 @@ NO_NEAR_TREES = ("Remove the big tree trunks that stand closest to the viewer fr
 BEHIND = 1.0                                               # metres: "well behind"
 
 
-def layer(client, png, i, views):
-    """Depth for one picture of view i, tied to the scene by the floor.  Returns points and what is known about them."""
+def layer(client, png, i, views, colours=None):
+    """Depth for one picture of view i, tied to the scene by the floor.  Returns points and what is known about them.
+
+    ``colours``: a clean plate of the same view.  Then the shapes come from ``png`` (the dream itself,
+    which the estimator reads better than an empty clearing: the first try on the empty plate of view 0
+    took the ground for a wall), the colours from the plate, and where the gnome and boulder stood
+    the depth is filled in with the floor, or with what stands behind in that row of the picture.
+    """
     client.upload_image("dreamer_set_in.png", png)
     fov = math.degrees(2.0 * math.atan(0.5 / K))
     refs = client.wait(client.submit(job(fov)), poll=0.25, timeout=600)
     got = {}
     for ref in refs:
-        for tag in ("dset_depth", "dset_normal_opengl", "dset_mask"):
+        for tag in ("dset_depth", "dset_normal_opengl", "dset_mask", "dset_subject"):
             if ref.get("filename", "").startswith(tag + "_"):
                 got[tag] = Image.open(io.BytesIO(client.fetch_image(ref)))
-    rgb = np.asarray(Image.open(io.BytesIO(png)).convert("RGB").resize((N, N), Image.LANCZOS), dtype=np.float64) / 255.0
+    rgb = np.asarray(Image.open(io.BytesIO(colours or png)).convert("RGB").resize((N, N), Image.LANCZOS), dtype=np.float64) / 255.0
+    subject = np.zeros((N, N), dtype=bool)
+    if colours is not None:
+        subject = np.asarray(got["dset_subject"].convert("L").resize((N, N)).filter(ImageFilter.MaxFilter(13)), dtype=np.float64) > 100
     v = np.asarray(got["dset_depth"].convert("L").resize((N, N), Image.BILINEAR), dtype=np.float64) / 255.0
     valid = np.asarray(got["dset_mask"].convert("L").resize((N, N)), dtype=np.float64) > 127
     nrm = np.asarray(got["dset_normal_opengl"].convert("RGB").resize((N, N)), dtype=np.float64) / 127.5 - 1.0
@@ -60,7 +70,9 @@ def layer(client, png, i, views):
     n_world_z = nrm[..., 0] * right[2] + nrm[..., 1] * up[2] - nrm[..., 2] * fwd[2]
     with np.errstate(divide="ignore", invalid="ignore"):
         t_floor = np.where(ray[..., 2] < -1e-4, -pos[2] / ray[..., 2], np.inf)
-    ground = valid & (n_world_z > 0.85) & (t_floor < 30.0)
+    ground, ground_by = valid & ~subject & (n_world_z > 0.85) & (t_floor < 30.0), "surface facing up"
+    if ground.sum() < 3000:                                        # the estimator did not see a floor: take the bottom of the picture for one
+        ground, ground_by = valid & ~subject & (V > 0.78) & (t_floor < 30.0), "bottom rows of the picture"
     best = None
     for name, y in (("depth", t_floor[ground]), ("one_over_depth", 1.0 / t_floor[ground])):
         A = np.stack([v[ground], np.ones(int(ground.sum()))], axis=1)
@@ -74,12 +86,18 @@ def layer(client, png, i, views):
         z = 1.0 / np.maximum(z, 1.0 / FAR)
     z = np.clip(z, 0.5, FAR)
     z[~valid] = FAR
+    if subject.any():
+        behind = np.where(subject | ~valid, np.nan, z)
+        with np.errstate(all="ignore"):
+            row = np.nanmedian(behind, axis=1)
+        row = np.where(np.isfinite(row), row, FAR)
+        z = np.where(subject, np.minimum(t_floor, row[:, None]), z)
     gy, gx = np.gradient(z)
-    edge = ((np.hypot(gx, gy) / z) > 0.06) & valid
+    edge = ((np.hypot(gx, gy) / z) > 0.06) & valid & ~subject
     P = pos[None, None, :] + ray * z[..., None]
     ground_colour = np.median(rgb[ground], axis=0) if ground.any() else np.array([0.45, 0.5, 0.4])
     return {"P": P, "z": z, "rgb": rgb, "edge": edge, "ground": ground, "ground_colour": ground_colour,
-            "info": {"depth_picture_is": name, "fit_on_ground_r2": round(r2, 3),
+            "info": {"depth_picture_is": name, "fit_on_ground_r2": round(r2, 3), "ground_found_by": ground_by, "ground_pixels": int(ground.sum()),
                      "floor_lands_off_by_m_median": round(float(np.median(np.abs(P[..., 2][ground]))), 3) if ground.any() else None}}
 
 
@@ -103,7 +121,7 @@ def main():
             with open(os.path.join(args.out, "%s_%d.png" % (tag, i)), "wb") as fh:
                 fh.write(data)
         t1 = time.perf_counter()
-        a, b = layer(client, p1, i, args.views), layer(client, p2, i, args.views)
+        a, b = layer(client, src, i, args.views, colours=p1), layer(client, p2, i, args.views)
         layers.append((a, b))
         R["views"][str(i)] = {"plates_seconds": round(t1 - t0, 1), "depth_seconds": round(time.perf_counter() - t1, 1), "front": a["info"], "behind": b["info"]}
         with open(os.path.join(args.out, "set_v2_results.json"), "w", encoding="utf-8") as fh:
@@ -121,6 +139,9 @@ def main():
 
     for i, (a, b) in enumerate(layers):
         behind = (b["z"] > a["z"] + BEHIND) & ~b["edge"]
+        if b["info"]["fit_on_ground_r2"] < 0.9 or b["info"]["ground_pixels"] < 3000:      # a layer that cannot be tied to the floor is left out
+            behind &= False
+            R["views"][str(i)]["behind_left_out"] = True
         for lay, base, key in ((a, ~a["edge"], "points_front"), (b, behind, "points_behind")):
             P = lay["P"]
             keep = base & (P[..., 2] > -0.6)

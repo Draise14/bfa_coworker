@@ -346,6 +346,27 @@ for the surroundings and keep props separate (image-blaster, Atlas; cloud only a
   comfy.icu/extension/cedarconnor__ComfyUI-SpheRoPE, github.com/ProGamerGov/ComfyUI_pytorch360convert,
   comfy.icu/extension/cedarconnor__ComfyUI-DreamCube.
 
+- **Building a world by walking the frustum out (the maintainer's steps, 2026-12-30, not tested as a whole).**
+  Start from the dream camera's frustum. (1) Expand it to a 360. (2) Split what the frustum sees into elements by
+  depth. (3) Make a splat in the round of each prop so that this angle is built; the background becomes extracted
+  domes or far cylinders. (4) Walk the camera out, or turn it, and dream a new frustum there. (5) Repeat: build the
+  props that the new frustum shows, against what is already built. (6) Stitch it all together. The dreamed picture
+  of the source view is the ground truth the 360 has to agree with. A safe zone around the stage stays free.
+- **Four world-walking products the maintainer linked (their own pages, read 2026-12-30; ideas only, nothing used):**
+  - project-genie.ai: explorable worlds from a text prompt and optional reference pictures, shown at 720p and
+    24 frames a second; the page does not say whether a world is a kept 3D scene or a stream of pictures.
+  - playableworldai.com: a studio on top of another company's world model; takes a sentence, a picture or a 2:1
+    panorama, and gives a kept scene: Gaussian splats (SPZ, PLY), a collider mesh, and a 360 panorama. The useful
+    shape: a panorama in, splats plus a separate simple collision mesh out.
+  - worldlabs.ai/blog/martel: a research prototype. Worlds as splats or as meshes with PBR materials; input one
+    picture or a top-down map; built in 10-metre blocks; a coarse layout first, then all blocks refined together so
+    neighbours meet without seams; can grow outward block by block; splats keep the light they were made with,
+    mesh worlds can be relit. The useful shapes: blocks, coarse-then-fine, a map as the director.
+  - meshshift.app/ai-world-generator: a walk streamed as pictures by a real-time model; the page says it draws
+    pictures, not geometry, and nothing can be exported as a scene. Useful as the contrast: a walk that cannot
+    be kept.
+  Sources: project-genie.ai, playableworldai.com, worldlabs.ai/blog/martel, meshshift.app/ai-world-generator.
+
 ## ⚖️ Licences at a glance (as reported, unread)
 
 | Looks usable in an opt-in recipe | Restricted, read first | Research only |

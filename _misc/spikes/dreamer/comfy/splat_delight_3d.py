@@ -48,7 +48,7 @@ def box3(a):
     return out / 27.0
 
 
-def delight(v, strength=1.0, cell=0.05):
+def delight(v, strength=1.0, cell=0.05, deepest=0.2):
     P = np.stack([v["x"], v["y"], v["z"]], axis=1).astype(np.float64)
     seen = 1.0 / (1.0 + np.exp(-v["opacity"].astype(np.float64))) > 0.3
     C = np.clip(0.5 + 0.28209 * np.stack([v["f_dc_0"], v["f_dc_1"], v["f_dc_2"]], axis=1).astype(np.float64), 0.0, 1.0)
@@ -70,13 +70,13 @@ def delight(v, strength=1.0, cell=0.05):
     shape = tuple(int(x) for x in idx[seen].max(axis=0) + 1)
     idx = np.minimum(idx, np.array(shape) - 1)
     num, den = np.zeros(shape), np.zeros(shape)
-    np.add.at(num, tuple(idx[use].T), np.log(np.clip(ratio[use], 0.05, 4.0)))
+    np.add.at(num, tuple(idx[use].T), np.log(np.clip(ratio[use], min(0.05, deepest), 4.0)))
     np.add.at(den, tuple(idx[use].T), 1.0)
     for _ in range(2):
         num, den = box3(num), box3(den)
     field = np.where(den > 1e-6, num / np.maximum(den, 1e-6), 0.0)
     shade = np.exp(field[tuple(idx.T)])                           # the light at each point, against "lit"
-    new = np.clip(lin / (np.clip(shade, 0.2, 2.5) ** strength)[:, None], 0.0, 1.0) ** (1.0 / 2.2)
+    new = np.clip(lin / (np.clip(shade, deepest, 2.5) ** strength)[:, None], 0.0, 1.0) ** (1.0 / 2.2)
     o = v.copy()
     for i, k in enumerate(("f_dc_0", "f_dc_1", "f_dc_2")):
         o[k] = ((new[:, i] - 0.5) / 0.28209).astype(np.float32)
@@ -105,8 +105,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--strength", type=float, default=1.0)
     ap.add_argument("--cell", type=float, default=0.05)
+    ap.add_argument("--deepest", type=float, default=0.2, help="the darkest painted shade that is still lifted all the way (0.2 = five times brighter at most)")
     args = ap.parse_args()
-    o, info = delight(read_ply(args.ply), args.strength, args.cell)
+    o, info = delight(read_ply(args.ply), args.strength, args.cell, args.deepest)
     write_ply(args.out, o)
     with open(os.path.splitext(args.out)[0] + "_results.json", "w", encoding="utf-8") as fh:
         json.dump(info, fh, indent=1)

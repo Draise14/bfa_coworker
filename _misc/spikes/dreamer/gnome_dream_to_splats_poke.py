@@ -320,6 +320,75 @@ def register(ob, item, dream, cam_ob, scene, n, P, C):
             "turn_about_up_degrees": deg}
 
 
+def place_block(ob, item, cam_ob, P, C):
+    """Stand a block of world on the square it was built for.  Nothing is fitted to a picture except which of four ways round it goes.
+
+    The block's own slab says everything: its lowest layer is a square, so its turn, its size (the square
+    is ``side`` metres) and its ground level come from the points alone.  A square fits four ways round;
+    the layout camera's picture picks one.
+    """
+    side = float(item.get("side", 10.0))
+    X = (P - np.median(P, axis=0)) @ BASE_SPLAT.T                 # upright: z up
+    z_low, z_high = np.percentile(X[:, 2], 3), np.percentile(X[:, 2], 99.5)
+    low = X[X[:, 2] < z_low + 0.08 * (z_high - z_low)]            # the slab and what lies on it
+    best = None
+    for deg in range(0, 90):
+        a = math.radians(deg)
+        c, sn = math.cos(a), math.sin(a)
+        u, v = low[:, 0] * c + low[:, 1] * sn, -low[:, 0] * sn + low[:, 1] * c
+        w, h = np.percentile(u, 99) - np.percentile(u, 1), np.percentile(v, 99) - np.percentile(v, 1)
+        if best is None or w * h < best[0]:
+            best = (w * h, deg, w, h, (np.percentile(u, 99) + np.percentile(u, 1)) / 2.0, (np.percentile(v, 99) + np.percentile(v, 1)) / 2.0)
+    _area, deg, w, h, cu, cv = best
+    a = math.radians(deg)
+    mid = np.array([cu * math.cos(a) - cv * math.sin(a), cu * math.sin(a) + cv * math.cos(a), float(np.percentile(low[:, 2], 75))])   # middle of the square, at ground level
+    s = side / ((w + h) / 2.0)
+    target = np.array([item["centre_at"][0], item["centre_at"][1], 0.0])
+
+    # the picture the block was dreamed as, to choose between the four ways round
+    x0, y0, x1, y1 = item["box"]
+    sq, cx, cy = int(max(x1 - x0, y1 - y0) * 1.25), (x0 + x1) // 2, (y0 + y1) // 2
+    alpha = pixels(item["cut"])[:, :, 3]
+    g = (np.arange(GRID) + 0.5) * SIZE / GRID
+    gx, gy = np.meshgrid(g, g)
+    uu, vv = ((gx - cx) / sq + 0.5) * alpha.shape[1], ((gy - cy) / sq + 0.5) * alpha.shape[0]
+    ok = (uu >= 0) & (uu < alpha.shape[1]) & (vv >= 0) & (vv < alpha.shape[0])
+    M = np.zeros((GRID, GRID), dtype=bool)
+    M[ok] = alpha[vv[ok].astype(int), uu[ok].astype(int)] > 0.5
+    D = pixels(item["picture"])[::SIZE // GRID, ::SIZE // GRID, :3]
+    cam = cam_numbers(cam_ob)
+    tried, pick = [], None
+    for quarter in range(4):
+        b = math.radians(90.0 * quarter - deg)
+        Rz = np.array([[math.cos(b), -math.sin(b), 0.0], [math.sin(b), math.cos(b), 0.0], [0.0, 0.0, 1.0]])
+        W = (X - mid) @ Rz.T * s + target
+        px, py, z = project(W, cam)
+        ix, iy = (px * GRID / SIZE).astype(int), (py * GRID / SIZE).astype(int)
+        inside = (ix >= 0) & (ix < GRID) & (iy >= 0) & (iy < GRID) & (z > 0)
+        order = np.argsort(-z[inside])
+        ix, iy = ix[inside][order], iy[inside][order]
+        cover = np.zeros((GRID, GRID), dtype=bool)
+        cover[iy, ix] = True
+        iou = float((cover & M).sum()) / max(float((cover | M).sum()), 1.0)
+        err = 0.0
+        if C is not None:
+            pic = np.zeros((GRID, GRID, 3))
+            pic[iy, ix] = C[inside][order]
+            both = cover & M
+            err = float(np.abs(pic[both] - D[both]).mean()) if both.any() else 1.0
+        tried.append([round(iou, 3), round(err, 3)])
+        if pick is None or iou - err > pick[0]:
+            pick = (iou - err, Rz, quarter, iou, err)
+    _score, Rz, quarter, iou, err = pick
+    rot4 = Matrix((Rz @ BASE_SPLAT).tolist()).to_4x4()
+    local_mid = np.median(P, axis=0) + BASE_SPLAT.T @ mid          # the square's middle, back in the file's own coordinates
+    ob.matrix_world = Matrix.Translation(Vector(target.tolist())) @ Matrix.Scale(s, 4) @ rot4 @ Matrix.Translation(Vector((-local_mid).tolist()))
+    return {"placed_by": "its own slab on the square it was built for", "slab_turn_degrees": deg, "slab_sides_before_scaling": [round(float(w), 3), round(float(h), 3)],
+            "slab_is_square_within": round(float(abs(w - h) / max(w, h)), 3), "scale": round(float(s), 3), "way_round_chosen": quarter,
+            "the_four_ways_round_outline_overlap_and_colour_difference": tried, "outline_overlap": round(iou, 3), "colour_difference": round(err, 3),
+            "height_metres": round(float((z_high - mid[2]) * s), 2)}
+
+
 def lit_copy(ob):
     """The same points as plain lit points: a diffuse surface that takes light and casts shadows."""
     lit = ob.copy()
@@ -732,12 +801,15 @@ def tick():
                         scene.collection.objects.link(cam_i)
                         G["look_at"](cam_i, tuple(item["camera"]["location"]), tuple(item["camera"]["target"]))
                         bpy.context.view_layer.update()
-                    rec.update(register(ob, item, dream, cam_i, scene, n, P, C))
+                    if item.get("kind") == "block":
+                        rec.update(place_block(ob, item, cam_i, P, C))
+                    else:
+                        rec.update(register(ob, item, dream, cam_i, scene, n, P, C))
                     if cam_i is not cam:
                         cam_i.hide_viewport = True
                         rec["stands_at"] = [round(float(x), 2) for x in ob.matrix_world.translation]
                     S["obs"][name], S["pts"][name] = ob, (ob, P)
-                    if item.get("rest_on"):
+                    if item.get("rest_on") and item.get("kind") != "block":
                         rec["moved_up_to_rest_on_" + item["rest_on"]] = rest(ob, P, item["rest_on"], name)
                     if item.get("match_to") in S["pts"]:          # same place and height as its partner (a splat of the same thing)
                         A, B2 = world_points(*S["pts"][item["match_to"]]), world_points(ob, P)

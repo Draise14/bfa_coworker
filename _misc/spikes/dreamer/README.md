@@ -1744,3 +1744,31 @@ About 23 s per tile (7 dream, 15 splat), 262,144 Gaussians each before trimming.
 Files: `results/world_grid_alone_in_scene.jpg` (overview, from above, on the stage tile, along a join),
 `results/world_grid_alone_cameras.jpg`, `results/world_grid_joined_in_scene.jpg`, `results/world_grid_joined_cameras.jpg`,
 `results/world_grid_*_layout_dream_cut_splat.jpg`, `results/world_grid_*_results.json`. One run each.
+
+### 🎬 Proof of work: one capture from blockout to world
+
+**Overview.** One continuous capture of the Bforartists window, 17 seconds, 202 frames taken one by one through the
+viewport script (`"film"` in the manifest). It shows the whole spike in order, with nothing composited: every frame
+is a screenshot of the interface.
+
+| # | Step in the capture | What it proves |
+|---|---|---|
+| 1 | Blockout | the artist's grey shapes are the start |
+| 2 | Dream | the image model paints that view |
+| 3 | Hero as splats | gnome, boulder and mushroom are each their own 3D thing, registered to the dream camera |
+| 4 | Turn the head (blockout shown as a wire cage, then hidden) | the splat is bound to the blockout with a soft falloff (8 cm; 55 % of points follow more than one part) and moves live |
+| 5 | Around the hero | it holds from every side |
+| 6 | The world appears | four blocks built from a ground plan on a grid from ground zero, and the all-round picture as the far band |
+| 7 | Around the world | a place, not a backdrop |
+| 8 | Back at the dream camera | |
+
+Honest notes on what is in it:
+
+- One tree was taken out of the stage tile for this capture (26,452 points of a tree the model added in front of the
+  dream camera). That is an edit to a result, done by hand in a script.
+- The blocks are the "on their own" run, with its holes in the ground in two tiles.
+- A few frames of the orbit around the world pass through a tree crown.
+- Material preview, no sun: splats still take no light.
+- The captions were drawn onto the frames afterwards; the pictures under them are untouched.
+
+Files: `results/dreamer_spike_proof_of_work.mp4` (5.7 MB), `results/dreamer_spike_proof_of_work_sheet.jpg` (eight stills).

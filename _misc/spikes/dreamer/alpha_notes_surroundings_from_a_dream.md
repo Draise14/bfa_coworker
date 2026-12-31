@@ -1,6 +1,8 @@
 # 🧊 Notes for the alpha: surroundings from one dream
 
-**Status**: 📝 Draft. Spike findings of 2026-12-30, one run each, one dream (the misty cartoon forest), one style.
+**Status**: 📝 Draft. Spike findings of 2026-12-30 and 31, one run each, one dream (the misty cartoon forest), one style.
+The maintainer called the poke done on 2026-12-31 ("an incredibly promising first start"); proof of work: `results/dreamer_spike_proof_of_work.mp4`.
+Next is breadth, not depth: many variations, edits, the artist's own geometry from low to high poly, lighting, atmosphere.
 Nothing here is shipped code. It records what to build, what not to build, and why.
 
 ## 🌍 Overview

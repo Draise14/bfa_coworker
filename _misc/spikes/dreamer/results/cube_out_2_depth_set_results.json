@@ -1,0 +1,20 @@
+{
+ "panorama_from": "cube_out_360.png",
+ "panorama_estimator_settings": {
+  "resolution_level": 9,
+  "split_resolution": 512,
+  "merge_resolution": 1920,
+  "batch_size": 4,
+  "refine_steps": 3
+ },
+ "depth_seconds": 60.3,
+ "points_before_rules": 471926,
+ "points_cleared_from_the_stage": 0,
+ "points_left_to_the_dome": 6308,
+ "depth_picture_is": "one_over_distance",
+ "fit_on_ground_r2": 0.204,
+ "ground_pixels": 227328,
+ "floor_lands_off_by_m_median": 0.67,
+ "points": 465618,
+ "sky_pixels": 6308
+}

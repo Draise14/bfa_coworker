@@ -1555,3 +1555,33 @@ Files: `comfy/cube_out_round_trip.py`, `results/cube_out_360.jpg`, `results/cube
 unfolded cube), `results/cube_out_steps.jpg` (right, back and up: what each was given, what it painted),
 `results/cube_out_dome_sheet.jpg` (dome alone; with props; turned 90°, 180°, 270°; low looking up; high looking down;
 lit props lit by the dome), `results/cube_out_ui_turned_90.jpg`, `results/cube_out_results.json`. One run.
+
+### The cube, second round: widened once, then depth. One trade, one failure
+
+🧊 **Overview.** Two of the three next steps were run; the third was not reached. Widening the plate once instead
+of twice removed the trees-inside-trees, but now the plate sits in the front face as a small window with a visible
+edge. The depth estimate on the finished sphere did not work on this picture, so there is no usable set with
+parallax from it yet, and props per face were not attempted because they need that depth.
+
+| Step | Result |
+|---|---|
+| Widen once (plate straight to a 90° front face) | ⚠️ no more nested frames, and the sphere as a whole reads cleaner. But klein redrew the plate's own area by 22 % (it wanted bigger, nearer trees), so when the plate is laid back it shows as a rectangle. The first round's nested frames and this round's window are the same weakness: the widening step |
+| Right, left, back, up, down | ✅ as before: they continue each other, the back closes, the log and ferns appear. klein changed known parts by 2 to 8 % |
+| Depth for the whole sphere (the estimator's panorama mode, 60 s) | ❌ the depth picture is two large soft bubbles with trees cut out of them, not a forest floor running to a horizon. Tied to the floor it fits badly (r² 0.20, 0.67 m off) |
+| The set built from that depth | ❌ wrong: surfaces stand between the camera and the gnome in most views. Not usable |
+| Props per face | not attempted |
+
+- **Why the depth failed here and not on the first dome.** That dome was one picture drawn as a panorama, with an
+  open floor. This one is six flat cartoon views stitched, with mist and with large trunks low in the picture; my
+  floor fit also takes everything low in the picture for ground, trunks included. Both are likely at fault; which
+  one more is not tested.
+- **What stands.** As a **dome** this is still the best surroundings of the day: through the dream camera it is
+  the plate, and it holds from every side.
+
+**Next for this route.** Depth per face, not for the whole sphere: single ordinary views are where the estimator
+tied to the floor within centimetres today, and the six faces are ordinary views. For the widening: let the laid-back
+plate fade over a wide band, or dream the front face at the plate's own scale first.
+
+Files: `results/cube_out_2_360.jpg`, `results/cube_out_2_depth.jpg`, `results/cube_out_2_sheet.jpg` (dome alone; dome
+and props; then the failed set from five places and from above), `results/cube_out_2_results.json`,
+`results/cube_out_2_depth_set_results.json`. One run.

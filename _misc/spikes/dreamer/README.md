@@ -1397,3 +1397,32 @@ centre; from above; the set alone from above), two full-window shots `results/do
 `results/dome_results.json`, `results/dome_depth_set_results.json`. One run each. Two LoRA files were downloaded to
 the Z models folder (0.38 GB, MIT; 0.85 GB, Apache-2.0, as their pages state); the base model was already there and
 its licence is unread.
+
+### The 360 with the dream as ground truth in the source view
+
+🎯 **Overview.** The dream camera's clean plate was laid into an empty 360 exactly where that camera looks, the 360
+model painted everything around it, and the plate was laid back on top. Through the dream camera the dome now **is**
+the plate, and with the props in front it is the dream again. But the model did not grow the world out of the
+plate: it painted its own forest around it, so the plate sits in the 360 like a window, and the dream's forest
+stops at the edge of the frame.
+
+| Check | Result |
+|---|---|
+| Source view = the dreamed plate | ✅ same trees, same path, same mist through the dream camera (`dome_from_dream_ground_truth_check.jpg`: plate left, dome right). ⚠️ Softer: the plate is only 2.4 % of the 360, about 225 pixels across at this size |
+| Dome plus props through the dream camera | ✅ reads as the dream: the gnome on his boulder in his own forest |
+| The 360 continues the dream beyond the frame | ❌ no. Different trees, a red leaf floor, a different horizon. Turning the camera leaves the dream's forest at once |
+| Depth set from this 360 (safe zone 3 m, cut at 25 m, dome beyond) | ⚠️ the safe zone and far cut work as rules (2,911 points cleared from the stage, 114,171 left to the dome), but the floor fit is weak here (r² 0.69, 22 cm off) and the set is rough away from the source view |
+
+- **Why it did not continue.** The model saw a 2.4 % patch and a prompt; that is too little to anchor a world. It
+  kept the patch (it moved it by 2 % before it was laid back) and ignored it everywhere else.
+- **A first run showed the back of the dome**: an all-round picture's middle faces +X in this application, not −X.
+  Fixed; the check above is from the second run.
+- **What this says about the maintainer's steps.** Step 1 ("expand 360") cannot be one jump from a narrow frame.
+  It wants the walk itself: widen the frustum in steps, each new view dreamed with the last as reference, until
+  the views cover the sphere; then stitch. That is steps 3 to 5 used to make step 1.
+
+Files: `comfy/dome_from_dream_round_trip.py`, `results/dome_from_dream_canvas_and_360.jpg` (the plate laid into the
+empty 360; the finished 360), `results/dome_from_dream_ground_truth_check.jpg`, `results/dome_from_dream_ui_source_view.jpg`,
+`results/dome_from_dream_sheet.jpg` (dome alone; dome and props; set, dome and props; turned 45°; turned 90°; stepped
+3 m right; dome and props turned 90°; the set alone from above), `results/dome_from_dream_results.json`,
+`results/dome_from_dream_depth_set_results.json`. One run (two for the dome's facing).

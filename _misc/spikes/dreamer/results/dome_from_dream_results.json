@@ -1,0 +1,15 @@
+{
+ "prompt": "equirectangular 360 image, a misty forest, tall old trees with mossy trunks standing all around at a distance, an open clearing in the middle, forest floor with fallen orange leaves and tufts of grass, pale blue-green fog between the trunks, pale sky above through the branches, soft even light, stylised cartoon illustration, hand-painted look, clean simple shapes, dark outlines",
+ "seed": 21,
+ "steps": 8,
+ "size": [
+  2048,
+  1024
+ ],
+ "heading_degrees": 120.6,
+ "tilt_down_degrees": 10.72,
+ "share_of_the_360_that_is_the_dream": 0.0242,
+ "soft_mask_blending_node_used": true,
+ "seconds_including_model_load": 20.3,
+ "how_far_the_model_moved_the_dream_patch": 0.0195
+}

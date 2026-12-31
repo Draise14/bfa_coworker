@@ -259,7 +259,13 @@ def register(ob, item, dream, cam_ob, scene, n, P, C):
     cam = cam_numbers(cam_ob)
     o, right, up, fwd, k = cam
     ray = fwd + right * ((mx0 + mx1) / 2 / SIZE - 0.5) / k + up * (0.5 - (my0 + my1) / 2 / SIZE) / k
-    if item.get("fit_to"):
+    if item.get("foot_on_floor"):                                 # a thing standing on the known floor: its lowest point says how far away it is
+        foot = fwd + right * ((mx0 + mx1) / 2 / SIZE - 0.5) / k + up * (0.5 - my1 / SIZE) / k
+        if foot[2] < -1e-3:
+            depth, depth_from = float(-o[2] / foot[2]), "where its foot meets the floor"
+        else:
+            depth, depth_from = 8.0, "its foot is not below the horizon, a guess"
+    elif item.get("fit_to"):
         pts = [scene.objects[nm].matrix_world @ Vector(c) for nm in item["fit_to"] for c in scene.objects[nm].bound_box]
         mid = (np.min(np.array(pts), axis=0) + np.max(np.array(pts), axis=0)) / 2.0
         depth, depth_from = float((mid - o) @ fwd), "middle of the blockout it replaces"
@@ -716,7 +722,18 @@ def tick():
                     n, P, C = sample(ob, name)
                     if C is not None:
                         rec["mean_colour_read"] = [round(float(x), 3) for x in C.mean(axis=0)]
-                    rec.update(register(ob, item, dream, cam, scene, n, P, C))
+                    cam_i = cam
+                    if item.get("camera"):                        # found in another view than the dream camera's: fit it through that view
+                        cd = bpy.data.cameras.new("Cam_" + name)
+                        cd.lens, cd.sensor_width = float(item["camera"].get("lens", 18.0)), 36.0
+                        cam_i = bpy.data.objects.new("Cam_" + name, cd)
+                        scene.collection.objects.link(cam_i)
+                        G["look_at"](cam_i, tuple(item["camera"]["location"]), tuple(item["camera"]["target"]))
+                        bpy.context.view_layer.update()
+                    rec.update(register(ob, item, dream, cam_i, scene, n, P, C))
+                    if cam_i is not cam:
+                        cam_i.hide_viewport = True
+                        rec["stands_at"] = [round(float(x), 2) for x in ob.matrix_world.translation]
                     S["obs"][name], S["pts"][name] = ob, (ob, P)
                     if item.get("rest_on"):
                         rec["moved_up_to_rest_on_" + item["rest_on"]] = rest(ob, P, item["rest_on"], name)

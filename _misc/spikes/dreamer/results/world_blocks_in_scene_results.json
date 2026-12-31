@@ -1,0 +1,165 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "boulder": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.328,
+    0.405,
+    0.286
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.6459,
+   "outline_overlap": 0.665,
+   "colour_difference": 0.133,
+   "best_score": 0.532,
+   "second_best_score": 0.532,
+   "worst_score": 0.432,
+   "turn_about_up_degrees": 285,
+   "moved_up_to_rest_on_floor": 0.105
+  },
+  "gnome": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.309,
+    0.331,
+    0.278
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0599,
+   "outline_overlap": 0.809,
+   "colour_difference": 0.188,
+   "best_score": 0.62,
+   "second_best_score": 0.615,
+   "worst_score": 0.35,
+   "turn_about_up_degrees": 220,
+   "moved_up_to_rest_on_boulder": 0.089
+  },
+  "mushroom": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.335,
+    0.357,
+    0.34
+   ],
+   "points": 131072,
+   "depth_from": "ray onto Stone",
+   "scale": 0.3589,
+   "outline_overlap": 0.776,
+   "colour_difference": 0.215,
+   "best_score": 0.561,
+   "second_best_score": 0.56,
+   "worst_score": 0.396,
+   "turn_about_up_degrees": 275,
+   "moved_up_to_rest_on_boulder": 0.127
+  },
+  "block_behind": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.395,
+    0.436,
+    0.311
+   ],
+   "placed_by": "its own slab on the square it was built for",
+   "slab_turn_degrees": 0,
+   "slab_sides_before_scaling": [
+    0.717,
+    0.785
+   ],
+   "slab_is_square_within": 0.087,
+   "scale": 13.319,
+   "way_round_chosen": 3,
+   "the_four_ways_round_outline_overlap_and_colour_difference": [
+    [
+     0.45,
+     0.16
+    ],
+    [
+     0.413,
+     0.177
+    ],
+    [
+     0.461,
+     0.168
+    ],
+    [
+     0.497,
+     0.138
+    ]
+   ],
+   "outline_overlap": 0.497,
+   "colour_difference": 0.138,
+   "height_metres": 11.85,
+   "stands_at": [
+    -4.9,
+    8.25,
+    5.95
+   ]
+  },
+  "block_right": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.424,
+    0.445,
+    0.323
+   ],
+   "placed_by": "its own slab on the square it was built for",
+   "slab_turn_degrees": 0,
+   "slab_sides_before_scaling": [
+    0.679,
+    0.695
+   ],
+   "slab_is_square_within": 0.022,
+   "scale": 14.56,
+   "way_round_chosen": 2,
+   "the_four_ways_round_outline_overlap_and_colour_difference": [
+    [
+     0.422,
+     0.188
+    ],
+    [
+     0.494,
+     0.161
+    ],
+    [
+     0.617,
+     0.115
+    ],
+    [
+     0.456,
+     0.175
+    ]
+   ],
+   "outline_overlap": 0.617,
+   "colour_difference": 0.115,
+   "height_metres": 10.75,
+   "stands_at": [
+    8.68,
+    5.1,
+    5.25
+   ]
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_u1_dome_and_gnome_dream_camera.png",
+  "ui_u2_blocks_added_dream_camera.png",
+  "ui_u3_blocks_added_turned_30.png",
+  "ui_u4_blocks_added_turned_90.png",
+  "ui_u5_blocks_added_overview.png",
+  "ui_u6_blocks_added_from_above.png",
+  "ui_u7_walked_into_the_block_behind.png",
+  "ui_u8_from_the_stage_towards_the_block_on_the_right.png",
+  "ui_u9_low_between_stage_and_the_block_behind.png"
+ ],
+ "finished": true
+}

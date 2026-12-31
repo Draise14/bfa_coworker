@@ -95,6 +95,34 @@ fit through the view it was found in. The chain runs with no depth estimate; six
 4. **Haze belongs to the place, not to the thing.** A crisp thing in a misty place needs the mist put back by distance.
 5. **Views must follow the things.** A fixed ring of views cut 30 of 39 things at its edges. Find first, then cut a view centred on each.
 
+## 🧱 Build in 3D from the ground plan (maintainer's direction, 2026-12-31)
+
+> "Lean into 3D and build instead of be stuck to the camera position and frustum."
+
+**The world is built in blocks with known places, not recovered from views.** A block is a square of ground (10 m here) with a plan of
+what stands on it. Plan → grey-box layout → dreamed as a miniature in the dream's style → one splat → stood on its square by its own
+slab. First run: two blocks, about 25 s each, readable at eye height. It needed no depth estimate, no outpainting, no stitching.
+
+How the bands then divide:
+
+| Band | Built as | From |
+|---|---|---|
+| Stage | props and characters, one splat each | the dream, through the queue |
+| Ground around the stage | blocks, one splat each, growing outward | the plan: the artist's blockout, a painted top-down plan, or a plan the model proposes |
+| Far | the all-round picture on the world | the dream, grown by cubic outpainting |
+
+Rules it taught:
+
+1. **What is built for a place is not fitted to a picture.** Its place, size and ground level are known; use them.
+2. **The layout decides the shapes.** Balls in the layout gave ball trees. The artist's blockout is the layout.
+3. **A block alone is an island.** Neighbours have to be dreamed seeing each other, and the slab edge must go.
+
+Open, in order: join two neighbouring blocks; a block for the stage itself from the real blockout; haze by distance; more detail
+per block (smaller blocks near the stage, or more Gaussians); the plan painted from above in the viewport.
+
+Ideas on the UX were taken from reading about World Labs' Martel (layout first, blocks, a top-down plan as input, local edits, growing
+outward). Ideas only: no code or text of theirs is used, and their model is not available to us.
+
 ## 🧱 What the alpha needs from this
 
 | Piece | From the spike | Still to design |

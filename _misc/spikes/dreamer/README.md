@@ -1670,3 +1670,40 @@ be saved), so each word runs as its own job; the first run died on that.
 Files: `results/props_per_view_found.jpg` (taken in colour, left out in grey), `results/props_per_view_cut_dream_splat.jpg`
 (cut-out, dream, splat from four sides), `results/props_per_view_in_scene.jpg`, `results/props_per_view_from_the_eye.jpg`
 (dome alone left, props added right), `results/props_per_view_results.json`, `results/props_per_view_in_scene_results.json`. One run.
+
+### A block of world built as 3D from a ground plan (no camera, no depth guess)
+
+🧱 **Overview.** The turn away from the camera. A block is a 10 metre square of ground at a known place, with a small
+plan of what stands on it. The plan is drawn as a grey-box model, the image model paints that model as a finished
+miniature in the dream's style, and the splat generator turns the miniature into one 3D object: ground, trees, log,
+rocks and ferns together, good from every side. It then stands on its square by its own slab. Two blocks, about 25
+seconds each. This is the first thing in the spike that gives a place you can walk into, and it needed no depth
+estimate, no outpainting and no view stitching.
+
+| Step | Result |
+|---|---|
+| Layout from a plan (slab, posts with balls, lumps, cones, a beam; drawn in plain Python) | ✅ |
+| Dream the layout as a miniature, with the dream as style picture (7 s) | ✅ things stay where the plan put them: outline of dream and layout overlap 0.91 and 0.88. The model added a few things of its own (a second log, extra ferns) |
+| Splat of the whole block (262,144 Gaussians, 15 to 17 s, 17 MB) | ✅ a full block from all sides; the generator even sets the slab square to its own axes (turn found: 0°) |
+| Stand it on its square | ✅ second way. Turn, size and ground level come from the block's own slab (square within 2 % and 9 %); only "which of four ways round" is picked with the layout picture. Trees come out 10.8 and 11.9 m tall for a plan of about 11 |
+| In the scene: dream camera, turned, from above, walked in | ✅ reads as a place at eye height (logs, rocks, ferns, trunks with depth between them) |
+
+- **First placement was wrong, and it was mine.** I reused the fit-through-a-picture routine made for props: it put
+  the blocks 2 m in the air, at different sizes, a few degrees off (`results/world_blocks_first_placement_wrong.jpg`).
+  A block is built for a place, so nothing about its place should be fitted. Replaced by the slab rule above.
+- **What is not right yet.**
+  - Each block is an island with a soil edge showing: neighbours were not dreamed together, and nothing joins them to
+    the ground between.
+  - They are brighter and greener than the misty dome behind them. Same finding as the props: haze belongs to the place.
+  - Tree crowns are balls, because my layout drew balls. The layout decides the shapes; a better layout (or the
+    artist's own blockout) gives better trees.
+  - Soft close up: 262,144 Gaussians for 100 m² is thin at eye height.
+  - The ground level is right by construction (the slab's top is put at z = 0); I did not measure it separately.
+
+**Why this matters for the design.** Everything before this started from a view and tried to recover 3D. This starts
+from the ground plan and makes 3D directly, in pieces with known places. The blockout the artist already makes is
+the layout. The dome stays as the far band only.
+
+Files: `results/world_blocks_layout_dream_splat.jpg` (layout, dream, splat from four sides), `results/world_blocks_in_scene_a.jpg`,
+`results/world_blocks_in_scene_b.jpg` (overview, from above, walked into each block), `results/world_blocks_results.json`,
+`results/world_blocks_in_scene_results.json`. One run; placement run twice.

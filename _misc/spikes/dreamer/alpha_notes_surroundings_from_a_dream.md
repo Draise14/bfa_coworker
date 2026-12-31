@@ -1,0 +1,87 @@
+# 🧊 Notes for the alpha: surroundings from one dream
+
+**Status**: 📝 Draft. Spike findings of 2026-12-30, one run each, one dream (the misty cartoon forest), one style.
+Nothing here is shipped code. It records what to build, what not to build, and why.
+
+## 🌍 Overview
+
+The artist dreams one view. Dreamer grows that single picture into a full sphere around the dream camera, so the
+viewport has a world in every direction and the dream itself stays what the dream camera sees. The route that works
+today is **cubic outpainting**: six fixed views, painted in an order where each one already sees its neighbours, then
+stitched into one all-round picture and used as the world shader. It takes about 30 seconds for the whole sphere on
+the test machine. It gives surroundings, not yet depth: there is no parallax in it.
+
+## 🧭 The recipe that worked
+
+| # | Step | Why |
+|---|---|---|
+| 1 | Take the **clean plate** of the dream (the dream with its props removed) | Props belong to the stage, not to the wall |
+| 2 | **Front face, 90°**: lay the plate into a grey canvas, the image model paints the grey | One widening only. Widening twice drew the framing trees three times over |
+| 3 | Lay the plate back, then ask the image model to **repaint the face as one picture with no pasted-in look** (an instruction on the whole picture, no grey hole) | This is what removes the window. Trees cut off at the plate's edge grow on into trunks and crowns |
+| 4 | Lay the plate back once more, **fading over the outer 10 %** of its width on each side | The dream stays the ground truth in the middle; the fade hides what is left of the edge |
+| 5 | **Right, left** (120° each): each sees the front face in its margin | Neighbours are laid in exactly, because all views turn about one point |
+| 6 | **Back**: sees right and left in both margins | The ring closes while it is painted, not afterwards |
+| 7 | **Up, down**: each sees all four sides around its edge | |
+| 8 | Stitch into a 2:1 all-round picture, plate laid in last with the same fade | |
+| 9 | Use it as the world: environment picture, rotated by minus the camera's heading | The picture's middle faces +X |
+
+Eight dreams in all (six faces, plus the blend pass, plus nothing else), 4 steps each.
+
+## 🔬 The plate's edge, six ways
+
+`results/cube_plate_edge_six_ways.jpg` shows the middle of the front face for each.
+
+| # | Way | Looks | Dream kept exact | Verdict |
+|---|---|---|---|---|
+| 1 | Plate laid back, 5 px feather | A window with a hard edge | 100 % | ❌ |
+| 2 | Fade over 20 % | No edge, but the trees dissolve into mist at their tops and the leaves ghost | 39 % | ⚠️ hides the problem, costs most of the dream |
+| 3 | Repaint a 70 px band outside the plate | A blurry band, the outline still reads | 100 % | ❌ |
+| 4 | Blend by instruction | Trees grow on into crowns; a thin line remains at the top edge | 100 % | ✅ nearly |
+| 5 | **Blend by instruction + fade 10 %** | **One picture. No window** | **66 %** (differs from the dream by 1.6 % over the whole plate) | ✅ **best** |
+| 6 | Blend + repaint a 50 px band | The band is blurry again and cuts the new trunks | 100 % | ❌ |
+
+- **Why the instruction works and the grey band does not.** Given a grey hole the model fills it with something
+  plausible and soft. Given the whole picture and told what is wrong with it, it redraws the surroundings to fit the
+  middle: it moved the surroundings by 11 % and the plate by only 4 %. Same lesson as the clean plates: this model is
+  better at "change this picture so that…" than at "fill this hole".
+- **Why a fade alone is not enough.** The first painting disagrees with the plate about the size of the trees. A fade
+  between two pictures that disagree is a ghost. After the blend pass they agree, and a narrow fade is enough.
+
+## 📐 Rules to keep
+
+1. **The dream is the ground truth through the dream camera.** Whatever is built around it, the plate is laid back
+   last. The fade is the one place this is traded away, so it is a setting: 0 keeps every pixel, 10 % was enough here.
+2. **Widen once.** Each widening is a chance for the model to redraw the scene at its own scale.
+3. **Tell the model what the picture is** ("a very wide view to the side", "straight up", "straight down"). Without
+   that the up and down faces come out as ordinary views.
+4. **Paint in an order where every view sees its neighbours.** Closing a ring afterwards did not work (the walk-out).
+5. **One change at a time.** The second walk changed three things and nothing could be learned from its failure.
+6. **Keep the layout out of the canvas.** Grey-box hints inside the canvas were painted as a picture on a card.
+
+## ⚠️ Known limits
+
+- **No depth.** The depth estimate on the stitched sphere failed (r² 0.20, floor 0.67 m off); it worked on a sphere
+  that was drawn as one panorama (r² 0.98). Next to try: depth per face.
+- **The ground straight below** has a stripe at the very bottom of the picture (the down face's far edge).
+- **Paler and less detailed than the dream** away from the plate; the nearest new trees are much larger than the
+  dream's own. It reads as depth here; it may not in another scene.
+- **The prompts name this forest.** "Mossy trees", "fallen leaves" are written in. The alpha needs the scene
+  description to come from the dream prompt, or from a describing model, not from a fixed sentence.
+- **My edge measure is not to be trusted.** It scored the best-looking result as the worst, because new trunks and
+  crowns cross the old edge and count as "change at the edge". Judged by eye only.
+- **One dream, one style, one seed, one run each.** Not tested: interiors, open landscapes, photoreal, night.
+- **Licences unread**: the image model (klein 4B) and everything else in the chain.
+
+## 🧱 What the alpha needs from this
+
+| Piece | From the spike | Still to design |
+|---|---|---|
+| A recipe "dream → surroundings" | `comfy/cube_out_round_trip.py --blend --fade 0.1` | As a maintained recipe file, with the scene words filled in from the dream |
+| The view maths (turning views about one point) | `rays`, `look_up`, `lay_in` in `comfy/walk_out_round_trip.py` | Written fresh for the add-on, with tests; these are throwaway |
+| World set-up | environment picture, heading, `visible_shadow` off on any dome mesh | An operator; undo; what happens to the artist's own world |
+| Settings for the artist | fade (0 to 20 %), seed | Whether to show the six faces for repainting one at a time |
+| Progress | ~30 s for the sphere | Faces could appear one by one in the viewport as they finish |
+
+Files: `results/cube_plate_edge_six_ways.jpg`, `results/cube_plate_edge_blend_fade_360.jpg`,
+`results/cube_plate_edge_blend_fade_faces.jpg`, `results/cube_plate_edge_fade_360.jpg`,
+`results/cube_plate_edge_*_results.json`.

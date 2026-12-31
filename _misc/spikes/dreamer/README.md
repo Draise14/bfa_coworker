@@ -1585,3 +1585,25 @@ plate fade over a wide band, or dream the front face at the plate's own scale fi
 Files: `results/cube_out_2_360.jpg`, `results/cube_out_2_depth.jpg`, `results/cube_out_2_sheet.jpg` (dome alone; dome
 and props; then the failed set from five places and from above), `results/cube_out_2_results.json`,
 `results/cube_out_2_depth_set_results.json`. One run.
+
+### The plate's edge: fade, heal band, blend by instruction
+
+🪟 **Overview.** The dream's plate showed as a small window in the sphere. Six ways to hide its edge were run. A fade
+alone hides the edge but dissolves the trees and gives up most of the dream. Asking the image model to repaint the
+whole front face as one picture, then laying the plate back with a narrow fade, removes the window: the dream's two
+trees grow on into crowns and the sphere reads as one forest. Full write-up for the alpha, with the recipe, the rules
+and the limits: [`alpha_notes_surroundings_from_a_dream.md`](alpha_notes_surroundings_from_a_dream.md).
+
+| Way | Verdict |
+|---|---|
+| Fade 20 % | ⚠️ no edge, trees dissolve, 39 % of the dream kept exact |
+| Repaint a band outside the plate (70 px, 140 px) | ❌ blurry band, outline still reads |
+| Blend by instruction | ✅ nearly: a thin line at the top |
+| **Blend by instruction + fade 10 %** | ✅ best: one picture, 66 % of the dream exact, 1.6 % different over the whole plate |
+| Blend + band | ❌ the band blurs the new trunks |
+
+The first round also had a mistake of mine: the band left a thin rim of the first painting inside the plate's
+feather. Fixed before the second round (`heal2`). The edge number in the results files is not a fair measure (it counts
+new trunks crossing the edge as edge); judged by eye. Whole sphere: about 30 s. One run each.
+
+Files: `results/cube_plate_edge_six_ways.jpg`, `results/cube_plate_edge_blend_fade_360.jpg`.

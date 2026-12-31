@@ -1,0 +1,74 @@
+{
+ "face_width_degrees": 120.0,
+ "plate_fades_over_share_of_its_width": 0.0,
+ "healed_band_pixels": 70,
+ "blended_by_instruction": false,
+ "faces": {
+  "front": {
+   "healed_band_share_of_face": 0.093,
+   "how_far_klein_moved_the_plate_while_healing": 0.0878,
+   "edge_of_the_plate_stands_out_by": 1.5,
+   "share_of_the_dream_kept_exact": 1.0,
+   "dream_camera_differs_from_the_dream_by": 0.0092,
+   "already_known_share": 0.138,
+   "seconds": 7.4,
+   "how_far_klein_moved_what_was_known": 0.2191,
+   "grey_left_in_the_new_part": 0.009,
+   "yaw": 0.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.5
+  },
+  "right": {
+   "already_known_share": 0.166,
+   "seconds": 4.1,
+   "how_far_klein_moved_what_was_known": 0.0452,
+   "grey_left_in_the_new_part": 0.002,
+   "yaw": 90.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "left": {
+   "already_known_share": 0.166,
+   "seconds": 4.1,
+   "how_far_klein_moved_what_was_known": 0.061,
+   "grey_left_in_the_new_part": 0.023,
+   "yaw": -90.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "back": {
+   "already_known_share": 0.615,
+   "seconds": 4.0,
+   "how_far_klein_moved_what_was_known": 0.0341,
+   "grey_left_in_the_new_part": 0.005,
+   "yaw": 180.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "up": {
+   "already_known_share": 0.848,
+   "seconds": 4.3,
+   "how_far_klein_moved_what_was_known": 0.0241,
+   "grey_left_in_the_new_part": 0.005,
+   "yaw": 0.0,
+   "pitch_down_degrees": -90.0,
+   "k": 0.28868
+  },
+  "down": {
+   "already_known_share": 0.848,
+   "seconds": 4.2,
+   "how_far_klein_moved_what_was_known": 0.0676,
+   "grey_left_in_the_new_part": 0.003,
+   "yaw": 0.0,
+   "pitch_down_degrees": 90.0,
+   "k": 0.28868
+  }
+ },
+ "all_round_picture": {
+  "size": [
+   2048,
+   1024
+  ],
+  "covered_share": 1.0
+ }
+}

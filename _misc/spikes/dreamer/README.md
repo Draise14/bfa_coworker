@@ -1904,3 +1904,38 @@ Files: `results/bust_blockout_dream_delight.jpg` (blockout, dream, cut-out; flat
 `results/bust_relight_four_lamp_setups.jpg` (columns: as dreamed, delit, delit + 3D; rows: Rembrandt, outdoors, neon, warm,
 outdoors from behind, neon from behind), `results/bust_relight_first.jpg` (first run, with the flat repaint as middle column),
 `results/bust_results.json`, `results/bust_in_scene_results.json`, `results/bust_delit_3d_results.json`. One run.
+
+### Two dreams of one picture: flat for the splat, lit for the look
+
+🌗 **Overview.** The maintainer's design: a splat should carry no key light, yet the artist wants a finished, lit
+picture. So dream twice. A flat dream, which the splat is made from, and a lit dream of the same picture, which is
+the look. The first half works: the flat dream is close to flat, it kept the blockout's size this time, and a lit
+dream made as an edit of it is the same drawing with new light. The second half does not yet: the lamp read from the
+pair has the right colour and the right side but the wrong depth (in front or behind), so the relit splat in the
+viewport does not look like the lit dream.
+
+| Step | Result |
+|---|---|
+| Flat dream ("overcast, from every side, no dark side") | ✅ mostly: soft and even. ⚠️ not fully: left half is 0.59 of the right half, and a soft shadow lies on the ground |
+| Does it keep the blockout? (outlines by the background-removal model this time) | ✅ overlap 0.92, size 1.06 of the blockout. The first bust's 0.22 was partly my measure: it compared against a background that was not one colour |
+| Lit dream as an edit of the flat one, free light (low warm evening sun) | ✅ the same drawing: outline kept 0.99, fine drawing kept 0.79. A finished-looking picture in 3 s |
+| Lit dream as an edit, told to copy the light of the blockout render | ❌ it changed almost nothing (shade 0.82 of lit) |
+| Lit dream from the same seed, not as an edit | ❌ another drawing: fine drawing kept 0.20, a different plinth. **Same seed does not give the same picture; an edit does** |
+| Lamp read from the free pair | ⚠️ one lamp explains 76 %. Colour right (orange lamp 1.00, 0.43, 0.00; blue shade 0.37, 0.69, 1.00), side right (from the right). Depth wrong: it puts the lamp level and behind; in the dream it is low and in front |
+| Lamp read from the scene pair | ❌ 27 % explained, 78° off the scene's own sun: there was no light in that pair to read |
+| Flat splat in the viewport, no material, against the flat dream | ✅ they match |
+| Flat splat relit with the lamp read from the free pair, against the lit dream | ❌ a dim grey bust, not the golden one |
+| The back of a splat made from a flat dream | ✅ grey marble with shading, not the near-black back the lit dreams gave. One view, lit by a poor rig; to be confirmed |
+
+- **Why the lamp's depth is wrong.** The normals come from an estimate of one frontal picture, which knows left and
+  right and up and down well and "towards me or away" badly. The splat now exists and has real 3D shape: read the
+  lamp against the splat's own surface through the dream camera instead.
+- **Why "light it like the blockout" failed.** Two pictures in, and the instruction asked the model to take shape
+  from one and light from the other; it took everything from the first. Either give it the lit blockout alone with a
+  weight, or describe the scene's lamps in words (their side, height and colour are known numbers).
+
+Seconds: flat 5.9, each lit dream 3 to 5, splat 14.5.
+
+Files: `results/flat_then_lit_dreams.jpg` (top: blockout, flat, lit from scene, lit free, lit same seed; bottom: normals, and the
+light of each pair), `results/flat_then_lit_dream_against_viewport.jpg` (left the dream, right the viewport: flat; scene; free; last
+row: the scene's own sun, and the splat seen from the side), `results/flat_then_lit_results.json`. One run.

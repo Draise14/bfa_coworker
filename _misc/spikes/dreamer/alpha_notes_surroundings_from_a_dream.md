@@ -171,6 +171,18 @@ The chain held on a new thing at the first go: blockout → dream → delight �
 9. **The dream does not obey size or style reliably.** It outgrew the blockout and ignored "gouache with brush strokes".
    The blockout has to bind harder (as a layout that is checked), and style needs more than a sentence.
 
+### Two dreams of one picture (maintainer's design, 2026-12-31)
+
+> "Dream with flat light, then extract splats, then dream lit based on the seed."
+
+Flat dream → splats (no key light in the 3D). Lit dream → the finished look, and the target the scene's lamps are set to.
+
+10. **The lit dream is an edit of the flat dream, not a second dream.** As an edit it kept the drawing (outline 0.99); from the same seed
+    it was another drawing (fine drawing kept 0.20).
+11. **A pair gives the lamp's colour and side; its depth needs the 3D.** Read the lamp against the splat's own shape, not against
+    normals guessed from the picture.
+12. **Scene light goes to the dream as words or as weight, not as a second picture.** "Light it like that other picture" was ignored.
+
 ## 🧱 What the alpha needs from this
 
 | Piece | From the spike | Still to design |

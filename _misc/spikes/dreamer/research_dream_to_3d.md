@@ -443,3 +443,17 @@ blocks are the fast sketch. They chain: dream the world in seconds, then have Co
 | Unseen surfaces completed and marked as inferred | "What is dreamed and what is dreamed on" |
 
 Does not fit: not local-first; no people or characters; one shot per run.
+
+
+## 💡 Ideas from the maintainer, 2026-12-31 (not tested)
+
+- **Reference sheets.** A user asked for character reference sheets and style sheets. Dreamer should take references that guide the dream
+  onto the 3D: a character sheet (who it is, from several sides), a style sheet (how it is painted).
+- **Tagging by prompt.** Each object, and each material, carries its own words. The dream is told per thing what it is and what it is made of.
+- **Dream weight.** How much the dream may change what is already there. To be proven on an original image. Two cases named:
+  a strong base render where only small extra detail is wanted; and an already built character, or a reference and style sheet,
+  to be carried onto the 3D.
+- **Light in a splat.** A splat does not know PBR, ambient occlusion or the scene's light. It might get away with ambient-occlusion
+  light only: soft, directionless shading that sits well under any lamp. Then the splat a dream gives should carry **no key light**,
+  whether the dream took its light from the scene's lamps or invented its own. Key light is the scene's job, afterwards.
+  (Fits what the bust showed: "broad colour x fine drawing" keeps the small, local shading and takes off the broad, directional light.)

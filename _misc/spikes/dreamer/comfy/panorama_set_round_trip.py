@@ -126,6 +126,7 @@ def main():
     d[~valid] = FAR
     gy, gx = np.gradient(d)
     edge = ((np.hypot(gx, gy) / d) > 0.08) & valid
+    np.save(os.path.join(args.out, "panorama_distance.npy"), np.where(valid, d, np.inf).astype(np.float32))   # metres from the viewpoint, per pixel
     P = np.array([ox, oy, eye])[None, None, :] + ray * d[..., None]
     keep = ~edge & (P[..., 2] > -0.8)
     R["points_before_rules"] = int(keep.sum())

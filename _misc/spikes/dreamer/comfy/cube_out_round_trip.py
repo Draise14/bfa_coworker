@@ -38,8 +38,8 @@ BASE = ("The flat grey area of this picture is missing. Paint it in so that the 
         "outward from what is already painted, with the same pale fog, the same soft light and the same hand-painted style with dark outlines. "
         "%s Keep everything that is already painted exactly as it is. No grey may remain. No people, no animals, no statues.")
 FACES = [   # name, yaw, pitch down (degrees), k, what the new part is
-    ("wide", 0.0, None, K_WIDE, "Tall mossy trees, and the same ground with fallen leaves and tufts of grass."),
-    ("front", 0.0, 0.0, K_FACE, "This is a very wide view: tall mossy trees to both sides, their crowns and pale sky above, the forest floor with fallen leaves below."),
+    # the front is widened once only, and to 90 degrees, not 120: a first run widened twice and drew the framing trees three times over
+    ("front", 0.0, 0.0, 0.5, "This is a wide view: more tall mossy trees to both sides, their crowns and pale sky above, the forest floor with fallen leaves below."),
     ("right", 90.0, 0.0, K_FACE, "This is a very wide view to the side: more tall mossy trees at different distances, a patch of tall ferns, the forest floor with fallen leaves below, crowns and pale sky above."),
     ("left", -90.0, 0.0, K_FACE, "This is a very wide view to the side: more tall mossy trees at different distances, a fallen mossy log, the forest floor with fallen leaves below, crowns and pale sky above."),
     ("back", 180.0, 0.0, K_FACE, "This is a very wide view: the forest in the middle joins the two painted sides into one continuous forest, with a few large stones, the forest floor below, crowns and pale sky above."),
@@ -80,6 +80,7 @@ def main():
                             "how_far_klein_moved_what_was_known": round(float(np.abs(gen[inner] - canvas[inner]).mean() / 255.0), 4) if inner.any() else None,
                             "grey_left_in_the_new_part": round(float((np.abs(gen - 128.0).max(axis=2) < 10.0)[~known].mean()), 3) if (~known).any() else 0.0}
         views.append({"yaw": yaw, "pitch": pitch, "k": k, "rgb": final})
+        R["faces"][name].update({"yaw": yaw, "pitch_down_degrees": round(math.degrees(pitch), 2), "k": round(k, 5)})
         with open(os.path.join(args.out, "cube_out_results.json"), "w", encoding="utf-8") as fh:
             json.dump(R, fh, indent=1)
 
@@ -88,7 +89,7 @@ def main():
     el = (0.5 - (np.arange(H) + 0.5) / H) * math.pi
     PSI, EL = np.meshgrid(psi, el)
     d = np.stack([np.cos(EL) * np.cos(PSI), np.cos(EL) * np.sin(PSI), np.sin(EL)], axis=2)
-    pano, have, _count = lay_in(d, views[2:])                     # the six faces
+    pano, have, _count = lay_in(d, views[1:])                     # the six faces
     col, inside, _c = look_up(d, src)                              # the plate itself, last: ground truth
     pano[inside] = col[inside]
     R["all_round_picture"] = {"size": [W, H], "covered_share": round(float(have.mean()), 3)}

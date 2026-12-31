@@ -757,6 +757,38 @@ def show(names, lights, world=False):
     bpy.context.view_layer.update()
 
 
+def blockout(scene, spec):
+    """Replace the gnome's blockout with another one, from a list of plain shapes (cones and balls) in the manifest."""
+    import bmesh
+    for nm in ("Stone", "Body", "Head", "Nose", "Beard", "Hat", "Boots"):
+        if nm in scene.objects:
+            bpy.data.objects.remove(scene.objects[nm])
+    turn = Matrix.Rotation(math.radians(float(spec.get("turn_degrees", 0.0))), 4, 'Z')
+    mat = bpy.data.materials.new("Blockout grey")
+    mat.use_nodes = True
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    bsdf.inputs["Base Color"].default_value = tuple(spec.get("color", (0.62, 0.62, 0.62))) + (1.0,)
+    bsdf.inputs["Roughness"].default_value = 0.8
+    names = []
+    for part in spec["parts"]:
+        bm = bmesh.new()
+        if part["kind"] == "cone":
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=64, radius1=part["r1"], radius2=part["r2"], depth=part["depth"])
+        else:
+            bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=part.get("r", 1.0))
+        me = bpy.data.meshes.new(part["name"])
+        bm.to_mesh(me)
+        bm.free()
+        sc = part.get("scale", (1.0, 1.0, 1.0))
+        me.transform(turn @ Matrix.Translation(part["at"]) @ Matrix.Rotation(math.radians(part.get("rot_x", 0.0)), 4, 'X') @ Matrix.Diagonal((sc[0], sc[1], sc[2], 1.0)))
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+        me.materials.append(mat)
+        scene.collection.objects.link(bpy.data.objects.new(part["name"], me))
+        names.append(part["name"])
+    bpy.context.view_layer.update()
+    return names
+
+
 def film_frames(steps):
     """A list of steps (see the manifest's ``film``) spread into single frames."""
     out = []
@@ -838,6 +870,8 @@ def tick():
             G["build"](win.scene)
             win.scene.objects["Backdrop"].visible_shadow = False   # the sky dome is a closed shell: it must not stand in the sun's way
             S["man"] = json.load(open(MANIFEST, encoding="utf-8"))
+            if S["man"].get("blockout"):                           # another subject than the gnome
+                R["blockout_parts"] = blockout(win.scene, S["man"]["blockout"])
             S["space"].shading.type = 'MATERIAL'
             S["space"].overlay.show_overlays = True
             sun = bpy.data.objects.new("DreamSun", bpy.data.lights.new("DreamSun", 'SUN'))
@@ -870,6 +904,18 @@ def tick():
         if ph == "before":
             screenshot("ui_1_blockout")
             cam = S["cams"][0]
+            if S["man"].get("render_blockout_to"):                 # the picture the dream is painted over: the blockout through the dream camera
+                scene.camera = cam
+                S["sun"].hide_render = False
+                scene.render.filepath = S["man"]["render_blockout_to"]
+                scene.render.image_settings.file_format = 'PNG'
+                bpy.ops.render.render(write_still=True)
+                R["blockout_rendered"] = os.path.exists(S["man"]["render_blockout_to"])
+            if not S["man"].get("dream"):                          # only the blockout was asked for
+                R["finished"] = True
+                save()
+                S["phase"] = "quit"
+                return 0.3
             img = bpy.data.images.load(S["man"]["dream"])
             cam.data.show_background_images = True
             bg = cam.data.background_images.new()
@@ -1019,6 +1065,9 @@ def tick():
                 bpy.data.objects["DreamPoint"].hide_viewport = True
             if "DreamFill" in bpy.data.objects:
                 bpy.data.objects["DreamFill"].hide_viewport = True
+            if "DreamPoint2" in bpy.data.objects:
+                bpy.data.objects["DreamPoint2"].hide_viewport = True
+            S["space"].shading.studiolight_intensity = 1.0
             for key, rig in S["man"].get("rigs", {}).items():    # lamps for this shot, chosen by a word in its name
                 if key not in name:
                     continue
@@ -1037,6 +1086,21 @@ def tick():
                     pt.data.energy, pt.data.color = float(rig["point"]["energy"]), tuple(rig["point"].get("color", (1.0, 1.0, 1.0)))
                     pt.data.shadow_soft_size = 0.25
                     pt.hide_viewport = False
+                if rig.get("point2"):
+                    p2 = bpy.data.objects.get("DreamPoint2")
+                    if p2 is None:
+                        p2 = bpy.data.objects.new("DreamPoint2", bpy.data.lights.new("DreamPoint2", 'POINT'))
+                        scene.collection.objects.link(p2)
+                    p2.location = rig["point2"]["at"]
+                    p2.data.energy, p2.data.color = float(rig["point2"]["energy"]), tuple(rig["point2"].get("color", (1.0, 1.0, 1.0)))
+                    p2.data.shadow_soft_size = 0.25
+                    p2.hide_viewport = False
+                if rig.get("ambient") is not None:                # how strong the viewport's own surrounding light is
+                    S["space"].shading.studiolight_intensity = float(rig["ambient"])
+                if rig.get("backdrop") is not None:               # the sky dome's colour (dark for a studio)
+                    bd = scene.objects["Backdrop"]
+                    m = bpy.data.materials[bd["key_material"]]
+                    next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs["Base Color"].default_value = tuple(rig["backdrop"]) + (1.0,)
                 fill = bpy.data.objects.get("DreamFill")
                 if rig.get("fill"):                               # a second, weaker sun: the light in the shade
                     if fill is None:

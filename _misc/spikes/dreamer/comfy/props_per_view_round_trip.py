@@ -50,6 +50,17 @@ REDREAM = ("Redraw this one thing, %s, alone on a plain pure white background: t
            "Nothing else in the picture: no ground, no shadow, no other plants.")
 
 
+def detect_each(client, things, threshold):
+    """One job per word: a word that finds nothing makes its job fail (an empty batch cannot be saved), and must not take the others with it."""
+    out, nothing = [], []
+    for word in things:
+        try:
+            out += detect(client, [word], threshold)
+        except Exception:
+            nothing.append(word)
+    return out, nothing
+
+
 def alpha_of(client, png):
     """What is not background in a picture (the background-removal model)."""
     client.upload_image("dreamer_prop_alpha_in.png", png)
@@ -104,7 +115,8 @@ def main():
         view.save(path)
         client.upload_image("dreamer_seg_in.png", open(path, "rb").read())
         t0 = time.perf_counter()
-        kept = tidy(detect(client, things, args.threshold), 0.0008)
+        raw, nothing = detect_each(client, things, args.threshold)
+        kept = tidy(raw, 0.0008)
         fw, rw, uw = M @ f, M @ r, M @ u
         over = np.asarray(view, dtype=np.float32).copy()
         notes = []
@@ -143,7 +155,7 @@ def main():
             dr.rectangle(box, outline=(150, 150, 150) if why else (255, 255, 255), width=2)
             dr.text((box[0] + 4, box[1] + 3), word if why is None else word + " (left out)", fill=(255, 255, 255))
         sheets.append(pic.resize((512, 512)))
-        R["views"][tag] = {"found": len(kept), "taken": sum(1 for n in notes if n[2] is None), "seconds": round(time.perf_counter() - t0, 1)}
+        R["views"][tag] = {"words_that_found_nothing": nothing, "found": len(kept), "taken": sum(1 for n in notes if n[2] is None), "seconds": round(time.perf_counter() - t0, 1)}
     sheet = Image.new("RGB", (516 * 4 - 4, 516 * 2 - 4), (255, 255, 255))
     for i, im in enumerate(sheets):
         sheet.paste(im, ((i % 4) * 516, (i // 4) * 516))

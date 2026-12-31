@@ -259,7 +259,9 @@ def register(ob, item, dream, cam_ob, scene, n, P, C):
     cam = cam_numbers(cam_ob)
     o, right, up, fwd, k = cam
     ray = fwd + right * ((mx0 + mx1) / 2 / SIZE - 0.5) / k + up * (0.5 - (my0 + my1) / 2 / SIZE) / k
-    if item.get("foot_on_floor"):                                 # a thing standing on the known floor: its lowest point says how far away it is
+    if item.get("centre_at"):                                     # built for a known place (a block of world): no guessing
+        depth, depth_from = float((np.array(item["centre_at"], dtype=float) - o) @ fwd), "the place it was built for"
+    elif item.get("foot_on_floor"):                               # a thing standing on the known floor: its lowest point says how far away it is
         foot = fwd + right * ((mx0 + mx1) / 2 / SIZE - 0.5) / k + up * (0.5 - my1 / SIZE) / k
         if foot[2] < -1e-3:
             depth, depth_from = float(-o[2] / foot[2]), "where its foot meets the floor"

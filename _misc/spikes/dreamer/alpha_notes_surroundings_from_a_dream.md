@@ -61,10 +61,17 @@ Seven dreams in all (six faces plus the blend pass), 4 steps each.
 ## ⚠️ Known limits
 
 - **Overlap stays, blend is added on top** (maintainer, 2026-12-30). Outpainting with overlap may still be needed; the blend by instruction
-  is the second tool, not a replacement. Open: the same blend across the joins between faces.
+  is the second tool, not a replacement.
+- **Blend across the joins between faces: tried, not worth it as done.** Eight more views across the joins, repainted by instruction.
+  The joins were already close (overlap did its work), so there was little to gain, and each pass cost something: crowns drifted from
+  green towards yellow, contrast dropped, one view got a pale smear over the ground and a faint new line. Rule: use the blend where two
+  pieces disagree (the plate against its surroundings), not where they already agree. Every extra pass drifts the picture.
 
-- **No depth.** The depth estimate on the stitched sphere failed (r² 0.20, floor 0.67 m off); it worked on a sphere
-  that was drawn as one panorama (r² 0.98). Next to try: depth per face.
+- **No depth, and the estimator is not the way to get it for a picture like this.** On the stitched sphere it gave two soft bubbles
+  (r² 0.20, floor 0.67 m off). Per face it read the three side faces as flat walls with noise; only the front face, which holds the
+  dream, came out plausible. It worked on a sphere drawn as one clear panorama (r² 0.98) and on the dreams themselves. Pale mist and
+  flat cartoon shading give it nothing to hold. Next to try: no estimator. The floor is known (z = 0, eye height known), so ground
+  pixels can be put on it exactly, and trees can stand as upright cards where their feet meet that floor.
 - **The ground straight below** has a stripe at the very bottom of the picture (the down face's far edge).
 - **Paler and less detailed than the dream** away from the plate; the nearest new trees are much larger than the
   dream's own. It reads as depth here; it may not in another scene.

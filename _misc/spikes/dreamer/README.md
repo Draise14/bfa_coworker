@@ -1607,3 +1607,33 @@ feather. Fixed before the second round (`heal2`). The edge number in the results
 new trunks crossing the edge as edge); judged by eye. Whole sphere: about 30 s. One run each.
 
 Files: `results/cube_plate_edge_six_ways.jpg`, `results/cube_plate_edge_blend_fade_360.jpg`.
+
+### Blend across the face joins, then depth per face: two that did not work
+
+🧵 **Overview.** Two follow-ups to the plate blend, both negative, both useful to know. Blending across the joins
+between faces gained little and drifted the colours. Depth per face failed on the side faces: the estimator reads
+pale misty cartoon views as flat walls. So the sphere from the round before (blend + fade at the plate, no join
+blend) stays the best one, and depth needs a route without the estimator.
+
+| Poke | Result |
+|---|---|
+| Blend by instruction across the joins (4 level corner views, 4 looking up; each fades out to its edge; ~35 s extra) | ⚠️ the model moved each view by 2 to 5 %. Joins were already close, so little visible gain. Cost: crowns drift from green to yellow, less contrast, a pale smear over the ground in one view, a faint new line in another |
+| Depth per face (six 90° faces cut from the sphere, each tied to the floor on its own) | ❌ right, left, back: flat walls with noise. Down: a box. Up: no floor to tie to. Front (holds the dream): plausible, but my floor rule was too strict and found no ground |
+| The set from that depth | ❌ only the degenerate down face went in. Not usable; the viewport shots of it show nothing and are not kept |
+
+- **Why the blend helped at the plate and not here.** At the plate two pieces disagreed (tree size); told so, the model
+  fixed it. At the face joins the pieces already agreed, because each face was painted seeing its neighbours. A repaint
+  there has nothing to fix and still changes things.
+- **Why depth fails.** The estimator worked on the dreams (clear ground, solid props) and on a sphere drawn as one clear
+  panorama. Mist and flat shading leave it no cues. This is about the picture, not about spheres or faces.
+- **A mistake of mine.** The floor rule wanted normals within 32° of straight up; the one plausible face had its
+  ground leaning more than that, so even it was thrown out. Not rerun: the three side faces are flat either way.
+
+**Next for depth: no estimator.** The floor is known exactly (z = 0, eye 3 m up). Ground pixels can be laid on it by
+geometry alone, and each tree found by word (that worked on this style) can stand as an upright card where its foot
+meets the floor. That is the matte-painting way, and it matches the idea of bands: floor and near trees as geometry,
+the rest left on the dome.
+
+Files: `results/cube_joins_blend_360.jpg`, `results/cube_joins_blend_before_after.jpg` (before left, after right),
+`results/cube_depth_per_face.jpg` (faces over their depth), `results/cube_depth_per_face_normals.jpg`,
+`results/cube_joins_blend_results.json`, `results/cube_depth_per_face_results.json`. One run each.

@@ -1,0 +1,53 @@
+{
+ "note": "depth per cube face, one run; copied by hand from the run's output because the results file stayed on the PC",
+ "faces": {
+  "front": {
+   "ground_pixels_by_the_rule": 0,
+   "read": "plausible: floor in the lower part, trees in front of mist; my floor rule (normal within 32 degrees of up) was too strict for it"
+  },
+  "right": {
+   "ground_pixels_by_the_rule": 0,
+   "read": "a flat wall with noise"
+  },
+  "left": {
+   "ground_pixels_by_the_rule": 0,
+   "read": "a flat wall with noise"
+  },
+  "back": {
+   "ground_pixels_by_the_rule": 0,
+   "read": "a flat wall, bright at the sides"
+  },
+  "down": {
+   "ground_pixels_by_the_rule": 71312,
+   "read": "a box: flat middle, walls at the sides. Its fit of 1.0 means nothing: straight down, every floor pixel is at the same depth"
+  },
+  "up": {
+   "ground_pixels_by_the_rule": 0,
+   "read": "some shape along the trunks; no floor, so it cannot be tied"
+  }
+ },
+ "lower_quarter_mean_normal_xyz": {
+  "front": [
+   0.0,
+   0.45,
+   0.86
+  ],
+  "right": [
+   0.01,
+   0.14,
+   0.98
+  ],
+  "left": [
+   -0.04,
+   0.16,
+   0.98
+  ],
+  "back": [
+   0.0,
+   0.08,
+   0.96
+  ]
+ },
+ "points_in_the_set": 160000,
+ "set_usable": false
+}

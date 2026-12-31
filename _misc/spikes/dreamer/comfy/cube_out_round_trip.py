@@ -17,6 +17,8 @@ The plate laid back into the front face showed as a window.  Two ways to hide it
 
     --fade 0.2   the plate fades into klein's painting over the outer fifth of its own width on each side
                  (costs ground truth: only the middle of the dream stays exact through the dream camera)
+    --blend      after the plate is laid back whole, klein is asked to repaint the whole face as one picture with
+                 no pasted-in look (an instruction, not a grey hole); the plate is then laid back once more
     --heal 70    after the plate is laid back whole, a band this many pixels wide just outside it is painted
                  a second time, with the plate inside and the surroundings outside both known
 
@@ -48,6 +50,11 @@ HEAL = ("The flat grey band in this picture is missing; it is the join between t
         "both become one picture: carry every trunk, branch, patch of ground and bank of fog across the band without a break, in the same pale fog, "
         "soft light and hand-painted style with dark outlines. Keep everything that is already painted exactly as it is. No grey may remain. "
         "No frame, no border, no people, no animals, no statues.")
+BLEND = ("The middle of this picture was pasted in and it shows: there is a visible rectangular edge around it, and the trees in the middle are cut "
+         "off at that edge. Repaint the picture so that it is one continuous painting with no rectangle and no edge anywhere: let the two mossy trees "
+         "in the middle grow on upward past the old edge into full trunks, branches and leafy crowns, and let the ground, grass and fog run on smoothly "
+         "into the surroundings. Keep the middle of the picture, its two trees, its path and its fallen leaves exactly where they are and exactly as they "
+         "are. Same pale fog, soft light and hand-painted style with dark outlines. No frame, no border, no people, no animals, no statues.")
 FACES = [   # name, yaw, pitch down (degrees), k, what the new part is
     # the front is widened once only, and to 90 degrees, not 120: a first run widened twice and drew the framing trees three times over
     ("front", 0.0, 0.0, 0.5, "This is a wide view: more tall mossy trees to both sides, their crowns and pale sky above, the forest floor with fallen leaves below."),
@@ -67,6 +74,7 @@ def main():
     ap.add_argument("--pitch-down", type=float, default=10.72)
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--fade", type=float, default=0.0, help="share of the plate's width, on each side, over which it fades into the painting")
+    ap.add_argument("--blend", action="store_true", help="klein repaints the whole front face as one picture after the plate is laid back")
     ap.add_argument("--heal", type=int, default=0, help="width in pixels of a band outside the plate that is painted a second time")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -79,7 +87,7 @@ def main():
     ramp = np.clip(edge / args.fade, 0.0, 1.0) if args.fade > 0 else np.ones((N, N))
     ramp = ramp * ramp * (3.0 - 2.0 * ramp)
     weight_view = {"yaw": 0.0, "pitch": p0, "k": K_SRC, "rgb": ramp[..., None]}
-    views, R = [src], {"face_width_degrees": 120.0, "plate_fades_over_share_of_its_width": args.fade, "healed_band_pixels": args.heal, "faces": {}}
+    views, R = [src], {"face_width_degrees": 120.0, "plate_fades_over_share_of_its_width": args.fade, "healed_band_pixels": args.heal, "blended_by_instruction": args.blend, "faces": {}}
     for index, (name, yaw, pitch_deg, k, what) in enumerate(FACES):
         t0 = time.perf_counter()
         pitch = p0 if pitch_deg is None else math.radians(pitch_deg)
@@ -98,6 +106,16 @@ def main():
             if args.fade > 0:
                 final = gen * (1.0 - w) + canvas * w
             R["faces"][name] = {}
+            if args.blend:
+                pasted = gen * (1.0 - soft) + canvas * soft
+                buf = io.BytesIO()
+                Image.fromarray(pasted.astype(np.uint8)).save(buf, format="PNG")
+                data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 202, ["dreamer_cube_blend.png"], N, N, BLEND), {"dreamer_cube_blend.png": buf.getvalue()})
+                gen3 = np.asarray(Image.open(io.BytesIO(data)).convert("RGB").resize((N, N)), dtype=np.float64)
+                Image.fromarray(gen3.astype(np.uint8)).save(os.path.join(args.out, "painted_blend.jpg"), quality=88)
+                R["faces"][name]["how_far_klein_moved_the_plate_while_blending"] = round(float(np.abs(gen3[inner] - canvas[inner]).mean() / 255.0), 4)
+                R["faces"][name]["how_far_klein_moved_the_surroundings_while_blending"] = round(float(np.abs(gen3[~known] - gen[~known]).mean() / 255.0), 4)
+                final = gen3 * (1.0 - w) + canvas * w if args.fade > 0 else gen3 * (1.0 - soft) + canvas * soft
             if args.heal > 0:
                 near = np.asarray(Image.fromarray((known * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(args.heal / 2.0)), dtype=np.float64) / 255.0
                 band = (~known) & (near > 0.04)
@@ -108,12 +126,15 @@ def main():
                 data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 101, ["dreamer_cube_heal.png"], N, N, HEAL), {"dreamer_cube_heal.png": buf.getvalue()})
                 gen2 = np.asarray(Image.open(io.BytesIO(data)).convert("RGB").resize((N, N)), dtype=np.float64)
                 wb = np.asarray(Image.fromarray((band * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4)), dtype=np.float64)[..., None] / 255.0
-                wb = np.clip(wb * 1.6, 0.0, 1.0) * (1.0 - w)
+                # the band's weight reaches a little into the plate, so the thin rim of the first painting left by the feather is replaced too
+                wb = np.clip(wb * 1.6, 0.0, 1.0)
                 Image.fromarray(holed.astype(np.uint8)).save(os.path.join(args.out, "canvas_heal.jpg"), quality=88)
                 Image.fromarray(gen2.astype(np.uint8)).save(os.path.join(args.out, "painted_heal.jpg"), quality=88)
                 R["faces"][name]["healed_band_share_of_face"] = round(float(band.mean()), 3)
                 R["faces"][name]["how_far_klein_moved_the_plate_while_healing"] = round(float(np.abs(gen2[inner] - canvas[inner]).mean() / 255.0), 4)
                 final = final * (1.0 - wb) + gen2 * wb
+                keep = w if args.fade > 0 else soft
+                final = final * (1.0 - keep) + canvas * keep
             # how visible the plate's edge is: how strongly the picture changes right on the edge, against the face as a whole (1 = no more than anywhere)
             grey = final.mean(axis=2)
             gy, gx = np.gradient(grey)

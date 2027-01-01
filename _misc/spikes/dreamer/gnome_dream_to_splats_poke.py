@@ -945,6 +945,24 @@ def blockout(scene, spec):
     bsdf.inputs["Roughness"].default_value = 0.8
     names = []
     for part in spec["parts"]:
+        if part["kind"] == "gltf":                                 # a finished, textured prop from a file, stood at a place and given a height
+            before = set(bpy.data.objects)
+            bpy.ops.import_scene.gltf(filepath=part["path"])
+            new = [o for o in bpy.data.objects if o not in before]
+            meshes = [o for o in new if o.type == 'MESH']
+            bpy.context.view_layer.update()
+            pts = np.array([o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box])
+            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            k = float(part["height"]) / max(float(hi[2] - lo[2]), 1e-6)
+            place = (turn @ Matrix.Translation(part["at"]) @ Matrix.Rotation(math.radians(part.get("rot_z", 0.0)), 4, 'Z') @ Matrix.Scale(k, 4)
+                     @ Matrix.Translation((-(lo[0] + hi[0]) / 2.0, -(lo[1] + hi[1]) / 2.0, -lo[2])))
+            for n_o, o in enumerate(o2 for o2 in new if o2.parent is None):
+                o.matrix_world = place @ o.matrix_world
+            for n_o, o in enumerate(meshes):
+                o.name = "%s %d" % (part["name"], n_o) if len(meshes) > 1 else part["name"]
+                names.append(o.name)
+            bpy.context.view_layer.update()
+            continue
         bm = bmesh.new()
         if part["kind"] == "box":
             bmesh.ops.create_cube(bm, size=1.0)
@@ -1182,6 +1200,21 @@ def tick():
             cam = S["cams"][0]
             if S["man"].get("render_blockout_to"):                 # the picture the dream is painted over: the blockout through the dream camera
                 scene.camera = cam
+                if S["man"].get("render_mask"):                    # where one tagged thing shows in that picture: everything else holds it out
+                    rm = S["man"]["render_mask"]
+                    tagged = [o for o in scene.objects if o.name.startswith(rm["prefix"])]
+                    others = [o for o in scene.objects if o.type in ('MESH', 'POINTCLOUD') and o not in tagged]
+                    for o in others:
+                        o.is_holdout = True
+                    film = scene.render.film_transparent
+                    scene.render.film_transparent = True
+                    scene.render.image_settings.color_mode = 'RGBA'
+                    scene.render.filepath = rm["to"]
+                    bpy.ops.render.render(write_still=True)
+                    for o in others:
+                        o.is_holdout = False
+                    scene.render.film_transparent = film
+                    R["mask_rendered"] = {"tagged": [o.name for o in tagged], "written": os.path.exists(rm["to"])}
                 S["sun"].hide_render = False
                 scene.render.filepath = S["man"]["render_blockout_to"]
                 scene.render.image_settings.file_format = 'PNG'

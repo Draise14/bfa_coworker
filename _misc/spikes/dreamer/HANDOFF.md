@@ -82,3 +82,48 @@ then `alpha_notes_surroundings_from_a_dream.md` (the numbered rules), then the R
 Viewport still is the truth (full resolution is an upres, not a new dream). Clean room: no code or text from outside
 projects. Downloads only to the Z: models folder. Stop only processes the session started. Work in branches, pull
 requests only, never merged by the agent.
+
+## 🎛️ The dream controls the maintainer wants (2027-01-01)
+
+| # | Control | Where the spike stands |
+|---|---|---|
+| 1 | Dream weight on the whole scene | ✅ works: 25 / 50 / 75 % hold the view, 100 % is a directed dream with room to move |
+| 2 | Dream weight per object | ✅ works: mask from the 3D scene; the paintable region grows with the weight; outline read back from the dream |
+| 3 | Dream direction per scene | 🚧 words and a world reference picture work for palette and manner; light only by words |
+| 4 | Dream direction per prop | 🚧 words per tag inside the tag's own mask (in test); a character sheet arrives only in part |
+| 5 | Dream variation by seed | 📝 not tested as a control (every poke used fixed seeds) |
+| 6 | Dream light, or delight, by weight | 📝 not built: the splat material has a dial between "as painted" and "takes lamps"; delighting is on or off |
+
+Rule for all of them: nothing is invented below 100 %.
+
+## 🧪 Test 2, as the maintainer set it (not run yet)
+
+Three looks (claymation, watercolour, gouache/oil); subject a chair or table (finished model) or the gnome (blockout).
+
+- **2a. Dream onto an existing 3D object, by weight.** For instance new textures on the chair; perhaps displacement, or a remodel towards a new shape.
+- **2b. Existing object to dreamt splat, by weight**, delit, then relit.
+- **2c. A super-stylised dream of the props, in 3D.** Broad strokes, strong stylised outlines (scraped brushes, bleeding ink wash). How far does a
+  look go into 3D? How is it delit? How does it look with and without delighting?
+
+## 🧱 Dream to 3D: what the spike explored, in short
+
+| Area | What was tried | Verdict |
+|---|---|---|
+| **A thing from a dream** | dream to mesh (first pokes), then dream to Gaussian splat (TripoSplat), placed by its own outline on the blockout | ✅ splat route holds; about 21 s a thing |
+| **Delight** | flat repaint, division by a light fit, lamp-only removal, 3D by colour family, repeated "remove shadows" edits, then: unlit dream asked for from the start, plus broad colour x fine drawing | ✅ the last; the others redrew, bleached or did nothing. ⚠️ it also removes painterly looks |
+| **Relight** | a diffuse material on the splat, real lamps, rendered mode; many setups on bust, couch, plant, gnome, room | ✅ works with shadows. ⚠️ speckle where light grazes; small lamps and 64 samples help |
+| **Dream light baked or not** | two dreams of one picture (unlit for the splat, lit as an edit of it); a material dial between painted and lit | ✅ the pair works; the dial is not yet a tested control |
+| **The back of a thing** | splats from several sides spliced (failed three ways); photograph the splat from behind, repaint, recolour the same Gaussians | ✅ recolour; ❌ splice |
+| **Hidden parts of a prop** | each cut-out dreamt whole, alone and large, before it is built | ✅ (leg, table top, mug restored) |
+| **Props from a picture** | things found by word, cut, built, stood on the known floor; view by view around a dome | ✅ on a set; around a dome props lacked haze and had twins |
+| **A set from a dream** | the picture with the things removed, as one splat | 🚧 reads as the room; flat walls thin or missing. Walls and floor should come from the blockout's planes |
+| **Environment in blocks** | a block of world from a ground plan, dreamt as a miniature, one splat, placed by its own slab; a 2 x 2 grid from ground zero | ✅ promising first spike. Open: overlap, seeing neighbours, and the maintainer's idea of cubes growing with distance from the hero |
+| **World and far background** | 360 dream as a dome; cubic outpainting with the plate blended in by instruction and a 10 % fade; depth per face (failed on misty art) | ✅ good enough as a world shader and backdrop; no usable depth |
+| **Lamps from a dream** | one lamp read from lit over unlit on estimated normals | 🚧 side and colour usable (40 to 80 % explained); depth not. A proof of concept |
+| **Binding and posing** | Gaussians bound to blockout parts, a head turned, soft falloff between parts | ✅ as a proof; the blockout is the natural handle (see the Kiri note) |
+| **Shadows of splats** | lamp, renderer and material settings one at a time; a mesh casting for the splat | 🚧 see "Open, known" |
+
+The maintainer's own reading (2027-01-01): dream to splat with delight or baked light works, with shadow and splat-quality artefacts that may not be
+ours to fix; dream to environment (rough tiles) is promising and wants maturing, perhaps as cubes that grow with distance; world shader and background
+good enough; lamps from a dream a curious proof, not yet good; prop segmentation, full-prop re-dream and delit splat good, and view tagging to dream
+to segmentation to splat works as a way of working, also on a full set.

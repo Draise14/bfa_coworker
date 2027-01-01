@@ -2126,3 +2126,32 @@ splat - no lights", "2 Moonlight", "3 Campfire", "4 Spotlight", each with the bl
 
 Files: `results/dreamer_miniature_gnome_board.jpg`, `results/miniature_gnome_results.json`. Script:
 `comfy/gnome_runner.py`. One run.
+
+### Fuzzy splat shadows: lamp, renderer and material settings, one at a time
+
+🔦 **Overview.** The maintainer saw fuzzy, speckled shadows on lit splats and asked whether a lamp or material
+setting is behind them. Thirteen close-ups of the miniature gnome under one lamp from above, one setting changed per
+picture. Two settings matter, neither cures it: more viewport samples clean the grain, and a bigger lamp makes it
+much worse. The speckle on the beard stays in every picture, so it comes from the splat itself.
+
+| # | Changed | By eye |
+|---|---|---|
+| 1 | Viewport samples 16 to 64 | Cleaner, less grain |
+| 2 | Lamp size 0.1 to 0 | Little change |
+| 3 | Lamp size 0.1 to 0.3 | Much grainier, the worst picture |
+| 4 | Jittered shadows (lamp and viewport) | Softer, smoother; edges lose definition |
+| 5 | Shadow rays 1 to 4, steps 6 to 12 | Slightly cleaner |
+| 6 | Finer shadow map | No visible change |
+| 7 | Shadow filter 3 to 0 | No visible change |
+| 8 | Material: transparent shadow off | No visible change |
+| 9 | Material: blended in place of dithered | Broken: the splat is drawn as blocks |
+| 10 | 5,234 Gaussians under 30 % opacity cut | No visible change |
+| 11, 12 | 1+2+5+6 together, without and with 10 | The cleanest; speckle on the beard remains |
+
+- **So:** faint stray Gaussians are not the cause here (4 % of them, no effect), nor is transparency in the material.
+  Soft lamps are the expensive case: each Gaussian answers the soft shadow on its own, and it shows as grain.
+- **What remains** is the speckle where light grazes a surface (the beard under a lamp from above): every Gaussian is
+  lit by how it happens to be tilted. That needs a smoothed surface direction per Gaussian, or the stand-in mesh.
+- **For the alpha:** splat lamps small, viewport samples 64, shadow rays 4.
+
+Judged by eye on one subject and one lamp; nothing measured. File: `results/dreamer_splat_shadow_settings.jpg`.

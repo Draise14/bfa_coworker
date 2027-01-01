@@ -2070,3 +2070,29 @@ two scenes as the couch file, with the blockout as wires.
 Files: `results/dreamer_potted_plant_board.jpg`, `results/potted_plant_results.json`. Scripts:
 `comfy/plant_runner.py`, `--phase front|sides` in `comfy/scene_stages_round_trip.py`, `capture_views` in the viewport
 script. One run.
+
+### The plant's back, recoloured on the one splat (no second shape)
+
+🎨 **Overview.** The maintainer agreed the splice does not work. This is the route proposed instead: keep the one
+front splat and lay the repainted photographs back onto it as colour. It works in the sense that matters: one shape,
+nothing doubled, the front untouched, and the back now carries painted colour. The paint is blotchy, and a wrong
+shape stays a wrong shape.
+
+| Of 131,072 Gaussians | Count |
+|---|---|
+| Seen by the dream camera (left as they are) | 54,149 |
+| Recoloured from behind right | 29,494 |
+| Recoloured from behind left | 20,296 |
+| Solid, seen by no camera (left as guessed) | 20,595 |
+
+- **How:** each photograph was taken through a known camera of the splat where it stands. Every Gaussian in that
+  camera's nearest layer, not already seen from the front, takes the repainted picture's colour where it falls.
+  Pixels the repaint left as plain background are skipped.
+- **Good:** the pot's back has its chips and glaze; no seams between front and back on the pot; no second stem.
+- **Not good:** the flat sheet the generator left behind the plant is still there, now painted as a dark leaf.
+  Colour on thin leaves is mottled: a leaf a few Gaussians thick is "seen" from both sides.
+- **Next:** drop Gaussians the repaint painted over as background (the repaint does say "nothing here"); a third
+  camera from above for the 20,595 unseen; the last unlit step on the repaints before laying them on.
+
+File: `results/dreamer_potted_plant_recoloured_board.jpg`. `recolour()` in the viewport script. One run, not tested
+beyond it. The hands-on file's second scene is now "2 Back recoloured from repainted photographs - one sun".

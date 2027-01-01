@@ -44,6 +44,7 @@ def main():
     ap.add_argument("--masks", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=31)
+    ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -76,6 +77,20 @@ def main():
             return None
         return Image.open(io.BytesIO(data)).convert("RGB").resize((N, N))
 
+    PROPS = ("fireplace", "window", "chair", "table", "gnome")
+
+    def region(tag, grow, blur):
+        """Where a tag may be painted: its own mask grown, but never into another prop as it shows in the view.
+
+        (The maintainer saw the gnome's feet painted into the table: his grown region ran over the table standing in front of him.)
+        """
+        g = np.asarray(masks[tag].filter(ImageFilter.MaxFilter(grow)), dtype=np.float32)
+        if tag in PROPS:
+            for other in PROPS:
+                if other != tag and other in masks:
+                    g = np.minimum(g, 255.0 - np.asarray(masks[other], dtype=np.float32))
+        return Image.fromarray(g.astype(np.uint8)).filter(ImageFilter.GaussianBlur(blur))
+
     hold = "Every thing stays exactly where it is and exactly the same size; nothing is added and nothing is taken away."
     free = ("Keep the idea of the picture and roughly where things stand, but this is a free, finished painting of it: outlines may change, shapes may be "
             "redrawn with character, and small things that belong in such a place may be added.")
@@ -84,7 +99,9 @@ def main():
         t0 = time.perf_counter()
         for w in (25, 50, 75, 100):
             # whole: one dream of the whole view
-            if w < 100:
+            if args.only_thing:
+                im = None
+            elif w < 100:
                 im = run("Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (WHAT, look["style"], hold), args.seed, [src], start=src, start_step=HOLD[w])
             else:
                 im = run("The picture is a rough, blurred view of a 3D scene. Paint %s, as %s. Soft even light. %s" % (WHAT, look["style"], free), args.seed,
@@ -93,10 +110,10 @@ def main():
                 im.save(os.path.join(args.out, "whole_%s_%03d.jpg" % (key, w)), quality=90)
             # tagged: one dream per tag, inside its own mask, with its own words
             cur = src
-            for n_t, (tag, words) in enumerate(TAGS):
+            for n_t, (tag, words) in enumerate([] if args.only_thing else TAGS):
                 if tag not in masks:
                     continue
-                pm = masks[tag].filter(ImageFilter.MaxFilter(GROW[w])).filter(ImageFilter.GaussianBlur(2))
+                pm = region(tag, GROW[w], 2)
                 say = ("It stays exactly where it is and exactly the same size." if w < 75 else
                        "It stays where it is; its outline may change a little, as this look wants." if w < 100 else
                        "It stays where it stands; its outline may change and it may be redrawn with character, as this look wants.")
@@ -104,16 +121,17 @@ def main():
                           args.seed + n_t, [cur], start=cur, start_step=HOLD[w], mask=pm)
                 if got is not None:
                     cur = got
-            cur.save(os.path.join(args.out, "tagged_%s_%03d.jpg" % (key, w)), quality=90)
-            d = np.abs(A(cur) - A(src)).mean(axis=2)
-            R["tagged_%s_%03d" % (key, w)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3)}
+            if not args.only_thing:
+                cur.save(os.path.join(args.out, "tagged_%s_%03d.jpg" % (key, w)), quality=90)
+                d = np.abs(A(cur) - A(src)).mean(axis=2)
+                R["tagged_%s_%03d" % (key, w)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3)}
             if im is not None:
                 d = np.abs(A(im) - A(src)).mean(axis=2)
                 R["whole_%s_%03d" % (key, w)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3)}
             # thing: the gnome alone; from 75 % he starts from nothing inside his region
             if "gnome" in masks:
                 grow = {25: 9, 50: 31, 75: 61, 100: 81}[w]
-                pm = masks["gnome"].filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(3))
+                pm = region("gnome", grow, 3)
                 say = {25: "He stays exactly where he is and exactly the same size.", 50: "He stays where he is and the same size; his outline may soften.",
                        75: "He stays where he stands, but he is redrawn with character: his outline may change, parts may lean, bulge or stick out as this look wants.",
                        100: "His outline may change freely and he may be redrawn with character, as this look wants."}[w]
@@ -121,12 +139,12 @@ def main():
                 g = run("Paint %s in this picture, painted as %s. %s" % (TAGS[-1][1], look["style"], say), args.seed + 1, [ref], start=src,
                         start_step=HOLD[w] if w < 75 else 0, mask=pm)
                 if g is not None:
-                    g.save(os.path.join(args.out, "thing_%s_%03d.jpg" % (key, w)), quality=90)
+                    g.save(os.path.join(args.out, "%s_%s_%03d.jpg" % ("thing_kept_clear" if args.only_thing else "thing", key, w)), quality=90)
                     gm = np.asarray(masks["gnome"]) > 127
                     d = np.abs(A(g) - A(src)).mean(axis=2)
                     R["thing_%s_%03d" % (key, w)] = {"changed_inside_the_thing": round(float(d[gm].mean()), 3), "changed_outside_it": round(float(d[~gm].mean()), 3)}
         R["seconds_" + key] = round(time.perf_counter() - t0, 1)
-        json.dump(R, open(os.path.join(args.out, "tagged_scene_results.json"), "w"), indent=1)
+        json.dump(R, open(os.path.join(args.out, "tagged_scene_results%s.json" % ("_thing" if args.only_thing else "")), "w"), indent=1)
     print(json.dumps(R), flush=True)
     print("TAGGED DONE", flush=True)
 

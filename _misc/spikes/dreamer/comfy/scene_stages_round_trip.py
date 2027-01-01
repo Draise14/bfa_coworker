@@ -34,16 +34,20 @@ from segment_and_splat_round_trip import cut_out, detect, fill_holes   # noqa: E
 from triposplat_round_trip import build as splat_job             # noqa: E402
 
 N = 1024
-WHAT = ("a cartoon living-room corner: a plump teal couch with two orange cushions and short wooden legs, and beside it a tall floor lamp with a "
-        "yellow shade on a thin dark stand; a stylised 3D cartoon look with soft rounded shapes and clean, strong colours")
-UNLIT = ("The picture is a plain grey model of a couch and a floor lamp. Paint it as " + WHAT + ". The light is soft and even, as under a bright "
-         "overcast sky: it comes from every side at once. No cast shadows, no dark side, no bright side, no highlights; only the gentle soft "
-         "shading that lives in creases and under overhangs. Every thing stays exactly where the grey model has it and exactly that size. Plain "
-         "flat pale grey background and floor, nothing else in the picture.")
+COUCH = ("a cartoon living-room corner: a plump teal couch with two orange cushions and short wooden legs, and beside it a tall floor lamp with a "
+         "yellow shade on a thin dark stand; a stylised 3D cartoon look with soft rounded shapes and clean, strong colours")
+SOFT = ("The light is soft and even, as under a bright overcast sky: it comes from every side at once. No cast shadows, no dark side, no bright "
+        "side, no highlights; only the gentle soft shading that lives in creases and under overhangs.")
+UNLIT = ("The picture is a plain grey model. Paint it as %s. " + SOFT + " Every thing stays exactly where the grey model has it and exactly that "
+         "size. Plain flat pale grey background and floor, nothing else in the picture.")
 # A first try gave the model the side's grey model AND the painted front ("paint the first as the things in the second").
 # It ignored the grey model and painted the front again, twice.  So a side is dreamt from its own grey model and words alone.
-OTHER_SIDE = (UNLIT + " The two things are seen from behind and to one side, exactly as the grey model shows them: the back of the couch is one "
-              "plain teal panel of the same fabric, and the orange cushions show only where the grey model shows them.")
+OTHER_SIDE = UNLIT + " The things are seen from behind and to one side, exactly as the grey model shows them."
+# The next try: the side's picture is a photograph of the front's own splat from that side, so every side starts from one shape.
+REPAINT = ("The picture is a rough 3D capture of %s, seen from behind. On this side its colours are dark, smeared and partly missing. Repaint it "
+           "clean and finished, as the same thing seen from this side: keep every shape, outline and part exactly where it is and exactly the "
+           "same size; give every part its proper colour and material. " + SOFT + " Plain flat pale grey background and floor, nothing else in "
+           "the picture.")
 CREATIVE = ("Repaint this picture with new lighting and change nothing else. It is evening: a low, warm sun shines in from the left through a "
             "window; the right sides are in cool blue shade; long shadows fall to the right on the floor. Keep every shape, outline, colour patch "
             "and detail exactly where it is and exactly the same size. Same background.")
@@ -66,6 +70,10 @@ def main():
     ap.add_argument("--blockout-spec", default="", help="JSON file: the blockout's parts, to write the viewport manifest")
     ap.add_argument("--manifest-out", default="")
     ap.add_argument("--hands-on-file", default="")
+    ap.add_argument("--what", default=COUCH, help="what the grey model is to be painted as")
+    ap.add_argument("--phase", default="all", choices=["all", "front", "sides"],
+                    help="front: the front dream and its splats, and a manifest that photographs them from the other sides; "
+                         "sides: those photographs repainted and made into splats, and the final manifest")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -103,6 +111,8 @@ def main():
                 got = []
             if got:
                 masks[word] = fill_holes(max(got, key=lambda m: int(m.sum())))
+            elif len(words) == 1:                               # one thing only: whatever stands out from the background is it
+                masks[word] = fill_holes(subject)
         over = np.asarray(unlit, dtype=np.float32).copy()
         for i, (word, m) in enumerate(masks.items()):
             over[m] = over[m] * 0.55 + np.array([(230, 60, 60), (60, 120, 230), (60, 190, 90)][i % 3], dtype=np.float32) * 0.45
@@ -117,7 +127,7 @@ def main():
             white = Image.new("RGB", (N, N), (255, 255, 255))
             white.paste(cut, (0, 0), cut)
             t0 = time.perf_counter()
-            flat_data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 9, ["dreamer_scene_flat.png"], N, N, DELIGHT % ("a cartoon " + word)), {"dreamer_scene_flat.png": png(white)})
+            flat_data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 9, ["dreamer_scene_flat.png"], N, N, DELIGHT % ("a " + word)), {"dreamer_scene_flat.png": png(white)})
             flat_rgb = Image.open(io.BytesIO(flat_data)).convert("RGB").resize((N, N))
             m = np.asarray(cut.split()[-1], dtype=np.uint8) > 127
             m2 = m & (np.asarray(alpha_of(client, flat_data).resize((N, N)), dtype=np.uint8) > 127)
@@ -164,17 +174,26 @@ def main():
             sheet.save(os.path.join(args.out, "unlit_steps_%s.jpg" % view), quality=90)
         return items, rec, subject
 
-    # the front: the unlit dream (soft light from every side asked for from the start; no second "remove shadows" edit,
-    # the bust showed each such edit bleaches the colours), then the lit dream as an edit of it
-    unlit = dream("unlit", [block], UNLIT, args.seed)
-    creative = dream("dream_creative", [unlit], CREATIVE, args.seed + 2)
-    items, R["unlit"]["front"], subject = things_of("front", unlit, block)
     views = json.load(open(args.views, encoding="utf-8")) if args.views else []
-    groups = {it["word"]: [{"item": it["name"], "camera": cam}] for it in items}
-    for n_v, vw in enumerate(views):
+    state_path = os.path.join(args.out, "front_state.json")
+    if args.phase == "sides":                                     # the front was made by an earlier run
+        st = json.load(open(state_path, encoding="utf-8"))
+        R, items, light = st["R"], st["items"], st["light"]
+        unlit = load(os.path.join(args.out, "unlit.png"))
+    else:
+        # the unlit dream (soft light from every side asked for from the start; no "remove shadows" edit afterwards,
+        # the bust showed each such edit bleaches the colours), then the lit dream as an edit of it
+        unlit = dream("unlit", [block], UNLIT % args.what, args.seed)
+        creative = dream("dream_creative", [unlit], CREATIVE, args.seed + 2)
+        items, R["unlit"]["front"], subject = things_of("front", unlit, block)
+    groups = {it["word"]: [{"item": it["name"], "camera": cam}] for it in items if "camera" not in it}
+    for n_v, vw in enumerate(views if args.phase != "front" else []):
         vb = load(vw["blockout"])
-        vu = dream("unlit_" + vw["name"], [vb], OTHER_SIDE, args.seed)
-        more, R["unlit"][vw["name"]], _s = things_of(vw["name"], vu, vb)
+        if vw.get("capture"):                                     # a photograph of the front's splats from this side, repainted
+            vu = dream("unlit_" + vw["name"], [load(vw["capture"])], REPAINT % args.what, args.seed)
+        else:
+            vu = dream("unlit_" + vw["name"], [vb], OTHER_SIDE % args.what, args.seed)
+        more, R["unlit"][vw["name"]], _s = things_of(vw["name"], vu, load(vw["capture"]) if vw.get("capture") else vb)
         for it in more:
             it["camera"] = {"location": vw["location"], "target": vw["target"], "lens": vw.get("lens", 50.0)}
             if it["word"] in groups:
@@ -182,19 +201,21 @@ def main():
                 groups[it["word"]].append({"item": it["name"], "camera": vw["location"]})
         items += more
 
-    # the light, read from the pair
-    S = 512
-    nrm = np.asarray(normals_of(client, png(unlit), 39.6).resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2)), dtype=np.float64) / 127.5 - 1.0
-    nrm /= np.maximum(np.linalg.norm(nrm, axis=2, keepdims=True), 1e-6)
-    ms = np.asarray(Image.fromarray((subject * 255).astype(np.uint8)).resize((S, S)).filter(ImageFilter.MinFilter(9)), dtype=np.uint8) > 127
-    c3, t3 = np.array(cam), np.array(tgt)
-    fwd = (t3 - c3) / np.linalg.norm(t3 - c3)
-    right = np.cross(fwd, [0.0, 0.0, 1.0])
-    right /= np.linalg.norm(right)
-    light, _pic = read_light(creative, unlit, ms, nrm, (right, np.cross(right, fwd), fwd), in_front=True)
-    la = np.asarray(alpha_of(client, png(creative)).resize((N, N))) > 127
-    light["background_colour_of_the_dream"] = [round(float(x), 3) for x in np.median(np.asarray(creative, dtype=np.float64)[~(la | subject)] / 255.0, axis=0)]
-    R["creative_dream"] = {"outline_kept": round(float((subject & la).sum()) / max(float((subject | la).sum()), 1.0), 3), "lamp": light}
+    if args.phase != "sides":
+        # the light, read from the pair
+        S = 512
+        nrm = np.asarray(normals_of(client, png(unlit), 39.6).resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2)), dtype=np.float64) / 127.5 - 1.0
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=2, keepdims=True), 1e-6)
+        ms = np.asarray(Image.fromarray((subject * 255).astype(np.uint8)).resize((S, S)).filter(ImageFilter.MinFilter(9)), dtype=np.uint8) > 127
+        c3, t3 = np.array(cam), np.array(tgt)
+        fwd = (t3 - c3) / np.linalg.norm(t3 - c3)
+        right = np.cross(fwd, [0.0, 0.0, 1.0])
+        right /= np.linalg.norm(right)
+        light, _pic = read_light(creative, unlit, ms, nrm, (right, np.cross(right, fwd), fwd), in_front=True)
+        la = np.asarray(alpha_of(client, png(creative)).resize((N, N))) > 127
+        light["background_colour_of_the_dream"] = [round(float(x), 3) for x in np.median(np.asarray(creative, dtype=np.float64)[~(la | subject)] / 255.0, axis=0)]
+        R["creative_dream"] = {"outline_kept": round(float((subject & la).sum()) / max(float((subject | la).sum()), 1.0), 3), "lamp": light}
+        json.dump({"R": R, "items": items, "light": light}, open(state_path, "w", encoding="utf-8"))
 
     json.dump(items, open(os.path.join(args.out, "scene_items.json"), "w", encoding="utf-8"), indent=1)
     if args.manifest_out:
@@ -208,11 +229,15 @@ def main():
                  ["ui_c3_spliced_no_material", joined, 0, None, None], ["ui_c4_spliced_from_behind_no_material", joined, 0, behind, tgt],
                  ["ui_c5_spliced_from_the_side_no_material", joined, 0, side, tgt],
                  ["ui_c6_one_sun", joined, 1, None, None], ["ui_c7_one_sun_from_behind", joined, 1, behind, tgt], ["ui_c8_one_sun_front_only", front, 1, None, None]]
+        if args.phase == "front":                                # only: place the front's splats and photograph them from the other sides
+            splice, joined, shots = [], front, []
         man = {"dream": os.path.join(args.out, "unlit.png"), "items": items, "splice": splice, "splat_material": True, "shots": shots, "only": ["ui_c"],
                "blockout": json.load(open(args.blockout_spec, encoding="utf-8")),
                "rigs": {"one_sun": {"sun_towards": light["towards_light_in_scene_axes"], "sun_energy": 5.0, "sun_color": light["colour_of_the_lamp"],
                                     "sun_angle_degrees": 2.0, "ambient": 0.6, "backdrop": light["background_colour_of_the_dream"]}}}
-        if args.hands_on_file:
+        if args.phase == "front":
+            man["capture_views"] = [{"name": v["name"], "location": v["location"], "target": v["target"], "lens": v.get("lens", 50.0), "to": v["capture"], "things": front} for v in views]
+        if args.hands_on_file and args.phase != "front":
             man["hands_on"] = {"save_to": args.hands_on_file, "ambient_scale": 0.5, "scenes": [
                 {"name": "1 Front dream only - one sun", "things": front, "rig": "one_sun", "blockout": True, "behind": os.path.join(args.out, "dream_creative.png")},
                 {"name": "2 Spliced from three sides - one sun", "things": joined, "rig": "one_sun", "blockout": True, "behind": os.path.join(args.out, "dream_creative.png")}]}

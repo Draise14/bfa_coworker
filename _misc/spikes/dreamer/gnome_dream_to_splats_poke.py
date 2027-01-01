@@ -1199,6 +1199,12 @@ def tick():
                 except Exception:
                     R["errors"].append("splice %s: %s" % (grp["name"], traceback.format_exc()[-1500:]))
                 save()
+            if S["man"].get("capture_views"):                      # photographs of the placed splats from other sides, then stop
+                for nm in hide:
+                    scene.objects[nm].hide_viewport = True
+                S["capture"] = list(S["man"]["capture_views"])
+                S["phase"] = "capture_set"
+                return 0.5
             if S["man"].get("bind") and S["man"]["bind"]["item"] in S["obs"]:
                 try:
                     R["bind"] = bind_to_parts(S["obs"][S["man"]["bind"]["item"]], S["man"]["bind"]["parts"], scene, float(S["man"]["bind"].get("soft", 0.0)))
@@ -1343,6 +1349,36 @@ def tick():
             S["shot"] = name
             S["phase"] = "shot_take"
             return 4.0 if lights else 1.5
+        if ph == "capture_set":
+            if not S["capture"]:
+                S["space"].overlay.show_overlays = True
+                R["finished"] = True
+                save()
+                S["phase"] = "quit"
+                return 0.3
+            vw = S["capture"][0]
+            show(vw["things"], False)
+            splats_take_light(False)                               # their own colour, as made
+            scene.objects["Floor"].hide_viewport = False
+            scene.objects["Backdrop"].hide_viewport = True
+            S["space"].overlay.show_overlays = False
+            view = scene.objects["ViewCam"]
+            view.data.lens, view.data.sensor_width = float(vw.get("lens", 50.0)), 36.0
+            G["look_at"](view, tuple(vw["location"]), Vector(vw["target"]))
+            through(view)
+            scene.camera = view
+            S["phase"] = "capture_take"
+            return 1.5
+        if ph == "capture_take":
+            vw = S["capture"].pop(0)
+            scene.render.filepath = vw["to"]
+            scene.render.image_settings.file_format = 'PNG'
+            with bpy.context.temp_override(window=S["win"], area=S["area"], region=S["region"]):
+                bpy.ops.render.opengl(write_still=True, view_context=True)
+            R.setdefault("captured", {})[vw["name"]] = os.path.exists(vw["to"])
+            save()
+            S["phase"] = "capture_set"
+            return 0.3
         if ph == "shot_take":
             screenshot(S["shot"])
             S["phase"] = "shot_set"

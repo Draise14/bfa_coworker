@@ -423,7 +423,7 @@ def splice(grp, items):
            "widths": [round(float(np.max(np.percentile(q[:, :2], 99, axis=0) - np.percentile(q[:, :2], 1, axis=0))), 3) for q in solid],
            "layer_kept_within": round(tol, 3)}
     tgt = np.array(grp.get("target", tuple(TARGET)), dtype=np.float64)
-    G_ = 160
+    G_ = 96
     parts, seen_all, base_mid = [], [], None
     for i, (m, v, p, sc, Rm) in enumerate(got):
         o = np.array(m["camera"], dtype=np.float64)
@@ -438,6 +438,8 @@ def splice(grp, items):
         ib = np.clip(((b - b[ok].min()) / max(float(b[ok].max() - b[ok].min()), 1e-9) * (G_ - 1)).astype(int), 0, G_ - 1)
         near = np.full((G_, G_), np.inf)
         np.minimum.at(near, (ib[ok], ia[ok]), z[ok])
+        pad = np.pad(near, 1, constant_values=np.inf)                # a cell with no near Gaussian of its own takes its neighbours' nearest
+        near = np.min([pad[dy:dy + G_, dx:dx + G_] for dy in range(3) for dx in range(3)], axis=0)
         seen = z <= near[ib, ia] + tol
         w = v.copy()
         w["x"], w["y"], w["z"] = p[:, 0], p[:, 1], p[:, 2]

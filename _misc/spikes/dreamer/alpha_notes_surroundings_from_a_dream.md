@@ -198,3 +198,4 @@ Files: `results/cube_plate_edge_six_ways.jpg`, `results/cube_plate_edge_blend_fa
 `results/cube_plate_edge_*_results.json`.
 
 **Several things and several sides (2026-12-31).** 13. Ask the unlit dream for soft light from every side at the start; do not edit shadows out afterwards. 14. A second picture of the painted front makes the model repeat the front: a side is dreamt from its own grey view. 15. Side dreams drift from the blockout far more than the front; splats made from them cannot simply be joined. Every side has to start from one shared shape.
+16. A photograph of the placed splat from another side, repainted, follows the shape closely (overlap 0.85 to 0.95) where a dream from the grey model did not (0.42 to 0.77). 17. Do not turn that repaint into another splat to be joined: lay its colours back onto the Gaussians the same camera sees.

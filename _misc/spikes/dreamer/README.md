@@ -2039,3 +2039,34 @@ wires in a collection "Blockout (ground truth)", the one sun, and the lit dream 
 Files: `results/dreamer_couch_and_lamp_board.jpg`, `results/couch_and_lamp_splice_try_1.jpg`, `..._try_2.jpg`,
 `results/couch_and_lamp_results.json`. Scripts: `comfy/scene_stages_round_trip.py`, `comfy/couch_runner.py`,
 `splice()` in the viewport script. Checked only on made-up data (a ball, a rotation); one run per try.
+
+### A detailed potted plant: the back from a photograph of the splat, repainted
+
+🪴 **Overview.** Another scene, a detailed potted plant, with the route proposed after the couch: the front's own
+splat is photographed from two sides behind, those photographs are repainted clean, and each becomes a splat of its
+own. The repaint half works: the side pictures now follow one shared shape. The join still fails: three splats of one
+plant do not sit on each other, so the spliced plant has three stems and a doubled pot.
+
+| What | Front dream | Back right (repainted photograph) | Back left |
+|---|---|---|---|
+| Outline overlap with what it was painted over | 0.72 (the blockout) | 0.85 (the photograph) | 0.95 |
+| Size against it | 1.30 | 1.07 | 1.02 |
+
+- **The front is good and detailed**, but the dream drew its own plant: 1.3 times the blockout's size, leaves where
+  it liked. Balls for leaves are too loose a guide for a detailed plant.
+- **The generator left a flat green sheet behind the plant.** The repaint kept it and made it a drooping leaf: a
+  repaint cleans colour, it does not judge shape.
+- **The join:** each side splat is placed by its own outline, then matched to the front's height and middle. Widths
+  2.36, 2.78, 2.78 m, middles up to 0.44 m apart. That is the whole fault now.
+- **One light:** one lamp explains 41 % of the lit dream's light; from the left, low, warm.
+
+**What this says for the alpha:** do not make a second and third geometry. The photograph was taken by a known
+camera of a splat already in place, so the repainted picture can be laid back onto the Gaussians that camera sees
+(new colour, same Gaussians). No second shape, nothing to line up.
+
+**The file.** `build/dreamer_spike/hands_on/dreamer_potted_plant.blend` (41 MB), left open in Bforartists; the same
+two scenes as the couch file, with the blockout as wires.
+
+Files: `results/dreamer_potted_plant_board.jpg`, `results/potted_plant_results.json`. Scripts:
+`comfy/plant_runner.py`, `--phase front|sides` in `comfy/scene_stages_round_trip.py`, `capture_views` in the viewport
+script. One run.

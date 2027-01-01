@@ -70,6 +70,9 @@ def main():
     ap.add_argument("--blockout-spec", default="", help="JSON file: the blockout's parts, to write the viewport manifest")
     ap.add_argument("--manifest-out", default="")
     ap.add_argument("--hands-on-file", default="")
+    ap.add_argument("--shell", default="", help="also make the set itself as one splat: these words say what to take out of the picture first")
+    ap.add_argument("--shell-gaussians", type=int, default=262144)
+    ap.add_argument("--light-words", default="", help="the lit dream's light, in words (default: evening sun through a window)")
     ap.add_argument("--whole", action="store_true", help="one thing: whatever stands out from the background, not found by word")
     ap.add_argument("--what", default=COUCH, help="what the grey model is to be painted as")
     ap.add_argument("--phase", default="all", choices=["all", "front", "sides", "repaint"],
@@ -95,7 +98,7 @@ def main():
         R["seconds"][tag] = round(time.perf_counter() - t0, 1)
         return im
 
-    def things_of(view, unlit, block_img):
+    def things_of(view, unlit, block_img, whole_as=None, gaussians=None):
         """The things of one side: found by word, each given its last unlit step and its own splat."""
         bmask = np.asarray(alpha_of(client, png(block_img)).resize((N, N))) > 127
         subject = np.asarray(alpha_of(client, png(unlit)).resize((N, N))) > 127
@@ -105,7 +108,7 @@ def main():
                "share_darker_than_three_quarters_of_its_usual_brightness": round(float((l[subject] < 0.75 * float(np.median(l[subject]))).mean()), 3), "things": {}}
         client.upload_image("dreamer_seg_in.png", png(unlit))
         masks = {}
-        for word in ([] if args.whole else words):
+        for word in ([] if (args.whole or whole_as) else words):
             try:
                 got = [m for _w, m in detect(client, [word], 0.5)]
             except Exception:
@@ -118,12 +121,15 @@ def main():
         for i, (word, m) in enumerate(masks.items()):
             over[m] = over[m] * 0.55 + np.array([(230, 60, 60), (60, 120, 230), (60, 190, 90)][i % 3], dtype=np.float32) * 0.45
         Image.fromarray(over.astype(np.uint8)).save(os.path.join(args.out, "found_%s.jpg" % view), quality=88)
-        if args.whole:
+        if whole_as:
+            masks[whole_as] = fill_holes(subject)
+        elif args.whole:
             masks[words[0]] = fill_holes(subject)
         rec["words_that_found_nothing"] = [w for w in words if w not in masks]
         items, strips = [], []
         for word, mask in masks.items():
-            name = word.replace(" ", "_") + ("" if view == "front" else "_" + view)
+            name = word.replace(" ", "_") + ("" if view in ("front", "shell") else "_" + view)
+            Image.fromarray((mask * 255).astype(np.uint8)).save(os.path.join(args.out, "mask_%s.png" % name))
             t = {"share_of_the_picture": round(float(mask.mean()), 3)}
             cut, box = cut_out(unlit, mask)
             cut = cut.resize((N, N), Image.LANCZOS)
@@ -152,7 +158,7 @@ def main():
             client.upload_image("dreamer_splat_in.png", png(final_cut))
             pat = os.path.join(args.comfy_output, "**", "*.ply")
             before = set(glob.glob(pat, recursive=True))
-            client.wait(client.submit(splat_job("scene", args.gaussians, "scene_" + name, 4)), poll=0.25, timeout=900)
+            client.wait(client.submit(splat_job("scene", gaussians or args.gaussians, "scene_" + name, 4)), poll=0.25, timeout=900)
             t["seconds_flat_repaint_and_splat"] = round(time.perf_counter() - t0, 1)
             new = sorted(set(glob.glob(pat, recursive=True)) - before, key=os.path.getmtime)
             if new:
@@ -187,8 +193,20 @@ def main():
         # the unlit dream (soft light from every side asked for from the start; no "remove shadows" edit afterwards,
         # the bust showed each such edit bleaches the colours), then the lit dream as an edit of it
         unlit = dream("unlit", [block], UNLIT % args.what, args.seed)
-        creative = dream("dream_creative", [unlit], CREATIVE, args.seed + 2)
+        lit_words = CREATIVE if not args.light_words else (
+            "Repaint this picture with new lighting and change nothing else. " + args.light_words + " Keep every shape, outline, colour patch and detail "
+            "exactly where it is and exactly the same size. Same background.")
+        creative = dream("dream_creative", [unlit], lit_words, args.seed + 2)
         items, R["unlit"]["front"], subject = things_of("front", unlit, block)
+        if args.shell:                                           # the set itself: the same picture with the things taken out, as one splat
+            empty = dream("unlit_shell", [unlit], "Remove %s from this picture and change nothing else. Where they stood, continue the floor, the rug and "
+                          "the walls behind them. Everything else stays exactly where it is, the same size, the same colours, the same soft even light. "
+                          "Same plain background." % args.shell, args.seed + 4)
+            more, R["unlit"]["shell"], _s = things_of("shell", empty, block, whole_as="room", gaussians=args.shell_gaussians)
+            for it in more:
+                it.pop("foot_on_floor", None)
+                it["is_shell"] = True
+            items = more + items                                 # the set first, the things after
     groups = {it["word"]: [{"item": it["name"], "camera": cam}] for it in items if "camera" not in it}
     for n_v, vw in enumerate(views if args.phase != "front" else []):
         vb = load(vw["blockout"])

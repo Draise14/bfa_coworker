@@ -477,3 +477,7 @@ implementation. What follows is from its public feature list (a copy of the page
 
 **Open on our side, untested:** whether the fuzzy shadows are a lamp setting (softness, shadow resolution) or a
 material setting (how transparency is handled in shadows) before any proxy is built.
+
+**For another day (maintainer, 2027-01-01): a shadow distance for self-shadowing.** A splat's own shadows could be
+held off until a set distance, so blobs do not shadow their near neighbours. In Eevee that is possible with light
+accumulation nodes; whether those work on splats is unknown, since a splat's material takes only emission or diffuse.

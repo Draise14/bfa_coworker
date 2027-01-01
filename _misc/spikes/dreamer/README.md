@@ -2213,3 +2213,53 @@ source picture and runs only the last part of its 8 steps.
 
 Scripts: `comfy/room_runner.py`, `comfy/style_weight_round_trip.py`, `--shell` in `comfy/scene_stages_round_trip.py`.
 One run; styles and weights are pictures only, nothing of them was built in 3D.
+
+### Props dreamt whole, and one style gradient on two tracks, built and lit
+
+🧩 **Overview.** Two things only, as the maintainer asked. First: a prop cut out of the room's picture is missing
+whatever stood in front of it, so each cut-out is now dreamt once more, alone and large, before it becomes a splat.
+That works outright. Second: one style (watercolour) at 0, 25, 50, 75 and 100 %, once on the gnome alone and once on
+the whole scene, starting from the finished cartoon picture and not from grey boxes, every level built in 3D and
+shown under firelight and daylight. In the pictures the gradient is clear and now even. In 3D most of it is lost on
+the way: the look survives on the set at 75 to 100 %, and hardly at all on the gnome.
+
+**1. Props dreamt whole** (`results/dreamer_full_prop_board.jpg`)
+
+| Prop | Before | After | Size against the cut-out |
+|---|---|---|---|
+| Gnome | one leg and boot hidden behind the table | both legs, both boots | 1.13 |
+| Table | top bitten where the gnome stood, no mug | round top, mug on it | 1.09 |
+| Armchair | complete already | unchanged | 1.03 |
+
+- One more dream per prop (about 4 s). It is told what the prop is in a sentence ("a little round wooden table on
+  one leg, with a mug standing on it"); the word alone ("table") would not bring the mug back.
+- The prop keeps its place in its frame, so it is placed as before (fit to its cut-out 0.82 to 0.87).
+- Not tested: a prop more than half hidden; whether the restored part is what the artist meant.
+
+**2. The gradient** (`results/dreamer_gradient_gnome_only_board.jpg`, `results/dreamer_gradient_whole_scene_board.jpg`)
+
+| Artist's weight | Steps run of 8 | Whole scene: picture changed | Gnome alone: picture changed |
+|---|---|---|---|
+| 25 % | 5 | 0.039 | 0.014 |
+| 50 % | 6 | 0.080 | 0.024 |
+| 75 % | 7 | 0.138 | 0.035 |
+| 100 % | 8 | 0.150 | 0.068 |
+
+- **The dial is evened out:** 25 % already shows, and the steps are near equal (the first poke showed nothing at 25 %).
+- **From a finished picture the low weights are useful:** 25 and 50 % are the cartoon room with washes coming in,
+  layout untouched. This is the "strong base, small change" case.
+- **The gnome alone** is pushed as his own completed cut-out, large and on white, then put back. His face holds at
+  every level (in the earlier poke, re-dreamt in his small patch, it broke).
+- **In 3D the style fades.** The gnome's five splats are hard to tell apart; the set shows paler, washier walls at
+  75 and 100 %. Two causes, both ours: the last unlit step takes broad colour variation for shading and evens it
+  out, and a watercolour wash is exactly broad colour variation; and the paper's grain and bleeding edges live in
+  the picture's background, which a splat of a thing does not carry.
+- **The set differs from level to level for another reason too:** how much wall the generator keeps is luck per run
+  (fit 0.48 at 0 to 50 %, 0.39 at 75 and 100 %, where the walls happen to be more complete).
+
+**For the alpha:** dream every cut-out whole before it is built; offer the evened dial; when a style is on, skip or
+soften the last unlit step, or the style is delit away with the shadows.
+
+Scripts: `--complete`, `--describe`, `--unlit-from` in `comfy/scene_stages_round_trip.py`; `comfy/restyle_round_trip.py`;
+`comfy/gradient_runner.py`. One run (a first start failed on a name used twice in my script). 24 splats, 33 shots.
+No hands-on file for this one.

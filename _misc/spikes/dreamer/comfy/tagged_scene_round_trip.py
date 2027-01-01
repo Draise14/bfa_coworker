@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=31)
     ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
+    ap.add_argument("--depths", default="", help="JSON: how far each tag stands from the camera; a tag may grow over what stands behind it, never over what stands in front")
+    ap.add_argument("--tag-weight", action="store_true", help="the tag-weight round: scene dream weight fixed, the tags' own weight laddered")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -78,23 +80,90 @@ def main():
         return Image.open(io.BytesIO(data)).convert("RGB").resize((N, N))
 
     PROPS = ("fireplace", "window", "chair", "table", "gnome")
+    depth = json.load(open(args.depths, encoding="utf-8")) if args.depths else {}
 
     def region(tag, grow, blur):
-        """Where a tag may be painted: its own mask grown, but never into another prop as it shows in the view.
+        """Where a tag may be painted: its own mask grown, over props standing behind it, never over props standing in front of it.
 
-        (The maintainer saw the gnome's feet painted into the table: his grown region ran over the table standing in front of him.)
+        (The maintainer saw the gnome's feet painted into the table in front of him; and then that he should still be allowed over the chair behind him.)
+        Without depths, every other prop is kept clear.
         """
         g = np.asarray(masks[tag].filter(ImageFilter.MaxFilter(grow)), dtype=np.float32)
         if tag in PROPS:
             for other in PROPS:
-                if other != tag and other in masks:
-                    g = np.minimum(g, 255.0 - np.asarray(masks[other], dtype=np.float32))
+                if other == tag or other not in masks:
+                    continue
+                if depth and tag in depth and other in depth and depth[other] > depth[tag]:
+                    continue                                     # the other stands behind: may be painted over
+                g = np.minimum(g, 255.0 - np.asarray(masks[other], dtype=np.float32))
         return Image.fromarray(g.astype(np.uint8)).filter(ImageFilter.GaussianBlur(blur))
 
     hold = "Every thing stays exactly where it is and exactly the same size; nothing is added and nothing is taken away."
     free = ("Keep the idea of the picture and roughly where things stand, but this is a free, finished painting of it: outlines may change, shapes may be "
             "redrawn with character, and small things that belong in such a place may be added.")
     GROW = {25: 5, 50: 9, 75: 21, 100: 41}
+    # What a tag's own weight means, on top of the scene's dream weight:
+    #   25  the tag names its part; the part keeps its outline
+    #   50  the outline may soften
+    #   75  the part is stylised: its outline may change, it may lean and bulge as the look wants
+    #   100 the part is redrawn with character from nothing inside a wide region
+    T_GROW = {25: 5, 50: 15, 75: 35, 100: 71}
+    T_SAY = {25: "It stays exactly where it is and exactly the same size, with exactly its outline.",
+             50: "It stays where it is and the same size; its outline may soften.",
+             75: "It stays where it stands, but it is stylised: its outline may change, and it may lean, bulge or stick out as this look wants.",
+             100: "It stays where it stands, but it is redrawn freely with character, as this look wants: its outline and proportions may change."}
+
+    def tag_pass(cur, tag, words, look, scene_w, tag_w, seed):
+        pm = region(tag, T_GROW[tag_w], 2)
+        return run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. Soft even light. %s Nothing else is added." % (words, look["style"], T_SAY[tag_w]),
+                   seed, [cur], start=cur, start_step=0 if tag_w == 100 else HOLD[scene_w], mask=pm)
+
+    def unify(cur, look):
+        """One light dream over everything: the parts were painted one by one and do not sit in one light."""
+        got = run("Repaint this picture so that it is one painting, in one soft even light, as %s. Every thing stays exactly where it is and exactly the same "
+                  "size; nothing is added and nothing is taken away." % look["style"], args.seed + 50, [cur], start=cur, start_step=HOLD[25])
+        return got if got is not None else cur
+
+    if args.tag_weight:
+        SCENE_W = 75
+        for key, look in LOOKS.items():
+            t0 = time.perf_counter()
+            im = run("Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (WHAT, look["style"], hold), args.seed, [src], start=src, start_step=HOLD[SCENE_W])
+            if im is not None:
+                im.save(os.path.join(args.out, "tw_scene_%s_000.jpg" % key), quality=90)
+            before_gnome = None
+            for tw in (25, 50, 75, 100):
+                cur = src
+                for n_t, (tag, words) in enumerate(TAGS):
+                    if tag not in masks:
+                        continue
+                    if tag == "gnome" and tw == 25:
+                        before_gnome = cur
+                    got = tag_pass(cur, tag, words, look, SCENE_W, tw, args.seed + n_t)
+                    cur = got if got is not None else cur
+                cur.save(os.path.join(args.out, "tw_scene_raw_%s_%03d.jpg" % (key, tw)), quality=90)
+                uni = unify(cur, look)
+                uni.save(os.path.join(args.out, "tw_scene_%s_%03d.jpg" % (key, tw)), quality=90)
+                d, du = np.abs(A(cur) - A(src)).mean(axis=2), np.abs(A(uni) - A(cur)).mean(axis=2)
+                R["tw_scene_%s_%03d" % (key, tw)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3),
+                                                       "the_unifying_dream_changed": round(float(du.mean()), 3)}
+            # per object: only the gnome's tag weight goes up; every other tag stays at 25
+            if before_gnome is not None and "gnome" in masks:
+                gm = np.asarray(masks["gnome"]) > 127
+                for tw in (25, 50, 75, 100):
+                    got = tag_pass(before_gnome, "gnome", TAGS[-1][1], look, SCENE_W, tw, args.seed + 7)
+                    if got is None:
+                        continue
+                    uni = unify(got, look)
+                    uni.save(os.path.join(args.out, "tw_gnome_%s_%03d.jpg" % (key, tw)), quality=90)
+                    d = np.abs(A(got) - A(before_gnome)).mean(axis=2)
+                    R["tw_gnome_%s_%03d" % (key, tw)] = {"changed_inside_the_gnome": round(float(d[gm].mean()), 3), "changed_outside_him": round(float(d[~gm].mean()), 3)}
+            R["seconds_" + key] = round(time.perf_counter() - t0, 1)
+            json.dump(R, open(os.path.join(args.out, "tag_weight_results.json"), "w"), indent=1)
+        print(json.dumps(R), flush=True)
+        print("TAG WEIGHT DONE", flush=True)
+        return
+
     for key, look in LOOKS.items():
         t0 = time.perf_counter()
         for w in (25, 50, 75, 100):

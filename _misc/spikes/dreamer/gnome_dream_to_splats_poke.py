@@ -1201,10 +1201,23 @@ def tick():
             if S["man"].get("render_blockout_to"):                 # the picture the dream is painted over: the blockout through the dream camera
                 scene.camera = cam
                 if S["man"].get("blockout_no_shadows"):            # a second picture of the blockout with no cast shadows: a dark patch is read as a thing
-                    S["sun"].data.use_shadow = False
+                    was = {}
+                    for o in scene.objects:                        # every lamp, and the renderer's own switch: the first try turned off one sun and shadows stayed
+                        if o.type == 'LIGHT':
+                            was[o.name] = o.data.use_shadow
+                            o.data.use_shadow = False
+                    ev = getattr(scene.eevee, "use_shadows", None)
+                    if ev is not None:
+                        scene.eevee.use_shadows = False
+                    bpy.context.view_layer.update()
                     scene.render.filepath = S["man"]["blockout_no_shadows"]
                     bpy.ops.render.render(write_still=True)
-                    S["sun"].data.use_shadow = True
+                    for o in scene.objects:
+                        if o.type == 'LIGHT':
+                            o.data.use_shadow = was[o.name]
+                    if ev is not None:
+                        scene.eevee.use_shadows = ev
+                    R["no_shadow_render"] = {"lamps": was, "renderer_switch_was": ev}
                 masks = list(S["man"].get("render_masks", [])) + ([S["man"]["render_mask"]] if S["man"].get("render_mask") else [])
                 for rm in masks:                                   # where one tagged thing shows in that picture: everything else holds it out
                     pre = tuple(rm.get("prefixes", [rm.get("prefix", "")]))
@@ -1222,6 +1235,10 @@ def tick():
                     scene.render.film_transparent = film
                     scene.render.image_settings.color_mode = 'RGB'
                     R.setdefault("masks_rendered", {})[os.path.basename(rm["to"])] = [o.name for o in tagged]
+                    if tagged:                                     # how far from the camera the tag stands: its nearest corner along the view
+                        cn = cam_numbers(cam)
+                        R.setdefault("mask_depths", {})[os.path.basename(rm["to"])] = round(float(min(
+                            (np.array(o.matrix_world @ Vector(c)) - cn[0]) @ cn[3] for o in tagged for c in o.bound_box)), 3)
                 S["sun"].hide_render = False
                 scene.render.filepath = S["man"]["render_blockout_to"]
                 scene.render.image_settings.file_format = 'PNG'

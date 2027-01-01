@@ -66,6 +66,20 @@ subprocess.run([EXE, "--factory-startup", "--enable-event-simulate", "--window-g
                 "--", folder, "-", "-", "6", os.path.join(L, "gnome_multicam_poke.py"), os.path.join(folder, "manifest.json")],
                env=dict(clean, BLENDER_USER_RESOURCES=os.path.join(T, "profile_531")))
 print("VIEW", os.path.exists(os.path.join(D, "view_no_shadows.png")), len(os.listdir(M)), flush=True)
+rj = os.path.join(folder, "dream_to_splats_results.json")
+depths = {}
+if os.path.exists(rj):
+    got = json.load(open(rj, encoding="utf-8"))
+    depths = {k.replace("mask_", "").replace(".png", ""): v for k, v in got.get("mask_depths", {}).items()}
+    print("NO SHADOW RENDER", got.get("no_shadow_render"), flush=True)
+json.dump(depths, open(os.path.join(D, "depths.json"), "w"))
+print("DEPTHS", depths, flush=True)
+try:
+    from PIL import Image, ImageChops, ImageStat
+    a_, b_ = Image.open(os.path.join(D, "view.png")).convert("L"), Image.open(os.path.join(D, "view_no_shadows.png")).convert("L")
+    print("THE TWO RENDERS DIFFER BY", round(ImageStat.Stat(ImageChops.difference(a_, b_)).mean[0] / 255.0, 4), flush=True)
+except Exception as ex:
+    print("compare failed", ex, flush=True)
 for _ in range(150):
     try:
         urllib.request.urlopen(URL + "/system_stats", timeout=2)
@@ -74,7 +88,7 @@ for _ in range(150):
         time.sleep(1)
 if os.path.exists(os.path.join(D, "view_no_shadows.png")):
     subprocess.run([sys.executable, "-B", os.path.join(S, "tagged_scene_round_trip.py"), "--url", URL, "--source", os.path.join(D, "view_no_shadows.png"),
-                    "--masks", M, "--out", os.path.join(D, "dreams")])
+                    "--masks", M, "--out", os.path.join(D, "dreams"), "--depths", os.path.join(D, "depths.json"), "--tag-weight"])
 subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq %d -or $_.ParentProcessId -eq %d } | "
                 "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (PID, PID)])
 print("RUNNER DONE", flush=True)

@@ -2296,3 +2296,43 @@ cut-out whole is for building it in 3D only. In view to dream, a styled thing sh
 source and nowhere else. The board is rebuilt that way (no new dreams, the same pictures put together again), with
 a close row showing the table and mug in front of him. The "picture" rows of the gnome-only gradient board above
 have the same fault and were not rebuilt; its 3D rows are not affected.
+
+### Dream weight from a half-finished scene: grey boxes and finished props, three looks, room to move at full weight
+
+🧪 **Overview.** The maintainer asked for the weight test on a more built source: a scene half blocked out in grey
+boxes (room, fireplace, window, rug) and half finished, with three textured CC0 props from Poly Haven (an armchair, a
+round table, a garden gnome). Dream weight at 0, 25, 50, 75 and 100 % on the whole view and on the gnome alone, in
+claymation, watercolour and gouache/oil. New here: 100 % is a *directed* dream with room to move (outlines may
+change, things may be added), and the gnome's mask comes from the 3D scene, not from a segmenter. On the whole view
+the ladder now reads as asked: low weights keep the 3D, middle weights paint it, full weight re-imagines it. On the
+gnome alone the mask is exact, but his style only really turns at 100 %.
+
+**Whole view** (change from the source: inside the gnome / everywhere else)
+
+| Weight | Claymation | Watercolour | Gouache / oil | What is seen |
+|---|---|---|---|---|
+| 25 % | 0.038 / 0.029 | 0.043 / 0.025 | 0.042 / 0.028 | the 3D view, tinted; a window appears |
+| 50 % | 0.048 / 0.081 | 0.091 / 0.057 | 0.054 / 0.076 | floor, stones, window painted; props held |
+| 75 % | 0.098 / 0.204 | 0.135 / 0.178 | 0.106 / 0.199 | a full painting on the view's layout |
+| 100 % | 0.224 / 0.246 | 0.251 / 0.262 | 0.225 / 0.239 | re-imagined: walls reshaped, gnome redrawn and moved, lamps and shelves added |
+
+- **Finished props are respected, grey boxes are guessed.** Up to 75 % the chair, table and gnome stay themselves.
+  The grey boxes are read loosely: at 50 and 75 % a fireplace is painted where the chair's shadow fell, while the
+  real fireplace box stays a grey box. A grey box needs its tag in words ("this box is the fireplace").
+- **Room to move at 100 %** comes from three things together: starting from nothing, showing the view only blurred,
+  and saying that outlines may change and fitting things may be added. It is one setting; how much room is not yet a dial.
+
+**The gnome alone**
+
+- **Mask from the scene** (everything else held out in a second render): outside him the picture changes 0.000 to 0.001.
+- **Dreamt large:** the patch around him (416 pixels) is blown up to 1024, dreamt inside the mask, put back.
+- **A finished, textured thing resists low weights:** 25 to 75 % change him 0.02 to 0.09, and the look hardly
+  shows. At 100 % claymation redraws him with character (new pose, inside his mask and a margin); watercolour and
+  gouache change him less.
+
+**Props:** `ArmChair_01`, `round_wooden_table_01`, `garden_gnome` from Poly Haven (CC0), glTF at 1k, fetched once to
+`Z:\AI\StreamDiffusion_spike\polyhaven_cc0` on the maintainer's PC (about 6 MB). Not in the repository.
+
+File: `results/dreamer_half_scene_weight_board.jpg`. Scripts: `comfy/half_scene_weight_round_trip.py`,
+`comfy/half_scene_runner.py`; `gltf` parts and `render_mask` in the viewport script. Two runs (the first had the
+gnome facing the wall); 24 dreams each. Pictures only.

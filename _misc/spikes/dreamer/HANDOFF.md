@@ -42,6 +42,9 @@ then `alpha_notes_surroundings_from_a_dream.md` (the numbered rules), then the R
 
 - **Dream weight** = start from the source picture and run only the last part of the steps. Artist's 25 / 50 / 75 /
   100 % = 5 / 6 / 7 / 8 of 8 steps: near-even steps. From a finished render the low weights are the useful ones.
+- **Full weight is a directed dream with room to move**: from nothing, the view shown blurred, outlines may change, things may be added.
+  25 to 75 % hold the view. Finished props hold at low weight; grey boxes are guessed and need a tag in words.
+- **A thing's mask comes from the 3D scene** (a second render with everything else held out).
 - **Per object / per set** = the same inside a mask / its inverse. The mask holds (change outside it 0.003 to 0.006).
 - **A small thing is dreamt large and alone, then put back.** In its own small patch it breaks.
   Put back through the source's own mask: what was hidden stays hidden. The cut-out dreamt whole is for 3D only.

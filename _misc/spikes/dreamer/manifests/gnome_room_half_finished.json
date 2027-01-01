@@ -129,11 +129,11 @@
    "kind": "gltf",
    "asset": "round_wooden_table_01",
    "at": [
-    0.9,
-    -0.7,
+    1.05,
+    -0.95,
     0.06
    ],
-   "height": 0.6,
+   "height": 0.5,
    "rot_z": 0
   },
   {
@@ -141,12 +141,12 @@
    "kind": "gltf",
    "asset": "garden_gnome",
    "at": [
-    0.15,
-    0.35,
+    0.1,
+    0.2,
     0.09
    ],
    "height": 1.2,
-   "rot_z": 180
+   "rot_z": 0
   }
  ]
 }

@@ -13,12 +13,16 @@ import time
 import urllib.request
 
 T, PID, D, PROPS = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+SCENE = sys.argv[5] if len(sys.argv) > 5 else "gnome_room_half_finished.json"
 L, S = os.path.join(T, "live"), os.path.join(T, "comfy_scripts")
 EXE = r"C:\3D_Stuff\Bforartists 5.3.1\bforartists.exe"
 URL = "http://127.0.0.1:8199"
-THING = "a cheerful garden gnome with a pointed hat and a long white beard"
+THING = "a cheerful garden gnome with a tall red pointed hat, a long white beard, a green coat and brown boots"
 WHAT = ("the inside of a cute, cozy hobbit-hole room shown as an open corner diorama: warm plastered walls, a wooden plank floor with a round woven rug, "
         "a stone fireplace with a wooden mantel, a small window, an armchair, a little round wooden table, and standing on the rug " + THING)
+TAGS = ("In the grey model: the two tall flat planes are the walls and are only walls; the box against the right-hand wall with a ledge on top is the "
+        "fireplace, and it is the only fireplace; the small flat square on the wall is the window; the flat disc on the floor is the rug; dark patches "
+        "on walls and floor are only shadows, not things.")
 os.makedirs(D, exist_ok=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("BLENDER_", "OCIO", "PYTHON", "BFA"))}
 
@@ -44,7 +48,7 @@ def prop(asset):
     return main
 
 
-spec = json.load(open(os.path.join(L, "gnome_room_half_finished.json"), encoding="utf-8"))
+spec = json.load(open(os.path.join(L, SCENE), encoding="utf-8"))
 for p in spec["parts"]:
     if p["kind"] == "gltf":
         p["path"] = prop(p["asset"])
@@ -65,7 +69,7 @@ for _ in range(150):
         time.sleep(1)
 if os.path.exists(os.path.join(D, "view.png")) and os.path.exists(os.path.join(D, "gnome_mask.png")):
     subprocess.run([sys.executable, "-B", os.path.join(S, "half_scene_weight_round_trip.py"), "--url", URL, "--source", os.path.join(D, "view.png"),
-                    "--mask", os.path.join(D, "gnome_mask.png"), "--out", os.path.join(D, "dreams"), "--what", WHAT, "--thing", THING])
+                    "--mask", os.path.join(D, "gnome_mask.png"), "--out", os.path.join(D, "dreams"), "--what", WHAT, "--thing", THING, "--tags", TAGS])
 subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq %d -or $_.ParentProcessId -eq %d } | "
                 "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (PID, PID)])
 print("RUNNER DONE", flush=True)

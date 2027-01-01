@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comfy_client import ComfyClient                              # noqa: E402
 from reference_transfer_round_trip import LOOKS                  # noqa: E402
 from round_trip_real import timed_job                             # noqa: E402
+from segment_and_splat_round_trip import detect, fill_holes   # noqa: E402
 from style_weight_round_trip import N, job                       # noqa: E402
 
 HOLD = {25: 3, 50: 2, 75: 1}
@@ -39,6 +40,8 @@ def main():
     ap.add_argument("--what", required=True)
     ap.add_argument("--thing", required=True)
     ap.add_argument("--seed", type=int, default=31)
+    ap.add_argument("--tags", default="", help="what the grey boxes are, in words; the whole-view track is then run twice, without and with them")
+    ap.add_argument("--word", default="gnome", help="the word the segmenter finds the dreamt thing by, to read its new outline")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=900.0)
@@ -76,40 +79,71 @@ def main():
     hold = "Every thing stays exactly where it is and exactly the same size; nothing is added and nothing is taken away."
     free = ("Keep the idea of the picture and roughly where things stand, but this is a free, finished painting of it: outlines may change, shapes may be "
             "redrawn with character, and small things that belong in such a place may be added.")
+    # the thing's outline is let go step by step: how far past its mask the dream may paint, and what it is told
+    GROW = {25: 9, 50: 31, 75: 61, 100: 81}
+    SAY = {25: "It stays exactly where it is and exactly the same size.",
+           50: "It stays where it is and the same size; its outline may soften and small parts may be reshaped.",
+           75: "It stays where it stands, but it is redrawn with character: its outline may change, parts may lean, bulge or stick out as this look wants.",
+           100: "Its outline may change freely and it may be redrawn with character, as this look wants."}
+    pm0 = np.asarray(patch_mask) > 127
     for key, look in LOOKS.items():
         t0 = time.perf_counter()
         for w in (25, 50, 75, 100):
-            # whole view
+            # whole view, without and with the grey boxes named
+            for tagged in ((False, True) if args.tags else (False,)):
+                what = args.what + ((" " + args.tags) if tagged else "")
+                if w < 100:
+                    im = run("", "Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (what, look["style"], hold),
+                             args.seed, [src], start=src, start_step=HOLD[w])
+                else:
+                    im = run("", "The picture is a rough, blurred view of a 3D scene. Paint %s, as %s. Soft even light. %s" % (what, look["style"], free),
+                             args.seed, [src.filter(ImageFilter.GaussianBlur(8))])
+                if im is not None:
+                    tag = "%s_%s_%03d" % ("tagged" if tagged else "scene", key, w)
+                    im.save(os.path.join(args.out, tag + ".jpg"), quality=90)
+                    d = np.abs(A(im) - A(src)).mean(axis=2)
+                    R[tag] = {"changed_inside_the_thing": round(float(d[m].mean()), 3), "changed_outside_it": round(float(d[~m].mean()), 3)}
+            # the tagged thing only, dreamt large in its patch; the region it may paint in grows with the weight
+            pm = patch_mask.filter(ImageFilter.MaxFilter(GROW[w])).filter(ImageFilter.GaussianBlur(3))
+            words = "%s %s in this picture, painted as %s. %s" % ("Repaint" if w < 100 else "Paint", args.thing, look["style"], SAY[w])
             if w < 100:
-                im = run("", "Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (args.what, look["style"], hold),
-                         args.seed, [src], start=src, start_step=HOLD[w])
+                g = run("", words, args.seed + 1, [patch], start=patch, start_step=HOLD[w], mask=pm)
             else:
-                im = run("", "The picture is a rough, blurred view of a 3D scene. Paint %s, as %s. Soft even light. %s" % (args.what, look["style"], free),
-                         args.seed, [src.filter(ImageFilter.GaussianBlur(8))])
-            if im is not None:
-                im.save(os.path.join(args.out, "scene_%s_%03d.jpg" % (key, w)), quality=90)
-                d = np.abs(A(im) - A(src)).mean(axis=2)
-                R["scene_%s_%03d" % (key, w)] = {"changed_inside_the_thing": round(float(d[m].mean()), 3), "changed_outside_it": round(float(d[~m].mean()), 3)}
-            # the tagged thing only, dreamt large in its patch
-            grow = 9 if w < 100 else 41                            # at full weight the outline may move a little past the mask
-            pm = patch_mask.filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(3))
-            if w < 100:
-                g = run("", "Repaint %s in this picture, painted as %s. It stays exactly where it is and exactly the same size." % (args.thing, look["style"]),
-                        args.seed + 1, [patch], start=patch, start_step=HOLD[w], mask=pm)
-            else:
-                g = run("", "Paint %s where the rough one stands in this picture, as %s. Its outline may change and it may be redrawn with character." % (args.thing, look["style"]),
-                        args.seed + 1, [patch.filter(ImageFilter.GaussianBlur(5))], start=patch, start_step=0, mask=pm)
-            if g is not None:
-                layer = Image.new("RGB", (N, N))
-                layer.paste(g.resize((side, side), Image.LANCZOS), box[:2])
-                show = Image.new("L", (N, N), 0)
-                show.paste(pm.resize((side, side), Image.LANCZOS), box[:2])
-                out = src.copy()
-                out.paste(layer, (0, 0), show)
-                out.save(os.path.join(args.out, "thing_%s_%03d.jpg" % (key, w)), quality=90)
-                g.save(os.path.join(args.out, "patch_%s_%03d.jpg" % (key, w)), quality=90)
-                d = np.abs(A(out) - A(src)).mean(axis=2)
-                R["thing_%s_%03d" % (key, w)] = {"changed_inside_the_thing": round(float(d[m].mean()), 3), "changed_outside_it": round(float(d[~m].mean()), 3)}
+                g = run("", words, args.seed + 1, [patch.filter(ImageFilter.GaussianBlur(5))], start=patch, start_step=0, mask=pm)
+            if g is None:
+                continue
+            g.save(os.path.join(args.out, "patch_%s_%03d.jpg" % (key, w)), quality=90)
+            # the outline the dream gave it: found again in the dreamt patch, and used to put it back (with the old outline, so nothing of the source thing is left showing)
+            rec = {}
+            try:
+                client.upload_image("dreamer_seg_in.png", png(g))
+                got = [mm for _w, mm in detect(client, [args.word], 0.5)]
+            except Exception:
+                got = []
+            show_patch = pm
+            if got:
+                new = fill_holes(max(got, key=lambda mm: int(mm.sum())))
+                new = np.asarray(Image.fromarray((new * 255).astype(np.uint8)).resize((N, N))) > 127
+                rec["new_outline_overlap_with_the_source_mask"] = round(float((new & pm0).sum()) / max(float((new | pm0).sum()), 1.0), 3)
+                rec["new_outline_size_over_the_source_mask"] = round(float(new.sum()) / max(float(pm0.sum()), 1.0), 2)
+                allowed = np.asarray(patch_mask.filter(ImageFilter.MaxFilter(GROW[w]))) > 127
+                both = (new & allowed) | pm0
+                show_patch = Image.fromarray((both * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(2))
+                edge = lambda b: np.asarray(Image.fromarray((b * 255).astype(np.uint8)).filter(ImageFilter.FIND_EDGES).filter(ImageFilter.MaxFilter(5))) > 60
+                o = np.asarray(g).copy()
+                o[edge(pm0)] = (40, 110, 255)                    # blue: where the source thing was
+                o[edge(new)] = (255, 40, 40)                     # red: the outline the dream gave it
+                Image.fromarray(o).save(os.path.join(args.out, "outline_%s_%03d.jpg" % (key, w)), quality=90)
+            layer = Image.new("RGB", (N, N))
+            layer.paste(g.resize((side, side), Image.LANCZOS), box[:2])
+            show = Image.new("L", (N, N), 0)
+            show.paste(show_patch.resize((side, side), Image.LANCZOS), box[:2])
+            out = src.copy()
+            out.paste(layer, (0, 0), show)
+            out.save(os.path.join(args.out, "thing_%s_%03d.jpg" % (key, w)), quality=90)
+            d = np.abs(A(out) - A(src)).mean(axis=2)
+            rec.update(changed_inside_the_thing=round(float(d[m].mean()), 3), changed_outside_it=round(float(d[~m].mean()), 3))
+            R["thing_%s_%03d" % (key, w)] = rec
         R["seconds_" + key] = round(time.perf_counter() - t0, 1)
     patch.save(os.path.join(args.out, "patch_source.jpg"), quality=90)
     json.dump(R, open(os.path.join(args.out, "half_scene_weight_results.json"), "w"), indent=1)

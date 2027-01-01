@@ -1,0 +1,54 @@
+{
+ "seconds": {
+  "unlit": 6.1,
+  "dream_creative": 3.2,
+  "unlit_back_right": 5.8,
+  "unlit_back_left": 2.9
+ },
+ "things": {},
+ "unlit": {
+  "front": {
+   "dream_and_blockout_outlines_overlap": 0.9,
+   "dream_size_over_blockout_size": 1.03,
+   "share_darker_than_three_quarters_of_its_usual_brightness": 0.389,
+   "things": {
+    "gnome": {
+     "share_of_the_picture": 0.135,
+     "share_darker_than_three_quarters_before_the_last_step": 0.387,
+     "share_darker_than_three_quarters_after": 0.383,
+     "seconds_flat_repaint_and_splat": 21.5
+    }
+   },
+   "words_that_found_nothing": []
+  }
+ },
+ "creative_dream": {
+  "outline_kept": 0.985,
+  "lamp": {
+   "share_of_light_explained_by_one_lamp": 0.476,
+   "towards_light_in_scene_axes": [
+    -0.485,
+    -0.855,
+    0.185
+   ],
+   "height_above_horizon_degrees": 10.6,
+   "seen_from_the_camera": "from the left, front-lit",
+   "colour_of_the_lamp": [
+    1.0,
+    0.574,
+    0.328
+   ],
+   "colour_of_the_shade": [
+    0.373,
+    0.558,
+    1.0
+   ],
+   "shade_over_lit_side": 0.12,
+   "background_colour_of_the_dream": [
+    0.184,
+    0.255,
+    0.333
+   ]
+  }
+ }
+}

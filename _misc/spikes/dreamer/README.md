@@ -2096,3 +2096,33 @@ shape stays a wrong shape.
 
 File: `results/dreamer_potted_plant_recoloured_board.jpg`. `recolour()` in the viewport script. One run, not tested
 beyond it. The hands-on file's second scene is now "2 Back recoloured from repainted photographs - one sun".
+
+### A miniature gnome on a mossy rock, with everything learned, under three new lightings
+
+🍄 **Overview.** The gnome again, as a painted tabletop miniature, through the route the last pokes arrived at: an
+unlit dream asked for soft light from the start, one splat, its back recoloured from repainted photographs of
+itself, then real lamps. It is the cleanest result of the spike so far: the splat holds up from the front, the side
+and behind, and takes three very different lightings with its own shadows.
+
+- **Unlit dream:** follows the blockout (outlines overlap 0.90, size 1.03). No key light, soft shading kept in
+  creases. One dream, no "remove shadows" edits.
+- **One splat, back recoloured:** of 131,072 Gaussians, 46,388 seen from the front are untouched, 55,358 on the
+  back took repainted colour, 267 were dropped where the repaint said "nothing here", 28,924 seen by no camera stay
+  as guessed.
+- **Three lightings:** moonlight (a cool sun from behind left with a weak fill), campfire (one warm lamp low in
+  front), spotlight (one white lamp straight above).
+
+**What is not right**
+
+- The repaint adds things: scratches on the hat, and from behind left a beard that shows round the side. A repaint
+  of a side is a new small dream of that side.
+- Campfire and spotlight are too strong near the lamp (burnt-out moss and floor). That is my lamp power, not the splat.
+- The usual measure of leftover shadow (share darker than three quarters of the usual brightness) is useless on a
+  thing of many colours: it reads 39 % before and after, because blue coat and dark rock are simply darker paint.
+  A measure per colour patch is needed.
+
+**The file.** `build/dreamer_spike/hands_on/dreamer_miniature_gnome.blend`, left open in Bforartists: "1 Unlit
+splat - no lights", "2 Moonlight", "3 Campfire", "4 Spotlight", each with the blockout as wires.
+
+Files: `results/dreamer_miniature_gnome_board.jpg`, `results/miniature_gnome_results.json`. Script:
+`comfy/gnome_runner.py`. One run.

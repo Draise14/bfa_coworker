@@ -48,6 +48,9 @@ REPAINT = ("The picture is a rough 3D capture of %s, seen from behind. On this s
            "clean and finished, as the same thing seen from this side: keep every shape, outline and part exactly where it is and exactly the "
            "same size; give every part its proper colour and material. " + SOFT + " Plain flat pale grey background and floor, nothing else in "
            "the picture.")
+COMPLETE = ("This is %s, cut out of a larger picture. Parts of it are missing or cut away where other things stood in front of it. Paint it whole and "
+            "complete, as it looks standing alone: restore every missing part. What is there stays exactly as it is, in the same place and at the "
+            "same size, with the same colours, the same style and the same soft even light. Plain white background, nothing else in the picture.")
 CREATIVE = ("Repaint this picture with new lighting and change nothing else. It is evening: a low, warm sun shines in from the left through a "
             "window; the right sides are in cool blue shade; long shadows fall to the right on the floor. Keep every shape, outline, colour patch "
             "and detail exactly where it is and exactly the same size. Same background.")
@@ -73,6 +76,9 @@ def main():
     ap.add_argument("--shell", default="", help="also make the set itself as one splat: these words say what to take out of the picture first")
     ap.add_argument("--shell-gaussians", type=int, default=262144)
     ap.add_argument("--light-words", default="", help="the lit dream's light, in words (default: evening sun through a window)")
+    ap.add_argument("--complete", action="store_true", help="dream each cut-out once more, alone, so what stood hidden behind other things is restored")
+    ap.add_argument("--describe", default="", help='JSON: what each word is, for that dream, e.g. {"table": "a little round wooden table with a mug on it"}')
+    ap.add_argument("--unlit-from", default="", help="use this picture as the unlit dream (no new dream, no lit dream, no light read)")
     ap.add_argument("--whole", action="store_true", help="one thing: whatever stands out from the background, not found by word")
     ap.add_argument("--what", default=COUCH, help="what the grey model is to be painted as")
     ap.add_argument("--phase", default="all", choices=["all", "front", "sides", "repaint"],
@@ -86,6 +92,7 @@ def main():
     load = lambda path: Image.open(path).convert("RGB").resize((N, N), Image.LANCZOS)
     block = load(args.blockout)
     words = [w.strip() for w in args.things.split(",") if w.strip()]
+    describe = json.loads(args.describe) if args.describe else {}
     cam = [float(x) for x in args.camera.split(",")]
     tgt = [float(x) for x in args.target.split(",")]
 
@@ -135,6 +142,16 @@ def main():
             cut = cut.resize((N, N), Image.LANCZOS)
             white = Image.new("RGB", (N, N), (255, 255, 255))
             white.paste(cut, (0, 0), cut)
+            before = white
+            if args.complete and not whole_as:                   # what other things hid is not in the cut-out: dream it whole, alone and large
+                whole_pic = dream("complete_" + name, [white], COMPLETE % describe.get(word, "a " + word), args.seed + 6)
+                ca = alpha_of(client, png(whole_pic)).resize((N, N))
+                grew = float((np.asarray(ca) > 127).sum()) / max(float((np.asarray(cut.split()[-1]) > 127).sum()), 1.0)
+                t["completed_size_over_cut_out_size"] = round(grew, 2)
+                cut = whole_pic.convert("RGBA")
+                cut.putalpha(ca)
+                white = Image.new("RGB", (N, N), (255, 255, 255))
+                white.paste(cut, (0, 0), cut)
             t0 = time.perf_counter()
             flat_data, _t = timed_job(client, klein("flux-2-klein-4b-fp8.safetensors", 4, args.seed + 9, ["dreamer_scene_flat.png"], N, N, DELIGHT % ("a " + word)), {"dreamer_scene_flat.png": png(white)})
             flat_rgb = Image.open(io.BytesIO(flat_data)).convert("RGB").resize((N, N))
@@ -173,7 +190,7 @@ def main():
                         pass
             rec["things"][name] = t
             strip = Image.new("RGB", (384 * 3 + 8, 384), (255, 255, 255))
-            for i, im in enumerate((white, flat_rgb, final_img)):
+            for i, im in enumerate((before, white, final_img) if args.complete else (white, flat_rgb, final_img)):
                 strip.paste(im.resize((384, 384), Image.LANCZOS), (i * 388, 0))
             strips.append(strip)
         if strips:
@@ -192,11 +209,15 @@ def main():
     else:
         # the unlit dream (soft light from every side asked for from the start; no "remove shadows" edit afterwards,
         # the bust showed each such edit bleaches the colours), then the lit dream as an edit of it
-        unlit = dream("unlit", [block], UNLIT % args.what, args.seed)
+        if args.unlit_from:
+            unlit = load(args.unlit_from)
+            unlit.save(os.path.join(args.out, "unlit.png"))
+        else:
+            unlit = dream("unlit", [block], UNLIT % args.what, args.seed)
         lit_words = CREATIVE if not args.light_words else (
             "Repaint this picture with new lighting and change nothing else. " + args.light_words + " Keep every shape, outline, colour patch and detail "
             "exactly where it is and exactly the same size. Same background.")
-        creative = dream("dream_creative", [unlit], lit_words, args.seed + 2)
+        creative = None if args.unlit_from else dream("dream_creative", [unlit], lit_words, args.seed + 2)
         items, R["unlit"]["front"], subject = things_of("front", unlit, block)
         if args.shell:                                           # the set itself: the same picture with the things taken out, as one splat
             empty = dream("unlit_shell", [unlit], "Remove %s from this picture and change nothing else. Where they stood, continue the floor, the rug and "
@@ -224,7 +245,8 @@ def main():
                 groups[it["word"]].append({"item": it["name"], "camera": vw["location"]})
         items += more
 
-    if args.phase not in ("sides", "repaint"):
+    light = None
+    if args.phase not in ("sides", "repaint") and not args.unlit_from:
         # the light, read from the pair
         S = 512
         nrm = np.asarray(normals_of(client, png(unlit), 39.6).resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2)), dtype=np.float64) / 127.5 - 1.0

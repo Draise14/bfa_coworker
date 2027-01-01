@@ -1200,9 +1200,15 @@ def tick():
             cam = S["cams"][0]
             if S["man"].get("render_blockout_to"):                 # the picture the dream is painted over: the blockout through the dream camera
                 scene.camera = cam
-                if S["man"].get("render_mask"):                    # where one tagged thing shows in that picture: everything else holds it out
-                    rm = S["man"]["render_mask"]
-                    tagged = [o for o in scene.objects if o.name.startswith(rm["prefix"])]
+                if S["man"].get("blockout_no_shadows"):            # a second picture of the blockout with no cast shadows: a dark patch is read as a thing
+                    S["sun"].data.use_shadow = False
+                    scene.render.filepath = S["man"]["blockout_no_shadows"]
+                    bpy.ops.render.render(write_still=True)
+                    S["sun"].data.use_shadow = True
+                masks = list(S["man"].get("render_masks", [])) + ([S["man"]["render_mask"]] if S["man"].get("render_mask") else [])
+                for rm in masks:                                   # where one tagged thing shows in that picture: everything else holds it out
+                    pre = tuple(rm.get("prefixes", [rm.get("prefix", "")]))
+                    tagged = [o for o in scene.objects if o.name.startswith(pre)]
                     others = [o for o in scene.objects if o.type in ('MESH', 'POINTCLOUD') and o not in tagged]
                     for o in others:
                         o.is_holdout = True
@@ -1214,7 +1220,8 @@ def tick():
                     for o in others:
                         o.is_holdout = False
                     scene.render.film_transparent = film
-                    R["mask_rendered"] = {"tagged": [o.name for o in tagged], "written": os.path.exists(rm["to"])}
+                    scene.render.image_settings.color_mode = 'RGB'
+                    R.setdefault("masks_rendered", {})[os.path.basename(rm["to"])] = [o.name for o in tagged]
                 S["sun"].hide_render = False
                 scene.render.filepath = S["man"]["render_blockout_to"]
                 scene.render.image_settings.file_format = 'PNG'

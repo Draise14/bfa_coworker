@@ -1,0 +1,135 @@
+"""Dreamer spike: tags that act inside their own masks, from a source with no cast shadows.  Throwaway (not shipped).
+
+Three tracks per look, at 25, 50, 75, 100 %:
+  whole  : the whole view in one dream, as before, but from the shadowless source (does that alone stop things being invented?)
+  tagged : one dream per tag, each held to that tag's mask from the 3D scene, each with that tag's own words, one after the other
+  thing  : the gnome alone.  75 % now starts from nothing inside his region with the sharp view as guide; 100 % sees the view blurred
+
+    python tagged_scene_round_trip.py --url ... --source view_no_shadows.png --masks <dir with mask_<tag>.png> --out <dir>
+"""
+
+import argparse
+import io
+import json
+import os
+import sys
+import time
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from comfy_client import ComfyClient                              # noqa: E402
+from reference_transfer_round_trip import LOOKS                  # noqa: E402
+from round_trip_real import timed_job                             # noqa: E402
+from style_weight_round_trip import N, job                       # noqa: E402
+
+HOLD = {25: 3, 50: 2, 75: 1, 100: 0}
+TAGS = [("walls", "warm plastered cottage walls with a few curved wooden beams; only walls, nothing stands against them and nothing is built into them"),
+        ("floor", "a wooden plank floor"),
+        ("rug", "a round woven rug lying flat on the floor"),
+        ("fireplace", "a stone fireplace with a wooden mantel and a stone chimney breast above it"),
+        ("window", "a small cottage window set into the wall"),
+        ("chair", "a plump, cozy armchair"),
+        ("table", "a little round wooden table"),
+        ("gnome", "a cheerful garden gnome with a tall red pointed hat, a long white beard, a green coat and brown boots")]
+WHAT = ("the inside of a cute, cozy hobbit-hole room shown as an open corner diorama: warm plastered walls, a wooden plank floor with a round woven rug, "
+        "a stone fireplace with a wooden mantel, a small window, an armchair, a little round wooden table, and standing on the rug " + TAGS[-1][1])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8188")
+    ap.add_argument("--source", required=True)
+    ap.add_argument("--masks", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--seed", type=int, default=31)
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    client = ComfyClient(args.url, timeout=900.0)
+    png = lambda im: (lambda b: (im.save(b, format="PNG"), b.getvalue())[1])(io.BytesIO())
+    src = Image.open(args.source).convert("RGB").resize((N, N), Image.LANCZOS)
+    src.save(os.path.join(args.out, "source.jpg"), quality=90)
+    masks = {}
+    for tag, _w in TAGS:
+        f = os.path.join(args.masks, "mask_%s.png" % tag)
+        if os.path.exists(f):
+            masks[tag] = Image.open(f).convert("RGBA").split()[-1].resize((N, N), Image.LANCZOS)
+    R = {"errors": [], "tags_with_a_mask": {t: round(float((np.asarray(m) > 127).mean()), 3) for t, m in masks.items()}}
+    A = lambda im: np.asarray(im, dtype=np.float32) / 255.0
+    tagged_any = np.zeros((N, N), dtype=bool)
+    for m in masks.values():
+        tagged_any |= np.asarray(m) > 127
+
+    def run(prompt, seed, refs, start=None, start_step=0, mask=None):
+        ups = {"dreamer_tg_ref_%d.png" % i: png(r) for i, r in enumerate(refs)}
+        names = list(ups)
+        if start is not None:
+            ups["dreamer_tg_start.png"] = png(start)
+        if mask is not None:
+            ups["dreamer_tg_mask.png"] = png(mask.convert("RGB"))
+        try:
+            data, _t = timed_job(client, job(prompt, seed, names, "dreamer_tg_start.png" if start is not None else None, start_step,
+                                             "dreamer_tg_mask.png" if mask is not None else None), ups)
+        except Exception as ex:
+            R["errors"].append(str(ex)[-300:])
+            return None
+        return Image.open(io.BytesIO(data)).convert("RGB").resize((N, N))
+
+    hold = "Every thing stays exactly where it is and exactly the same size; nothing is added and nothing is taken away."
+    free = ("Keep the idea of the picture and roughly where things stand, but this is a free, finished painting of it: outlines may change, shapes may be "
+            "redrawn with character, and small things that belong in such a place may be added.")
+    GROW = {25: 5, 50: 9, 75: 21, 100: 41}
+    for key, look in LOOKS.items():
+        t0 = time.perf_counter()
+        for w in (25, 50, 75, 100):
+            # whole: one dream of the whole view
+            if w < 100:
+                im = run("Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (WHAT, look["style"], hold), args.seed, [src], start=src, start_step=HOLD[w])
+            else:
+                im = run("The picture is a rough, blurred view of a 3D scene. Paint %s, as %s. Soft even light. %s" % (WHAT, look["style"], free), args.seed,
+                         [src.filter(ImageFilter.GaussianBlur(8))])
+            if im is not None:
+                im.save(os.path.join(args.out, "whole_%s_%03d.jpg" % (key, w)), quality=90)
+            # tagged: one dream per tag, inside its own mask, with its own words
+            cur = src
+            for n_t, (tag, words) in enumerate(TAGS):
+                if tag not in masks:
+                    continue
+                pm = masks[tag].filter(ImageFilter.MaxFilter(GROW[w])).filter(ImageFilter.GaussianBlur(2))
+                say = ("It stays exactly where it is and exactly the same size." if w < 75 else
+                       "It stays where it is; its outline may change a little, as this look wants." if w < 100 else
+                       "It stays where it stands; its outline may change and it may be redrawn with character, as this look wants.")
+                got = run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. Soft even light. %s Nothing else is added." % (words, look["style"], say),
+                          args.seed + n_t, [cur], start=cur, start_step=HOLD[w], mask=pm)
+                if got is not None:
+                    cur = got
+            cur.save(os.path.join(args.out, "tagged_%s_%03d.jpg" % (key, w)), quality=90)
+            d = np.abs(A(cur) - A(src)).mean(axis=2)
+            R["tagged_%s_%03d" % (key, w)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3)}
+            if im is not None:
+                d = np.abs(A(im) - A(src)).mean(axis=2)
+                R["whole_%s_%03d" % (key, w)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3)}
+            # thing: the gnome alone; from 75 % he starts from nothing inside his region
+            if "gnome" in masks:
+                grow = {25: 9, 50: 31, 75: 61, 100: 81}[w]
+                pm = masks["gnome"].filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(3))
+                say = {25: "He stays exactly where he is and exactly the same size.", 50: "He stays where he is and the same size; his outline may soften.",
+                       75: "He stays where he stands, but he is redrawn with character: his outline may change, parts may lean, bulge or stick out as this look wants.",
+                       100: "His outline may change freely and he may be redrawn with character, as this look wants."}[w]
+                ref = src if w < 100 else src.filter(ImageFilter.GaussianBlur(5))
+                g = run("Paint %s in this picture, painted as %s. %s" % (TAGS[-1][1], look["style"], say), args.seed + 1, [ref], start=src,
+                        start_step=HOLD[w] if w < 75 else 0, mask=pm)
+                if g is not None:
+                    g.save(os.path.join(args.out, "thing_%s_%03d.jpg" % (key, w)), quality=90)
+                    gm = np.asarray(masks["gnome"]) > 127
+                    d = np.abs(A(g) - A(src)).mean(axis=2)
+                    R["thing_%s_%03d" % (key, w)] = {"changed_inside_the_thing": round(float(d[gm].mean()), 3), "changed_outside_it": round(float(d[~gm].mean()), 3)}
+        R["seconds_" + key] = round(time.perf_counter() - t0, 1)
+        json.dump(R, open(os.path.join(args.out, "tagged_scene_results.json"), "w"), indent=1)
+    print(json.dumps(R), flush=True)
+    print("TAGGED DONE", flush=True)
+
+
+if __name__ == "__main__":
+    main()

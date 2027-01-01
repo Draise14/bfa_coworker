@@ -44,6 +44,7 @@ then `alpha_notes_surroundings_from_a_dream.md` (the numbered rules), then the R
   100 % = 5 / 6 / 7 / 8 of 8 steps: near-even steps. From a finished render the low weights are the useful ones.
 - **Per object / per set** = the same inside a mask / its inverse. The mask holds (change outside it 0.003 to 0.006).
 - **A small thing is dreamt large and alone, then put back.** In its own small patch it breaks.
+  Put back through the source's own mask: what was hidden stays hidden. The cut-out dreamt whole is for 3D only.
 - **Styles** (claymation, cartoon, watercolour) hold the layout, in step and out of step.
 - **A reference picture** (world reference, character sheet) as a second picture: palette and some manner arrive on the
   tagged part, light does not; a character's strongest own colours resist the sheet.

@@ -2289,3 +2289,10 @@ arrives only in part: the coat and boots change, the hat stays red in all three.
 - The model writes nonsense lettering on sheets; harmless here.
 
 File: `results/dreamer_reference_transfer_board.jpg`. Script: `comfy/reference_transfer_round_trip.py`. One run, 12 dreams.
+
+**Correction (maintainer, same day): in a picture the mask decides.** The first board put the gnome's whole,
+completed cut-out back into the picture, so he stood in front of the table that should hide his leg. Dreaming a
+cut-out whole is for building it in 3D only. In view to dream, a styled thing shows exactly where it showed in the
+source and nowhere else. The board is rebuilt that way (no new dreams, the same pictures put together again), with
+a close row showing the table and mug in front of him. The "picture" rows of the gnome-only gradient board above
+have the same fault and were not rebuilt; its 3D rows are not affected.

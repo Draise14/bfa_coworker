@@ -392,9 +392,14 @@ def place_block(ob, item, cam_ob, P, C):
 def splice(grp, items):
     """One splat out of several splats of the same thing, each made from a dream of another side.
 
-    Every member is already placed in the scene.  Each Gaussian is kept from the member whose camera
-    stood nearest to the side it lies on (seen from above, around the thing's middle), moved into
-    the scene's own coordinates, and all of them are written as one file and read back in.
+    Every member is already placed in the scene.  From each member only what its own camera saw is
+    kept: the Gaussians of the nearest layer, looking through that camera.  What a member shows
+    behind that layer is the generator's guess, and another member saw it for real.  Where no
+    camera saw anything, the first member's guess fills in.  Colours of the other members are
+    moved to the first member's (middle value per channel), since each dream mixed its own paint.
+
+    (A first try kept each Gaussian from the member whose camera stood nearest around the thing's
+    middle.  On a wide couch that gave the right end of the front to a camera that stood behind it.)
     """
     got = []
     for m in grp["members"]:
@@ -411,32 +416,57 @@ def splice(grp, items):
         return {"skipped": "fewer than two sides were made"}
     solid = [p[v["opacity"] > 0.0] for _m, v, p, _s, _r in got]
     mids = [np.median(q, axis=0) for q in solid]
-    centre = np.mean(mids, axis=0)
-    dirs = []
-    for m, _v, _p, _s, _r in got:
-        d = np.array(m["camera"][:2], dtype=np.float64) - centre[:2]
-        dirs.append(d / max(float(np.linalg.norm(d)), 1e-9))
+    size = float(np.linalg.norm(np.percentile(solid[0], 99, axis=0) - np.percentile(solid[0], 1, axis=0)))
+    tol, cell = float(grp.get("layer", 0.035)) * size, float(grp.get("cell", 0.02)) * size
     rec = {"kept_from": {}, "middles_apart_at_most": round(float(max(np.linalg.norm(a - b) for a in mids for b in mids)), 3),
            "heights": [round(float(np.percentile(q[:, 2], 99) - np.percentile(q[:, 2], 1)), 3) for q in solid],
-           "widths": [round(float(np.max(np.percentile(q[:, :2], 99, axis=0) - np.percentile(q[:, :2], 1, axis=0))), 3) for q in solid]}
-    parts = []
+           "widths": [round(float(np.max(np.percentile(q[:, :2], 99, axis=0) - np.percentile(q[:, :2], 1, axis=0))), 3) for q in solid],
+           "layer_kept_within": round(tol, 3)}
+    tgt = np.array(grp.get("target", tuple(TARGET)), dtype=np.float64)
+    G_ = 160
+    parts, seen_all, base_mid = [], [], None
     for i, (m, v, p, sc, Rm) in enumerate(got):
-        d = p[:, :2] - centre[:2]
-        score = np.stack([d @ dj for dj in dirs], 1)
-        keep = np.argmax(score, axis=1) == i
-        w = v[keep].copy()
-        w["x"], w["y"], w["z"] = p[keep, 0], p[keep, 1], p[keep, 2]
+        o = np.array(m["camera"], dtype=np.float64)
+        fwd = (tgt - o) / np.linalg.norm(tgt - o)
+        right = np.cross(fwd, [0.0, 0.0, 1.0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        z = (p - o) @ fwd
+        a, b = (p - o) @ right / z, (p - o) @ up / z
+        ok = v["opacity"] > 0.0
+        ia = np.clip(((a - a[ok].min()) / max(float(a[ok].max() - a[ok].min()), 1e-9) * (G_ - 1)).astype(int), 0, G_ - 1)
+        ib = np.clip(((b - b[ok].min()) / max(float(b[ok].max() - b[ok].min()), 1e-9) * (G_ - 1)).astype(int), 0, G_ - 1)
+        near = np.full((G_, G_), np.inf)
+        np.minimum.at(near, (ib[ok], ia[ok]), z[ok])
+        seen = z <= near[ib, ia] + tol
+        w = v.copy()
+        w["x"], w["y"], w["z"] = p[:, 0], p[:, 1], p[:, 2]
         for k in ("scale_0", "scale_1", "scale_2"):
             w[k] = w[k] + math.log(sc)
         qm = Matrix(Rm.tolist()).to_quaternion()
         a0, a1, a2, a3 = qm.w, qm.x, qm.y, qm.z
-        b0, b1, b2, b3 = (w["rot_%d" % k].astype(np.float64) for k in range(4))
+        b0, b1, b2, b3 = (v["rot_%d" % k].astype(np.float64) for k in range(4))
         w["rot_0"] = a0 * b0 - a1 * b1 - a2 * b2 - a3 * b3
         w["rot_1"] = a0 * b1 + a1 * b0 + a2 * b3 - a3 * b2
         w["rot_2"] = a0 * b2 - a1 * b3 + a2 * b0 + a3 * b1
         w["rot_3"] = a0 * b3 + a1 * b2 - a2 * b1 + a3 * b0
-        parts.append(w)
-        rec["kept_from"][m["item"]] = int(keep.sum())
+        mid = np.array([float(np.median(v[k][ok & seen])) for k in ("f_dc_0", "f_dc_1", "f_dc_2")])
+        if i == 0:
+            base_mid, first = mid, (w, p, seen)
+        elif grp.get("match_colour", True):
+            for n_k, k in enumerate(("f_dc_0", "f_dc_1", "f_dc_2")):
+                w[k] = w[k] + (base_mid[n_k] - mid[n_k])
+            rec.setdefault("colour_moved_by", {})[m["item"]] = [round(float(x) * 0.28209, 3) for x in (base_mid - mid)]
+        parts.append(w[seen])
+        seen_all.append(p[seen])
+        rec["kept_from"][m["item"]] = int(seen.sum())
+    # what no camera saw: the first member's guess, wherever nothing seen lies near
+    key = lambda q: (np.floor(q / cell).astype(np.int64) + 4096) @ np.array([1, 8192, 8192 * 8192], dtype=np.int64)
+    have = np.unique(key(np.concatenate(seen_all)))
+    w, p, seen = first
+    fill = ~seen & ~np.isin(key(p), have)
+    parts.append(w[fill])
+    rec["filled_from_the_first_members_guess"] = int(fill.sum())
     allv = np.concatenate(parts)
     with open(grp["out"], "wb") as fh:
         fh.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\n" % len(allv)).encode("ascii"))

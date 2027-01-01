@@ -142,7 +142,7 @@ def main():
             cut = cut.resize((N, N), Image.LANCZOS)
             white = Image.new("RGB", (N, N), (255, 255, 255))
             white.paste(cut, (0, 0), cut)
-            before = white
+            before_pic = white
             if args.complete and not whole_as:                   # what other things hid is not in the cut-out: dream it whole, alone and large
                 whole_pic = dream("complete_" + name, [white], COMPLETE % describe.get(word, "a " + word), args.seed + 6)
                 ca = alpha_of(client, png(whole_pic)).resize((N, N))
@@ -190,7 +190,7 @@ def main():
                         pass
             rec["things"][name] = t
             strip = Image.new("RGB", (384 * 3 + 8, 384), (255, 255, 255))
-            for i, im in enumerate((before, white, final_img) if args.complete else (white, flat_rgb, final_img)):
+            for i, im in enumerate((before_pic, white, final_img) if args.complete else (white, flat_rgb, final_img)):
                 strip.paste(im.resize((384, 384), Image.LANCZOS), (i * 388, 0))
             strips.append(strip)
         if strips:

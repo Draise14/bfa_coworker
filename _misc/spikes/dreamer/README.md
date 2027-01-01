@@ -2336,3 +2336,37 @@ gnome alone the mask is exact, but his style only really turns at 100 %.
 File: `results/dreamer_half_scene_weight_board.jpg`. Scripts: `comfy/half_scene_weight_round_trip.py`,
 `comfy/half_scene_runner.py`; `gltf` parts and `render_mask` in the viewport script. Two runs (the first had the
 gnome facing the wall); 24 dreams each. Pictures only.
+
+### Next round: a blockout gnome twice the size, his outline let go with the weight, and grey boxes named in words
+
+🧙 **Overview.** Three things from the maintainer. The gnome is a plain blockout again (cones and balls) and twice
+as big in the view. His outline is no longer pinned to the source mask: the region he may be painted in grows with
+the weight, the outline the dream gave him is read back from the dream and used to put him back. And the grey boxes
+are named in words ("the two planes are walls, this box is the only fireplace, dark patches are shadows") to see
+whether that stops a shadow turning into a second fireplace. The outline now breaks step by step as asked. Naming
+in words did **not** stop the second fireplace.
+
+**The gnome's outline against his source mask** (the same in all three looks, within 0.03)
+
+| Weight | May paint this far past his mask (of 1024) | Overlap of new outline with the source mask | New outline's size |
+|---|---|---|---|
+| 25 % | 9 px | 0.98 | 0.98 |
+| 50 % | 31 px | 0.92 | 1.07 |
+| 75 % | 61 px | 0.81 | 1.20 |
+| 100 % | 81 px | 0.61 | 1.62 |
+
+- **The break is gradual now**, and outside him the view still changes at most 0.007.
+- **75 % is still nearer 50 % than 100 %** (the maintainer wanted it nearer 100 %): at 75 % he starts from the source
+  and cannot move far; at 100 % he starts from nothing. The 75 % step needs a lower start, or the blurred view.
+- **A grey blockout takes the look at once**: at 25 % he is already a painted gnome (the textured CC0 gnome barely
+  moved below 100 %). The less finished the source, the less weight it needs.
+- **The outline is read back by the segmenter** from the dreamt patch and joined with the old one, so nothing of the
+  grey gnome is left showing. What stands in front of him is not yet held out of the grown region.
+
+**Grey boxes named in words: no.** With and without the tags, at 50, 75 and 100 % a stone fireplace is painted in
+the dark patch beside the chair, and the real fireplace box stays a plain box (at 100 % it becomes a second, grey
+fireplace). One sentence for the whole picture does not bind a word to a place. What should: the hard shadow is the
+trigger, so render the source without cast shadows; and dream each tagged box inside its own mask with its own
+words, as the gnome is (the masks come free from the scene).
+
+File: `results/dreamer_block_gnome_weight_board.jpg`, `results/block_gnome_weight_results.json`. 36 dreams, one run. Pictures only.

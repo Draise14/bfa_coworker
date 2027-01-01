@@ -1,0 +1,176 @@
+{
+ "errors": [],
+ "patch_side_px": 848,
+ "share_of_the_view_tagged": 0.0365,
+ "scene_claymation_025": {
+  "changed_inside_the_thing": 0.165,
+  "changed_outside_it": 0.035
+ },
+ "tagged_claymation_025": {
+  "changed_inside_the_thing": 0.142,
+  "changed_outside_it": 0.022
+ },
+ "thing_claymation_025": {
+  "new_outline_overlap_with_the_source_mask": 0.979,
+  "new_outline_size_over_the_source_mask": 0.99,
+  "changed_inside_the_thing": 0.157,
+  "changed_outside_it": 0.0
+ },
+ "scene_claymation_050": {
+  "changed_inside_the_thing": 0.202,
+  "changed_outside_it": 0.084
+ },
+ "tagged_claymation_050": {
+  "changed_inside_the_thing": 0.198,
+  "changed_outside_it": 0.09
+ },
+ "thing_claymation_050": {
+  "new_outline_overlap_with_the_source_mask": 0.922,
+  "new_outline_size_over_the_source_mask": 1.07,
+  "changed_inside_the_thing": 0.181,
+  "changed_outside_it": 0.001
+ },
+ "scene_claymation_075": {
+  "changed_inside_the_thing": 0.224,
+  "changed_outside_it": 0.204
+ },
+ "tagged_claymation_075": {
+  "changed_inside_the_thing": 0.218,
+  "changed_outside_it": 0.192
+ },
+ "thing_claymation_075": {
+  "new_outline_overlap_with_the_source_mask": 0.816,
+  "new_outline_size_over_the_source_mask": 1.2,
+  "changed_inside_the_thing": 0.187,
+  "changed_outside_it": 0.003
+ },
+ "scene_claymation_100": {
+  "changed_inside_the_thing": 0.273,
+  "changed_outside_it": 0.245
+ },
+ "tagged_claymation_100": {
+  "changed_inside_the_thing": 0.242,
+  "changed_outside_it": 0.243
+ },
+ "thing_claymation_100": {
+  "new_outline_overlap_with_the_source_mask": 0.602,
+  "new_outline_size_over_the_source_mask": 1.66,
+  "changed_inside_the_thing": 0.252,
+  "changed_outside_it": 0.007
+ },
+ "seconds_claymation": 97.1,
+ "scene_watercolor_025": {
+  "changed_inside_the_thing": 0.149,
+  "changed_outside_it": 0.034
+ },
+ "tagged_watercolor_025": {
+  "changed_inside_the_thing": 0.147,
+  "changed_outside_it": 0.023
+ },
+ "thing_watercolor_025": {
+  "new_outline_overlap_with_the_source_mask": 0.976,
+  "new_outline_size_over_the_source_mask": 0.98,
+  "changed_inside_the_thing": 0.142,
+  "changed_outside_it": 0.0
+ },
+ "scene_watercolor_050": {
+  "changed_inside_the_thing": 0.208,
+  "changed_outside_it": 0.065
+ },
+ "tagged_watercolor_050": {
+  "changed_inside_the_thing": 0.208,
+  "changed_outside_it": 0.071
+ },
+ "thing_watercolor_050": {
+  "new_outline_overlap_with_the_source_mask": 0.92,
+  "new_outline_size_over_the_source_mask": 1.07,
+  "changed_inside_the_thing": 0.205,
+  "changed_outside_it": 0.001
+ },
+ "scene_watercolor_075": {
+  "changed_inside_the_thing": 0.218,
+  "changed_outside_it": 0.184
+ },
+ "tagged_watercolor_075": {
+  "changed_inside_the_thing": 0.215,
+  "changed_outside_it": 0.182
+ },
+ "thing_watercolor_075": {
+  "new_outline_overlap_with_the_source_mask": 0.806,
+  "new_outline_size_over_the_source_mask": 1.19,
+  "changed_inside_the_thing": 0.227,
+  "changed_outside_it": 0.003
+ },
+ "scene_watercolor_100": {
+  "changed_inside_the_thing": 0.218,
+  "changed_outside_it": 0.262
+ },
+ "tagged_watercolor_100": {
+  "changed_inside_the_thing": 0.228,
+  "changed_outside_it": 0.269
+ },
+ "thing_watercolor_100": {
+  "new_outline_overlap_with_the_source_mask": 0.618,
+  "new_outline_size_over_the_source_mask": 1.61,
+  "changed_inside_the_thing": 0.248,
+  "changed_outside_it": 0.006
+ },
+ "seconds_watercolor": 98.3,
+ "scene_gouache_025": {
+  "changed_inside_the_thing": 0.188,
+  "changed_outside_it": 0.037
+ },
+ "tagged_gouache_025": {
+  "changed_inside_the_thing": 0.166,
+  "changed_outside_it": 0.022
+ },
+ "thing_gouache_025": {
+  "new_outline_overlap_with_the_source_mask": 0.977,
+  "new_outline_size_over_the_source_mask": 0.98,
+  "changed_inside_the_thing": 0.161,
+  "changed_outside_it": 0.0
+ },
+ "scene_gouache_050": {
+  "changed_inside_the_thing": 0.212,
+  "changed_outside_it": 0.083
+ },
+ "tagged_gouache_050": {
+  "changed_inside_the_thing": 0.209,
+  "changed_outside_it": 0.089
+ },
+ "thing_gouache_050": {
+  "new_outline_overlap_with_the_source_mask": 0.915,
+  "new_outline_size_over_the_source_mask": 1.07,
+  "changed_inside_the_thing": 0.193,
+  "changed_outside_it": 0.001
+ },
+ "scene_gouache_075": {
+  "changed_inside_the_thing": 0.251,
+  "changed_outside_it": 0.198
+ },
+ "tagged_gouache_075": {
+  "changed_inside_the_thing": 0.245,
+  "changed_outside_it": 0.158
+ },
+ "thing_gouache_075": {
+  "new_outline_overlap_with_the_source_mask": 0.794,
+  "new_outline_size_over_the_source_mask": 1.2,
+  "changed_inside_the_thing": 0.227,
+  "changed_outside_it": 0.003
+ },
+ "scene_gouache_100": {
+  "changed_inside_the_thing": 0.247,
+  "changed_outside_it": 0.236
+ },
+ "tagged_gouache_100": {
+  "changed_inside_the_thing": 0.246,
+  "changed_outside_it": 0.237
+ },
+ "thing_gouache_100": {
+  "new_outline_overlap_with_the_source_mask": 0.614,
+  "new_outline_size_over_the_source_mask": 1.62,
+  "changed_inside_the_thing": 0.239,
+  "changed_outside_it": 0.007
+ },
+ "seconds_gouache": 96.4
+}

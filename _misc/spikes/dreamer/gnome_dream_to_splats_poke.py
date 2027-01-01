@@ -389,6 +389,67 @@ def place_block(ob, item, cam_ob, P, C):
             "height_metres": round(float((z_high - mid[2]) * s), 2)}
 
 
+def splice(grp, items):
+    """One splat out of several splats of the same thing, each made from a dream of another side.
+
+    Every member is already placed in the scene.  Each Gaussian is kept from the member whose camera
+    stood nearest to the side it lies on (seen from above, around the thing's middle), moved into
+    the scene's own coordinates, and all of them are written as one file and read back in.
+    """
+    got = []
+    for m in grp["members"]:
+        ob = S["obs"].get(m["item"])
+        if ob is None:
+            continue
+        v = read_ply(items[m["item"]]["ply"])
+        M = np.array(ob.matrix_world, dtype=np.float64)
+        A = M[:3, :3]
+        sc = float(abs(np.linalg.det(A)) ** (1.0 / 3.0))
+        p = np.stack([v["x"], v["y"], v["z"]], 1).astype(np.float64) @ A.T + M[:3, 3]
+        got.append((m, v, p, sc, A / sc))
+    if len(got) < 2:
+        return {"skipped": "fewer than two sides were made"}
+    solid = [p[v["opacity"] > 0.0] for _m, v, p, _s, _r in got]
+    mids = [np.median(q, axis=0) for q in solid]
+    centre = np.mean(mids, axis=0)
+    dirs = []
+    for m, _v, _p, _s, _r in got:
+        d = np.array(m["camera"][:2], dtype=np.float64) - centre[:2]
+        dirs.append(d / max(float(np.linalg.norm(d)), 1e-9))
+    rec = {"kept_from": {}, "middles_apart_at_most": round(float(max(np.linalg.norm(a - b) for a in mids for b in mids)), 3),
+           "heights": [round(float(np.percentile(q[:, 2], 99) - np.percentile(q[:, 2], 1)), 3) for q in solid],
+           "widths": [round(float(np.max(np.percentile(q[:, :2], 99, axis=0) - np.percentile(q[:, :2], 1, axis=0))), 3) for q in solid]}
+    parts = []
+    for i, (m, v, p, sc, Rm) in enumerate(got):
+        d = p[:, :2] - centre[:2]
+        score = np.stack([d @ dj for dj in dirs], 1)
+        keep = np.argmax(score, axis=1) == i
+        w = v[keep].copy()
+        w["x"], w["y"], w["z"] = p[keep, 0], p[keep, 1], p[keep, 2]
+        for k in ("scale_0", "scale_1", "scale_2"):
+            w[k] = w[k] + math.log(sc)
+        qm = Matrix(Rm.tolist()).to_quaternion()
+        a0, a1, a2, a3 = qm.w, qm.x, qm.y, qm.z
+        b0, b1, b2, b3 = (w["rot_%d" % k].astype(np.float64) for k in range(4))
+        w["rot_0"] = a0 * b0 - a1 * b1 - a2 * b2 - a3 * b3
+        w["rot_1"] = a0 * b1 + a1 * b0 + a2 * b3 - a3 * b2
+        w["rot_2"] = a0 * b2 - a1 * b3 + a2 * b0 + a3 * b1
+        w["rot_3"] = a0 * b3 + a1 * b2 - a2 * b1 + a3 * b0
+        parts.append(w)
+        rec["kept_from"][m["item"]] = int(keep.sum())
+    allv = np.concatenate(parts)
+    with open(grp["out"], "wb") as fh:
+        fh.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\n" % len(allv)).encode("ascii"))
+        for k in allv.dtype.names:
+            fh.write(("property float %s\n" % k).encode("ascii"))
+        fh.write(b"end_header\n")
+        fh.write(allv.tobytes())
+    ob, how = import_splat(grp["name"], grp["out"])
+    S["obs"][grp["name"]] = ob
+    rec["points"], rec["import"] = len(allv), how
+    return rec
+
+
 def splat_material(ob, on=True, mix=1.0):
     """A real splat that takes light: it arrives with no material; give it one whose surface is diffuse, not emission.
 
@@ -784,7 +845,7 @@ def blockout(scene, spec):
         bm.free()
         sc = part.get("scale", (1.0, 1.0, 1.0))
         me.transform(turn @ Matrix.Translation(part["at"]) @ Matrix.Rotation(math.radians(part.get("rot_x", 0.0)), 4, 'X') @ Matrix.Diagonal((sc[0], sc[1], sc[2], 1.0)))
-        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+        me.polygons.foreach_set("use_smooth", [part["kind"] != "box"] * len(me.polygons))
         me.materials.append(mat)
         scene.collection.objects.link(bpy.data.objects.new(part["name"], me))
         names.append(part["name"])
@@ -1012,6 +1073,19 @@ def tick():
                 scene.render.image_settings.file_format = 'PNG'
                 bpy.ops.render.render(write_still=True)
                 R["blockout_rendered"] = os.path.exists(S["man"]["render_blockout_to"])
+                for vw in S["man"].get("render_blockout_views", []):   # the same blockout from other sides, for a dream of each side
+                    cd = bpy.data.cameras.new("View_" + vw["name"])
+                    cd.lens, cd.sensor_width = float(vw.get("lens", 50.0)), 36.0
+                    vc = bpy.data.objects.new("View_" + vw["name"], cd)
+                    scene.collection.objects.link(vc)
+                    G["look_at"](vc, tuple(vw["location"]), Vector(vw["target"]))
+                    bpy.context.view_layer.update()
+                    scene.camera = vc
+                    scene.render.filepath = vw["to"]
+                    bpy.ops.render.render(write_still=True)
+                    R.setdefault("blockout_views_rendered", {})[vw["name"]] = os.path.exists(vw["to"])
+                    bpy.data.objects.remove(vc)
+                scene.camera = cam
             if not S["man"].get("dream"):                          # only the blockout was asked for
                 R["finished"] = True
                 save()
@@ -1086,6 +1160,12 @@ def tick():
                     hide += item.get("hide", [])
                 except Exception:
                     R["errors"].append("%s: %s" % (name, traceback.format_exc()[-1500:]))
+                save()
+            for grp in S["man"].get("splice", []):                 # one splat out of the splats of several sides
+                try:
+                    R.setdefault("splice", {})[grp["name"]] = splice(grp, {it["name"]: it for it in S["man"]["items"]})
+                except Exception:
+                    R["errors"].append("splice %s: %s" % (grp["name"], traceback.format_exc()[-1500:]))
                 save()
             if S["man"].get("bind") and S["man"]["bind"]["item"] in S["obs"]:
                 try:

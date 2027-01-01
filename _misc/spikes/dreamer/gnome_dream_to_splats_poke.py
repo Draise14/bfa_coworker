@@ -526,6 +526,11 @@ def recolour(spec, items, scene):
         col = pic[t, u].astype(np.float64)
         bg = np.median(np.concatenate([pic[:40, :40].reshape(-1, 3), pic[:40, -40:].reshape(-1, 3)]), axis=0)
         take = seen & ~done & (np.abs(col - bg).max(axis=1) > float(spec.get("not_background", 0.07)))
+        if spec.get("drop_background"):                          # the repaint says "nothing here": the generator's stray sheets go
+            gone = seen & ~done & ~take
+            v["opacity"][gone] = -12.0
+            done |= gone
+            rec.setdefault("dropped_as_background", {})[vw["name"]] = int(gone.sum())
         for n_k, k in enumerate(("f_dc_0", "f_dc_1", "f_dc_2")):
             v[k][take] = ((col[take, n_k] - 0.5) / 0.28209).astype(np.float32)
         done |= take
@@ -1127,6 +1132,8 @@ def tick():
             S["man"] = json.load(open(MANIFEST, encoding="utf-8"))
             if S["man"].get("blockout"):                           # another subject than the gnome
                 R["blockout_parts"] = blockout(win.scene, S["man"]["blockout"])
+            else:
+                R["blockout_parts"] = [n for n in ("Stone", "Body", "Head", "Nose", "Beard", "Hat", "Boots") if n in win.scene.objects]
             S["space"].shading.type = 'MATERIAL'
             S["space"].overlay.show_overlays = True
             sun = bpy.data.objects.new("DreamSun", bpy.data.lights.new("DreamSun", 'SUN'))

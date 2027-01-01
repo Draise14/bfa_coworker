@@ -70,8 +70,9 @@ def main():
     ap.add_argument("--blockout-spec", default="", help="JSON file: the blockout's parts, to write the viewport manifest")
     ap.add_argument("--manifest-out", default="")
     ap.add_argument("--hands-on-file", default="")
+    ap.add_argument("--whole", action="store_true", help="one thing: whatever stands out from the background, not found by word")
     ap.add_argument("--what", default=COUCH, help="what the grey model is to be painted as")
-    ap.add_argument("--phase", default="all", choices=["all", "front", "sides"],
+    ap.add_argument("--phase", default="all", choices=["all", "front", "sides", "repaint"],
                     help="front: the front dream and its splats, and a manifest that photographs them from the other sides; "
                          "sides: those photographs repainted and made into splats, and the final manifest")
     args = ap.parse_args()
@@ -104,7 +105,7 @@ def main():
                "share_darker_than_three_quarters_of_its_usual_brightness": round(float((l[subject] < 0.75 * float(np.median(l[subject]))).mean()), 3), "things": {}}
         client.upload_image("dreamer_seg_in.png", png(unlit))
         masks = {}
-        for word in words:
+        for word in ([] if args.whole else words):
             try:
                 got = [m for _w, m in detect(client, [word], 0.5)]
             except Exception:
@@ -117,6 +118,8 @@ def main():
         for i, (word, m) in enumerate(masks.items()):
             over[m] = over[m] * 0.55 + np.array([(230, 60, 60), (60, 120, 230), (60, 190, 90)][i % 3], dtype=np.float32) * 0.45
         Image.fromarray(over.astype(np.uint8)).save(os.path.join(args.out, "found_%s.jpg" % view), quality=88)
+        if args.whole:
+            masks[words[0]] = fill_holes(subject)
         rec["words_that_found_nothing"] = [w for w in words if w not in masks]
         items, strips = [], []
         for word, mask in masks.items():
@@ -176,7 +179,7 @@ def main():
 
     views = json.load(open(args.views, encoding="utf-8")) if args.views else []
     state_path = os.path.join(args.out, "front_state.json")
-    if args.phase == "sides":                                     # the front was made by an earlier run
+    if args.phase in ("sides", "repaint"):                       # the front was made by an earlier run
         st = json.load(open(state_path, encoding="utf-8"))
         R, items, light = st["R"], st["items"], st["light"]
         unlit = load(os.path.join(args.out, "unlit.png"))
@@ -193,6 +196,8 @@ def main():
             vu = dream("unlit_" + vw["name"], [load(vw["capture"])], REPAINT % args.what, args.seed)
         else:
             vu = dream("unlit_" + vw["name"], [vb], OTHER_SIDE % args.what, args.seed)
+        if args.phase == "repaint":                              # only the repainted pictures are wanted (colour for the one splat)
+            continue
         more, R["unlit"][vw["name"]], _s = things_of(vw["name"], vu, load(vw["capture"]) if vw.get("capture") else vb)
         for it in more:
             it["camera"] = {"location": vw["location"], "target": vw["target"], "lens": vw.get("lens", 50.0)}
@@ -201,7 +206,7 @@ def main():
                 groups[it["word"]].append({"item": it["name"], "camera": vw["location"]})
         items += more
 
-    if args.phase != "sides":
+    if args.phase not in ("sides", "repaint"):
         # the light, read from the pair
         S = 512
         nrm = np.asarray(normals_of(client, png(unlit), 39.6).resize((S, S), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2)), dtype=np.float64) / 127.5 - 1.0
@@ -218,7 +223,7 @@ def main():
         json.dump({"R": R, "items": items, "light": light}, open(state_path, "w", encoding="utf-8"))
 
     json.dump(items, open(os.path.join(args.out, "scene_items.json"), "w", encoding="utf-8"), indent=1)
-    if args.manifest_out:
+    if args.manifest_out and args.phase != "repaint":
         front = [it["name"] for it in items if "camera" not in it]
         splice = [{"name": w.replace(" ", "_") + "_spliced", "members": g, "out": os.path.join(args.out, "splat_%s_spliced.ply" % w.replace(" ", "_"))}
                   for w, g in groups.items() if len(g) > 1]
@@ -232,9 +237,10 @@ def main():
         if args.phase == "front":                                # only: place the front's splats and photograph them from the other sides
             splice, joined, shots = [], front, []
         man = {"dream": os.path.join(args.out, "unlit.png"), "items": items, "splice": splice, "splat_material": True, "shots": shots, "only": ["ui_c"],
-               "blockout": json.load(open(args.blockout_spec, encoding="utf-8")),
                "rigs": {"one_sun": {"sun_towards": light["towards_light_in_scene_axes"], "sun_energy": 5.0, "sun_color": light["colour_of_the_lamp"],
                                     "sun_angle_degrees": 2.0, "ambient": 0.6, "backdrop": light["background_colour_of_the_dream"]}}}
+        if args.blockout_spec:
+            man["blockout"] = json.load(open(args.blockout_spec, encoding="utf-8"))
         if args.phase == "front":
             man["capture_views"] = [{"name": v["name"], "location": v["location"], "target": v["target"], "lens": v.get("lens", 50.0), "to": v["capture"], "things": front} for v in views]
         if args.hands_on_file and args.phase != "front":

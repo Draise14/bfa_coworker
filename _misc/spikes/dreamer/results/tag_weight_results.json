@@ -1,0 +1,124 @@
+{
+ "errors": [],
+ "tags_with_a_mask": {
+  "walls": 0.233,
+  "floor": 0.109,
+  "rug": 0.02,
+  "fireplace": 0.076,
+  "window": 0.006,
+  "chair": 0.02,
+  "table": 0.01,
+  "gnome": 0.037
+ },
+ "tw_scene_claymation_025": {
+  "changed_inside_the_tags": 0.231,
+  "changed_outside_every_tag": 0.027,
+  "the_unifying_dream_changed": 0.026
+ },
+ "tw_scene_claymation_050": {
+  "changed_inside_the_tags": 0.256,
+  "changed_outside_every_tag": 0.028,
+  "the_unifying_dream_changed": 0.023
+ },
+ "tw_scene_claymation_075": {
+  "changed_inside_the_tags": 0.269,
+  "changed_outside_every_tag": 0.03,
+  "the_unifying_dream_changed": 0.019
+ },
+ "tw_scene_claymation_100": {
+  "changed_inside_the_tags": 0.324,
+  "changed_outside_every_tag": 0.042,
+  "the_unifying_dream_changed": 0.017
+ },
+ "tw_gnome_claymation_025": {
+  "changed_inside_the_gnome": 0.208,
+  "changed_outside_him": 0.006
+ },
+ "tw_gnome_claymation_050": {
+  "changed_inside_the_gnome": 0.229,
+  "changed_outside_him": 0.006
+ },
+ "tw_gnome_claymation_075": {
+  "changed_inside_the_gnome": 0.235,
+  "changed_outside_him": 0.006
+ },
+ "tw_gnome_claymation_100": {
+  "changed_inside_the_gnome": 0.282,
+  "changed_outside_him": 0.009
+ },
+ "seconds_claymation": 289.2,
+ "tw_scene_watercolor_025": {
+  "changed_inside_the_tags": 0.151,
+  "changed_outside_every_tag": 0.028,
+  "the_unifying_dream_changed": 0.022
+ },
+ "tw_scene_watercolor_050": {
+  "changed_inside_the_tags": 0.157,
+  "changed_outside_every_tag": 0.028,
+  "the_unifying_dream_changed": 0.022
+ },
+ "tw_scene_watercolor_075": {
+  "changed_inside_the_tags": 0.167,
+  "changed_outside_every_tag": 0.028,
+  "the_unifying_dream_changed": 0.028
+ },
+ "tw_scene_watercolor_100": {
+  "changed_inside_the_tags": 0.216,
+  "changed_outside_every_tag": 0.038,
+  "the_unifying_dream_changed": 0.034
+ },
+ "tw_gnome_watercolor_025": {
+  "changed_inside_the_gnome": 0.242,
+  "changed_outside_him": 0.006
+ },
+ "tw_gnome_watercolor_050": {
+  "changed_inside_the_gnome": 0.257,
+  "changed_outside_him": 0.006
+ },
+ "tw_gnome_watercolor_075": {
+  "changed_inside_the_gnome": 0.257,
+  "changed_outside_him": 0.007
+ },
+ "tw_gnome_watercolor_100": {
+  "changed_inside_the_gnome": 0.268,
+  "changed_outside_him": 0.009
+ },
+ "seconds_watercolor": 289.1,
+ "tw_scene_gouache_025": {
+  "changed_inside_the_tags": 0.251,
+  "changed_outside_every_tag": 0.03,
+  "the_unifying_dream_changed": 0.028
+ },
+ "tw_scene_gouache_050": {
+  "changed_inside_the_tags": 0.265,
+  "changed_outside_every_tag": 0.03,
+  "the_unifying_dream_changed": 0.025
+ },
+ "tw_scene_gouache_075": {
+  "changed_inside_the_tags": 0.285,
+  "changed_outside_every_tag": 0.033,
+  "the_unifying_dream_changed": 0.026
+ },
+ "tw_scene_gouache_100": {
+  "changed_inside_the_tags": 0.329,
+  "changed_outside_every_tag": 0.044,
+  "the_unifying_dream_changed": 0.032
+ },
+ "tw_gnome_gouache_025": {
+  "changed_inside_the_gnome": 0.267,
+  "changed_outside_him": 0.007
+ },
+ "tw_gnome_gouache_050": {
+  "changed_inside_the_gnome": 0.281,
+  "changed_outside_him": 0.007
+ },
+ "tw_gnome_gouache_075": {
+  "changed_inside_the_gnome": 0.282,
+  "changed_outside_him": 0.008
+ },
+ "tw_gnome_gouache_100": {
+  "changed_inside_the_gnome": 0.315,
+  "changed_outside_him": 0.011
+ },
+ "seconds_gouache": 290.1
+}

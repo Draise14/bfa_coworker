@@ -2396,3 +2396,37 @@ that half of the idea is still untested.
 
 Files: `results/dreamer_tagged_scene_board.jpg`, `results/tagged_scene_results.json`. Scripts:
 `comfy/tagged_scene_round_trip.py`, `comfy/tagged_runner.py`; `render_masks` in the viewport script. 36 + 12 dreams.
+
+### A tag's own weight, on top of the scene's dream weight; depth order; a unifying dream
+
+🎚️ **Overview.** The maintainer's model of the controls: the scene (or an object) has a dream weight, and each tag
+also has a weight of its own that says how far that part may be stylised and outgrow its outline. This round holds
+the scene's dream weight at 75 % and ladders the tag weight at 25, 50, 75, 100 %, for every tag at once and for the
+gnome alone, in three looks. Also new: props are ordered by depth from the scene (the gnome may grow over the chair
+behind him, never over the table in front), the source really has no cast shadows now, and one light dream runs
+over everything after the tags. The tag dial exists and the layout holds at every step, but 25 to 75 % look much
+alike: only 100 % clearly restyles.
+
+| Tag weight | Region past the mask (of 1024) | Told | Seen |
+|---|---|---|---|
+| off | (one dream of the whole view) | | fireplace painted in the wrong place, its real box left plain: still, without shadows |
+| 25 % | 5 px | keeps its outline | every part in its place |
+| 50 % | 15 px | outline may soften | as 25 % |
+| 75 % | 35 px | stylised, may lean and bulge | little more than 50 % |
+| 100 % | 71 px, from nothing | redrawn with character | fireplace, rug and gnome visibly restyled |
+
+- **Depth order works:** distances per tag come from the scene (table 5.8, gnome 7.1, chair 8.2 from the camera). At
+  100 % the gnome is redrawn, stays behind the table and may cover the chair.
+- **Shadows were not the only cause** of the misplaced fireplace: with a truly shadowless source the one-dream
+  picture still puts it elsewhere. (The shadows came from a second lamp of the factory scene, now also switched off.)
+- **The unifying dream does little** (it changes the picture 0.02): at 25 % of the steps it invents nothing, and
+  mends nothing either. The parts still sit in their own light.
+- **The rug** (a flat disc) is the weak tag: left nearly white below 100 % in claymation.
+- **The gnome alone** (every other tag at 25 %): the same shape of result; outside him 0.006 to 0.009.
+- About 36 s a view (8 tag dreams and the unifying one).
+
+**To do to make it a dial:** even it out as the dream weight was (the 25 to 75 % steps need more of the schedule, or
+a blurred guide), and give the unifying dream more weight inside the tags' edges only.
+
+Files: `results/dreamer_tag_weight_board.jpg`, `results/tag_weight_results.json`. `--tag-weight` and `--depths` in
+`comfy/tagged_scene_round_trip.py`. One run, 39 pictures.

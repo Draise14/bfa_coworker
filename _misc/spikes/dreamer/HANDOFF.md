@@ -94,6 +94,8 @@ requests only, never merged by the agent.
 | 5 | Dream variation by seed | 📝 not tested as a control (every poke used fixed seeds) |
 | 6 | Dream light, or delight, by weight | 📝 not built: the splat material has a dial between "as painted" and "takes lamps"; delighting is on or off |
 
+| 7 | A tag's own weight, on top of the dream weight (added 2027-01-01) | 🚧 exists: layout holds at every step, depth order between props works; 25 to 75 % look alike, needs evening out |
+
 Rule for all of them: nothing is invented below 100 %.
 
 ## 🧪 Test 2, as the maintainer set it (not run yet)

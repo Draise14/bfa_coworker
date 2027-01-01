@@ -43,9 +43,10 @@ def main():
     ap.add_argument("--box", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=21)
+    ap.add_argument("--recomposite", action="store_true", help="no new dreams: put the pictures already in --out together again")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    client = ComfyClient(args.url, timeout=900.0)
+    client = None if args.recomposite else ComfyClient(args.url, timeout=900.0)
     png = lambda im: (lambda b: (im.save(b, format="PNG"), b.getvalue())[1])(io.BytesIO())
     load = lambda p: Image.open(p).convert("RGB").resize((N, N), Image.LANCZOS)
     scene, gnome = load(args.scene), load(args.gnome)
@@ -59,6 +60,9 @@ def main():
     m = np.asarray(m_img) > 127
 
     def run(tag, prompt, seed, refs, start=None, start_step=0, mask=None):
+        if args.recomposite:
+            f = os.path.join(args.out, tag + ".jpg")
+            return load(f) if os.path.exists(f) else None
         t0 = time.perf_counter()
         ups = {"dreamer_rt_ref_%d.png" % i: png(r) for i, r in enumerate(refs)}
         names = list(ups)
@@ -77,9 +81,18 @@ def main():
         R["seconds"][tag] = round(time.perf_counter() - t0, 1)
         return im
 
+    # In a picture the mask decides: the gnome shows only where he showed in the source (the table still stands in front of his leg).
+    # His cut-out dreamt whole is for building him in 3D, not for the picture.  (The first board put the whole gnome back, over the table.)
+    seen = Image.open(args.mask).convert("L").resize((N, N)).filter(ImageFilter.GaussianBlur(1.5))
+
     def put_back(room, g):
+        layer = Image.new("RGB", (N, N))
+        layer.paste(g.resize((side, side), Image.LANCZOS), (cx - side // 2, cy - side // 2))
+        whole = Image.new("L", (N, N), 0)
+        whole.paste(alpha.resize((side, side), Image.LANCZOS), (cx - side // 2, cy - side // 2))
+        show = Image.fromarray(np.minimum(np.asarray(whole), np.asarray(seen)))
         pic = room.copy()
-        pic.paste(g.resize((side, side), Image.LANCZOS), (cx - side // 2, cy - side // 2), alpha.resize((side, side), Image.LANCZOS))
+        pic.paste(layer, (0, 0), show)
         return pic
 
     gnomes, rooms = {}, {}
@@ -108,7 +121,8 @@ def main():
     for g_key, r_key in (("claymation", "watercolor"), ("watercolor", "gouache"), ("gouache", "claymation")):
         if g_key in gnomes and r_key in rooms:
             put_back(rooms[r_key], gnomes[g_key]).save(os.path.join(args.out, "mix_%s_gnome_in_%s_room.jpg" % (g_key, r_key)), quality=90)
-    json.dump(R, open(os.path.join(args.out, "reference_transfer_results.json"), "w"), indent=1)
+    if not args.recomposite:
+        json.dump(R, open(os.path.join(args.out, "reference_transfer_results.json"), "w"), indent=1)
     print(json.dumps(R), flush=True)
     print("REFERENCE DONE", flush=True)
 

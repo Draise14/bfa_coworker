@@ -457,3 +457,23 @@ Does not fit: not local-first; no people or characters; one shot per run.
   light only: soft, directionless shading that sits well under any lamp. Then the splat a dream gives should carry **no key light**,
   whether the dream took its light from the scene's lamps or invented its own. Key light is the scene's job, afterwards.
   (Fits what the bust showed: "broad colour x fine drawing" keeps the small, local shading and takes off the broad, directional light.)
+
+## Kiri Engine's 3DGS add-on: inspiration only (maintainer's decision, 2026-12-31)
+
+**Rule.** The Kiri add-on (github.com/Kiri-Innovation/3dgs-render-blender-addon, GPL-2.0 per its sidebar, moving to
+community maintenance) is a source of ideas only. No code or text is taken from it; its source is not read for
+implementation. What follows is from its public feature list (a copy of the page from October 2026).
+
+**Ideas worth having, in our own words and our own build**
+
+- **A proxy per splat for shadows.** They answer fuzzy splat shadows with a simple mesh stand-in that casts for the
+  splat. Ours would have to keep self-shadowing (the maintainer's worry): the stand-in must also shade the splat
+  itself, not only the floor.
+- **The proxy as the handle for editing.** A base mesh that carries the Gaussians, deformed with ordinary armatures
+  and modifiers. The spike already bound Gaussians to blockout parts and turned the gnome's head that way; the
+  blockout the artist built is the natural proxy.
+- **Edit mode and render mode kept apart**, and light baked into a splat as an option beside live lamps.
+- **Both directions:** edited splats written out again, and mesh data turned into a splat.
+
+**Open on our side, untested:** whether the fuzzy shadows are a lamp setting (softness, shadow resolution) or a
+material setting (how transparency is handled in shadows) before any proxy is built.

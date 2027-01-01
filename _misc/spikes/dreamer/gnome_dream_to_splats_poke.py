@@ -482,6 +482,67 @@ def splice(grp, items):
     return rec
 
 
+def recolour(spec, items, scene):
+    """New colour on the back of ONE splat, from repainted photographs of it.  No second shape.
+
+    Each photograph was taken through a known camera of the splat where it stands, then repainted
+    clean.  Every Gaussian that camera sees (nearest layer), and that the dream camera did not
+    see, takes the colour of the repainted picture where it falls.  Pixels of the repaint that are
+    plain background are left alone: there the repaint moved an edge.
+    """
+    ob0 = S["obs"][spec["item"]]
+    v = read_ply(items[spec["item"]]["ply"]).copy()
+    M = np.array(ob0.matrix_world, dtype=np.float64)
+    p = np.stack([v["x"], v["y"], v["z"]], 1).astype(np.float64) @ M[:3, :3].T + M[:3, 3]
+    ok = v["opacity"] > 0.0
+    size = float(np.linalg.norm(np.percentile(p[ok], 99, axis=0) - np.percentile(p[ok], 1, axis=0)))
+    tol, G_ = float(spec.get("layer", 0.035)) * size, 128
+
+    def seen_by(cam):
+        px, py, z = project(p, cam)
+        ix, iy = np.clip((px * G_ / SIZE).astype(int), 0, G_ - 1), np.clip((py * G_ / SIZE).astype(int), 0, G_ - 1)
+        inside = (px >= 0) & (px < SIZE) & (py >= 0) & (py < SIZE) & (z > 0)
+        near = np.full((G_, G_), np.inf)
+        np.minimum.at(near, (iy[ok & inside], ix[ok & inside]), z[ok & inside])
+        pad = np.pad(near, 1, constant_values=np.inf)
+        near = np.min([pad[dy:dy + G_, dx:dx + G_] for dy in range(3) for dx in range(3)], axis=0)
+        return inside & (z <= near[iy, ix] + tol), px, py
+
+    front, _x, _y = seen_by(cam_numbers(S["cams"][0]))
+    rec = {"gaussians": int(len(v)), "seen_by_the_dream_camera": int(front.sum()), "recoloured_from": {}}
+    done = front.copy()
+    for vw in spec["views"]:
+        cd = bpy.data.cameras.new("Recolour_" + vw["name"])
+        cd.lens, cd.sensor_width = float(vw.get("lens", 50.0)), 36.0
+        co = bpy.data.objects.new("Recolour_" + vw["name"], cd)
+        scene.collection.objects.link(co)
+        G["look_at"](co, tuple(vw["location"]), Vector(vw["target"]))
+        bpy.context.view_layer.update()
+        seen, px, py = seen_by(cam_numbers(co))
+        bpy.data.objects.remove(co)
+        pic = pixels(vw["picture"])[:, :, :3]
+        h, w = pic.shape[:2]
+        u, t = np.clip((px / SIZE * w).astype(int), 0, w - 1), np.clip((py / SIZE * h).astype(int), 0, h - 1)
+        col = pic[t, u].astype(np.float64)
+        bg = np.median(np.concatenate([pic[:40, :40].reshape(-1, 3), pic[:40, -40:].reshape(-1, 3)]), axis=0)
+        take = seen & ~done & (np.abs(col - bg).max(axis=1) > float(spec.get("not_background", 0.07)))
+        for n_k, k in enumerate(("f_dc_0", "f_dc_1", "f_dc_2")):
+            v[k][take] = ((col[take, n_k] - 0.5) / 0.28209).astype(np.float32)
+        done |= take
+        rec["recoloured_from"][vw["name"]] = int(take.sum())
+    rec["seen_by_no_camera_left_as_guessed"] = int((~done & ok).sum())
+    with open(spec["out"], "wb") as fh:
+        fh.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\n" % len(v)).encode("ascii"))
+        for k in v.dtype.names:
+            fh.write(("property float %s\n" % k).encode("ascii"))
+        fh.write(b"end_header\n")
+        fh.write(v.tobytes())
+    ob, how = import_splat(spec["name"], spec["out"])
+    ob.matrix_world = ob0.matrix_world.copy()
+    S["obs"][spec["name"]] = ob
+    return rec
+
+
 def splat_material(ob, on=True, mix=1.0):
     """A real splat that takes light: it arrives with no material; give it one whose surface is diffuse, not emission.
 
@@ -1198,6 +1259,12 @@ def tick():
                     R.setdefault("splice", {})[grp["name"]] = splice(grp, {it["name"]: it for it in S["man"]["items"]})
                 except Exception:
                     R["errors"].append("splice %s: %s" % (grp["name"], traceback.format_exc()[-1500:]))
+                save()
+            for spec in S["man"].get("recolour", []):              # new colour on the back of one splat, from repainted photographs of it
+                try:
+                    R.setdefault("recolour", {})[spec["name"]] = recolour(spec, {it["name"]: it for it in S["man"]["items"]}, scene)
+                except Exception:
+                    R["errors"].append("recolour %s: %s" % (spec["name"], traceback.format_exc()[-1500:]))
                 save()
             if S["man"].get("capture_views"):                      # photographs of the placed splats from other sides, then stop
                 for nm in hide:

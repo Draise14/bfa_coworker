@@ -764,6 +764,7 @@ def blockout(scene, spec):
         if nm in scene.objects:
             bpy.data.objects.remove(scene.objects[nm])
     turn = Matrix.Rotation(math.radians(float(spec.get("turn_degrees", 0.0))), 4, 'Z')
+    turn = turn @ Matrix.Scale(float(spec.get("scale_all", 1.0)), 4)
     mat = bpy.data.materials.new("Blockout grey")
     mat.use_nodes = True
     bsdf = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -772,7 +773,9 @@ def blockout(scene, spec):
     names = []
     for part in spec["parts"]:
         bm = bmesh.new()
-        if part["kind"] == "cone":
+        if part["kind"] == "box":
+            bmesh.ops.create_cube(bm, size=1.0)
+        elif part["kind"] == "cone":
             bmesh.ops.create_cone(bm, cap_ends=True, segments=64, radius1=part["r1"], radius2=part["r2"], depth=part["depth"])
         else:
             bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=part.get("r", 1.0))
@@ -803,14 +806,23 @@ def hands_on(spec, base):
         scene.render.engine = base.render.engine
         scene.render.resolution_x = scene.render.resolution_y = base.render.resolution_x
         scene.view_settings.view_transform = base.view_settings.view_transform
-        ob = S["obs"][sc["thing"]]
-        if not sc.get("material", True):                         # the splat exactly as made: its own copy, with no material
-            ob = ob.copy()
-            ob.data = ob.data.copy()
-            ob.data.materials.clear()
-            ob.name = sc["thing"] + " (no material)"
-        ob.hide_viewport = False
-        scene.collection.objects.link(ob)
+        for thing in sc.get("things", [sc["thing"]] if sc.get("thing") else []):
+            ob = S["obs"][thing]
+            if not sc.get("material", True):                     # the splat exactly as made: its own copy, with no material
+                ob = ob.copy()
+                ob.data = ob.data.copy()
+                ob.data.materials.clear()
+                ob.name = thing + " (no material)"
+            ob.hide_viewport = False
+            scene.collection.objects.link(ob)
+        if sc.get("blockout"):                                    # the ground truth the dream was painted over, as wires, in its own collection
+            col = bpy.data.collections.new("Blockout (ground truth) " + sc["name"])
+            scene.collection.children.link(col)
+            for nm in R.get("blockout_parts", []):
+                bo = base.objects[nm]
+                bo.hide_viewport = False
+                bo.display_type = 'WIRE'
+                col.objects.link(bo)
         scene.collection.objects.link(floor)
         bd = back.copy()
         bd.data = back.data.copy()

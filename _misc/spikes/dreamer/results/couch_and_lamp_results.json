@@ -1,0 +1,100 @@
+{
+ "seconds": {
+  "unlit": 5.8,
+  "dream_creative": 3.2,
+  "unlit_back_right": 5.1,
+  "unlit_left_side": 5.2
+ },
+ "things": {},
+ "unlit": {
+  "front": {
+   "dream_and_blockout_outlines_overlap": 0.968,
+   "dream_size_over_blockout_size": 1.03,
+   "share_darker_than_three_quarters_of_its_usual_brightness": 0.177,
+   "things": {
+    "couch": {
+     "share_of_the_picture": 0.125,
+     "share_darker_than_three_quarters_before_the_last_step": 0.15,
+     "share_darker_than_three_quarters_after": 0.187,
+     "seconds_flat_repaint_and_splat": 21.4
+    },
+    "floor_lamp": {
+     "share_of_the_picture": 0.018,
+     "share_darker_than_three_quarters_before_the_last_step": 0.326,
+     "share_darker_than_three_quarters_after": 0.369,
+     "seconds_flat_repaint_and_splat": 21.0
+    }
+   },
+   "words_that_found_nothing": []
+  },
+  "back_right": {
+   "dream_and_blockout_outlines_overlap": 0.418,
+   "dream_size_over_blockout_size": 1.46,
+   "share_darker_than_three_quarters_of_its_usual_brightness": 0.096,
+   "things": {
+    "couch_back_right": {
+     "share_of_the_picture": 0.112,
+     "share_darker_than_three_quarters_before_the_last_step": 0.055,
+     "share_darker_than_three_quarters_after": 0.098,
+     "seconds_flat_repaint_and_splat": 20.7
+    },
+    "floor_lamp_back_right": {
+     "share_of_the_picture": 0.016,
+     "share_darker_than_three_quarters_before_the_last_step": 0.317,
+     "share_darker_than_three_quarters_after": 0.409,
+     "seconds_flat_repaint_and_splat": 20.7
+    }
+   },
+   "words_that_found_nothing": []
+  },
+  "left_side": {
+   "dream_and_blockout_outlines_overlap": 0.773,
+   "dream_size_over_blockout_size": 1.28,
+   "share_darker_than_three_quarters_of_its_usual_brightness": 0.176,
+   "things": {
+    "couch_left_side": {
+     "share_of_the_picture": 0.096,
+     "share_darker_than_three_quarters_before_the_last_step": 0.145,
+     "share_darker_than_three_quarters_after": 0.095,
+     "seconds_flat_repaint_and_splat": 21.0
+    },
+    "floor_lamp_left_side": {
+     "share_of_the_picture": 0.013,
+     "share_darker_than_three_quarters_before_the_last_step": 0.313,
+     "share_darker_than_three_quarters_after": 0.351,
+     "seconds_flat_repaint_and_splat": 20.8
+    }
+   },
+   "words_that_found_nothing": []
+  }
+ },
+ "creative_dream": {
+  "outline_kept": 0.986,
+  "lamp": {
+   "share_of_light_explained_by_one_lamp": 0.431,
+   "towards_light_in_scene_axes": [
+    -0.447,
+    -0.774,
+    0.448
+   ],
+   "height_above_horizon_degrees": 26.6,
+   "seen_from_the_camera": "from the left, from above, front-lit",
+   "colour_of_the_lamp": [
+    1.0,
+    0.435,
+    0.252
+   ],
+   "colour_of_the_shade": [
+    0.589,
+    0.511,
+    1.0
+   ],
+   "shade_over_lit_side": 0.27,
+   "background_colour_of_the_dream": [
+    0.212,
+    0.271,
+    0.388
+   ]
+  }
+ }
+}

@@ -1994,3 +1994,48 @@ switched off, to lay over the view. The scenes use a plain white world for the s
 used the viewport's studio light, so they will not look exactly like the board.
 
 Files: `results/dreamer_stages_board.jpg` (replaced), `results/unlit_dream_in_steps.jpg`, `results/stages_results.json` (replaced). One run.
+
+### A couch and a lamp: two things, one light, and a splat spliced from three sides
+
+🛋️ **Overview.** A new scene with two things (a cartoon couch and a floor lamp), the blockout kept as ground truth,
+one scene light, and a first try at the maintainer's question: can a splat be made from several sides, so the back
+is seen and not guessed? The front pipeline works well on two things. The splice from three sides is not usable yet:
+it does put real colour on the back, but the three shells do not line up.
+
+**What was done, and why**
+
+- **Soft light from the start** (the maintainer's idea): the unlit dream is asked for overcast light from every side,
+  and gets no "remove shadows" edit afterwards. The last step takes off only shading broader than 24 pixels, so small
+  shading in creases stays. Front dream against blockout: outlines overlap 0.97, size 1.03.
+- **Two things:** found by word in the unlit dream, each cut out, each its own splat, each stood on the floor.
+- **Three sides:** the blockout rendered from the dream camera and from 120 degrees to either side behind. Each side
+  dreamt, cut and made into splats of its own (6 splats, about 21 s each with its flat repaint).
+- **One light:** a sun read from the lit dream (an edit of the unlit one). One lamp explains only 43 % of that dream's
+  light, so the match is loose: warm, from the left, above, in front.
+
+**Three tries at the splice**
+
+| Try | Rule | Result |
+|---|---|---|
+| 1 | Side dreams given the grey side view and the painted front | The model painted the front again, twice. Useless. |
+| 2 | Side dreams from their own grey view and words only; each Gaussian kept from the nearest camera around the middle | Real backs, but the right end of the couch front went to a camera behind it. |
+| 3 | Each side keeps only the layer its own camera saw; colours moved to the front's; unseen parts from the front's guess | Front kept, back half real teal and half still the dark guess, torn edges. |
+
+**Why it is not there yet**
+
+- The side dreams do not obey the blockout as the front does: outlines overlap 0.42 and 0.77, drawn 1.46 and 1.28
+  times too big, and one grew a third cushion. So the three splats are three slightly different couches.
+- Each splat is placed by its own outline. Height and middle are matched to the front's, depth and width are not
+  (widths 2.74, 3.31, 2.76 m), so the shells sit a few centimetres apart and show through each other.
+
+**What to try next:** photograph the front splat from behind and repaint that picture, so every side starts from
+the same shape; or a generator that takes several views at once (not looked for yet).
+
+**The file.** `build/dreamer_spike/hands_on/dreamer_couch_and_lamp.blend` (about 70 MB), left open in Bforartists.
+Scene "1 Front dream only - one sun" and scene "2 Spliced from three sides - one sun"; both hold the blockout as
+wires in a collection "Blockout (ground truth)", the one sun, and the lit dream as the camera's background image
+(switched off).
+
+Files: `results/dreamer_couch_and_lamp_board.jpg`, `results/couch_and_lamp_splice_try_1.jpg`, `..._try_2.jpg`,
+`results/couch_and_lamp_results.json`. Scripts: `comfy/scene_stages_round_trip.py`, `comfy/couch_runner.py`,
+`splice()` in the viewport script. Checked only on made-up data (a ball, a rotation); one run per try.

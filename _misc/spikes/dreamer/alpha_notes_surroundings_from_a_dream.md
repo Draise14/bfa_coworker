@@ -196,3 +196,5 @@ Flat dream → splats (no key light in the 3D). Lit dream → the finished look,
 Files: `results/cube_plate_edge_six_ways.jpg`, `results/cube_plate_edge_blend_fade_360.jpg`,
 `results/cube_plate_edge_blend_fade_faces.jpg`, `results/cube_plate_edge_fade_360.jpg`,
 `results/cube_plate_edge_*_results.json`.
+
+**Several things and several sides (2026-12-31).** 13. Ask the unlit dream for soft light from every side at the start; do not edit shadows out afterwards. 14. A second picture of the painted front makes the model repeat the front: a side is dreamt from its own grey view. 15. Side dreams drift from the blockout far more than the front; splats made from them cannot simply be joined. Every side has to start from one shared shape.

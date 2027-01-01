@@ -1,0 +1,83 @@
+{
+ "seconds": {
+  "unlit": 6.1,
+  "dream_creative": 3.0,
+  "unlit_shell": 5.2
+ },
+ "things": {},
+ "unlit": {
+  "front": {
+   "dream_and_blockout_outlines_overlap": 0.3,
+   "dream_size_over_blockout_size": 2.29,
+   "share_darker_than_three_quarters_of_its_usual_brightness": 0.366,
+   "things": {
+    "gnome": {
+     "share_of_the_picture": 0.02,
+     "share_darker_than_three_quarters_before_the_last_step": 0.396,
+     "share_darker_than_three_quarters_after": 0.348,
+     "seconds_flat_repaint_and_splat": 20.8
+    },
+    "armchair": {
+     "share_of_the_picture": 0.036,
+     "share_darker_than_three_quarters_before_the_last_step": 0.35,
+     "share_darker_than_three_quarters_after": 0.222,
+     "seconds_flat_repaint_and_splat": 21.0
+    },
+    "table": {
+     "share_of_the_picture": 0.007,
+     "share_darker_than_three_quarters_before_the_last_step": 0.371,
+     "share_darker_than_three_quarters_after": 0.333,
+     "seconds_flat_repaint_and_splat": 20.6
+    }
+   },
+   "words_that_found_nothing": []
+  },
+  "shell": {
+   "dream_and_blockout_outlines_overlap": 0.091,
+   "dream_size_over_blockout_size": 10.87,
+   "share_darker_than_three_quarters_of_its_usual_brightness": 0.354,
+   "things": {
+    "room": {
+     "share_of_the_picture": 0.385,
+     "share_darker_than_three_quarters_before_the_last_step": 0.352,
+     "share_darker_than_three_quarters_after": 0.297,
+     "seconds_flat_repaint_and_splat": 21.8
+    }
+   },
+   "words_that_found_nothing": [
+    "gnome",
+    "armchair",
+    "table"
+   ]
+  }
+ },
+ "creative_dream": {
+  "outline_kept": 0.349,
+  "lamp": {
+   "share_of_light_explained_by_one_lamp": 0.46,
+   "towards_light_in_scene_axes": [
+    0.999,
+    -0.022,
+    -0.023
+   ],
+   "height_above_horizon_degrees": -1.3,
+   "seen_from_the_camera": "from the right, front-lit",
+   "colour_of_the_lamp": [
+    1.0,
+    0.305,
+    0.055
+   ],
+   "colour_of_the_shade": [
+    0.376,
+    0.407,
+    1.0
+   ],
+   "shade_over_lit_side": 0.06,
+   "background_colour_of_the_dream": [
+    0.102,
+    0.118,
+    0.145
+   ]
+  }
+ }
+}

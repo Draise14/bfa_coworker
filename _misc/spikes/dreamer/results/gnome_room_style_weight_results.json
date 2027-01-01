@@ -1,0 +1,162 @@
+{
+ "steps": 8,
+ "errors": [],
+ "weight": {
+  "weight_scene_025": {
+   "weight": 0.25,
+   "steps_run": 2,
+   "changed_inside_the_thing": 0.011,
+   "changed_outside_it": 0.009,
+   "seconds": 4.2
+  },
+  "weight_scene_050": {
+   "weight": 0.5,
+   "steps_run": 4,
+   "changed_inside_the_thing": 0.111,
+   "changed_outside_it": 0.015,
+   "seconds": 2.6
+  },
+  "weight_scene_062": {
+   "weight": 0.625,
+   "steps_run": 5,
+   "changed_inside_the_thing": 0.208,
+   "changed_outside_it": 0.029,
+   "seconds": 3.4
+  },
+  "weight_scene_075": {
+   "weight": 0.75,
+   "steps_run": 6,
+   "changed_inside_the_thing": 0.229,
+   "changed_outside_it": 0.055,
+   "seconds": 3.6
+  },
+  "weight_scene_100": {
+   "weight": 1.0,
+   "steps_run": 8,
+   "changed_inside_the_thing": 0.272,
+   "changed_outside_it": 0.203,
+   "seconds": 4.7
+  },
+  "weight_thing_only_025": {
+   "weight": 0.25,
+   "steps_run": 2,
+   "changed_inside_the_thing": 0.007,
+   "changed_outside_it": 0.003,
+   "seconds": 2.1
+  },
+  "weight_thing_only_050": {
+   "weight": 0.5,
+   "steps_run": 4,
+   "changed_inside_the_thing": 0.089,
+   "changed_outside_it": 0.003,
+   "seconds": 2.7
+  },
+  "weight_thing_only_062": {
+   "weight": 0.625,
+   "steps_run": 5,
+   "changed_inside_the_thing": 0.145,
+   "changed_outside_it": 0.004,
+   "seconds": 3.2
+  },
+  "weight_thing_only_075": {
+   "weight": 0.75,
+   "steps_run": 6,
+   "changed_inside_the_thing": 0.186,
+   "changed_outside_it": 0.004,
+   "seconds": 3.7
+  },
+  "weight_thing_only_100": {
+   "weight": 1.0,
+   "steps_run": 8,
+   "changed_inside_the_thing": 0.188,
+   "changed_outside_it": 0.004,
+   "seconds": 4.9
+  },
+  "weight_set_only_025": {
+   "weight": 0.25,
+   "steps_run": 2,
+   "changed_inside_the_thing": 0.005,
+   "changed_outside_it": 0.009,
+   "seconds": 1.9
+  },
+  "weight_set_only_050": {
+   "weight": 0.5,
+   "steps_run": 4,
+   "changed_inside_the_thing": 0.007,
+   "changed_outside_it": 0.014,
+   "seconds": 2.7
+  },
+  "weight_set_only_062": {
+   "weight": 0.625,
+   "steps_run": 5,
+   "changed_inside_the_thing": 0.015,
+   "changed_outside_it": 0.026,
+   "seconds": 3.4
+  },
+  "weight_set_only_075": {
+   "weight": 0.75,
+   "steps_run": 6,
+   "changed_inside_the_thing": 0.024,
+   "changed_outside_it": 0.05,
+   "seconds": 3.7
+  },
+  "weight_set_only_100": {
+   "weight": 1.0,
+   "steps_run": 8,
+   "changed_inside_the_thing": 0.045,
+   "changed_outside_it": 0.197,
+   "seconds": 4.8
+  }
+ },
+ "styles": {
+  "style_claymation": {
+   "seconds": 5.1
+  },
+  "style_cartoon": {
+   "seconds": 4.9
+  },
+  "style_watercolor": {
+   "seconds": 5.1
+  },
+  "mix_claymation_thing_in_watercolor_set": {
+   "changed_inside_the_thing": 0.162,
+   "changed_outside_it": 0.006,
+   "seconds": 4.7
+  },
+  "mix_cartoon_thing_in_claymation_set": {
+   "changed_inside_the_thing": 0.147,
+   "changed_outside_it": 0.005,
+   "seconds": 4.7
+  },
+  "mix_watercolor_thing_in_cartoon_set": {
+   "changed_inside_the_thing": 0.125,
+   "changed_outside_it": 0.004,
+   "seconds": 5.0
+  },
+  "restyle_cartoon_to_watercolor_025": {
+   "weight": 0.25,
+   "changed_from_the_cartoon": 0.009,
+   "seconds": 2.0
+  },
+  "restyle_cartoon_to_watercolor_050": {
+   "weight": 0.5,
+   "changed_from_the_cartoon": 0.027,
+   "seconds": 2.7
+  },
+  "restyle_cartoon_to_watercolor_062": {
+   "weight": 0.625,
+   "changed_from_the_cartoon": 0.06,
+   "seconds": 3.2
+  },
+  "restyle_cartoon_to_watercolor_075": {
+   "weight": 0.75,
+   "changed_from_the_cartoon": 0.153,
+   "seconds": 4.0
+  },
+  "restyle_cartoon_to_watercolor_100": {
+   "weight": 1.0,
+   "changed_from_the_cartoon": 0.268,
+   "seconds": 4.8
+  }
+ }
+}

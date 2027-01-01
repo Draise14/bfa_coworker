@@ -2155,3 +2155,61 @@ much worse. The speckle on the beard stays in every picture, so it comes from th
 - **For the alpha:** splat lamps small, viewport samples 64, shadow rays 4.
 
 Judged by eye on one subject and one lamp; nothing measured. File: `results/dreamer_splat_shadow_settings.jpg`.
+
+### The cozy gnome room: a whole set built from one dream, relit; and styles and dream weight
+
+🏠 **Overview.** A cartoon gnome in a little hobbit-hole room with a fireplace: blockout, one unlit dream, the things
+found by word and made into splats of their own, the emptied room made into one splat, everything stood where the
+blockout has it and lit three ways with real lamps. Then, on pictures only, a dream-weight dial (whole scene, the
+gnome alone, the set alone) and three styles, in step and out of step. The build works end to end and reads as the
+room. The set's walls are thin, and the weight dial is real but steep.
+
+**The build** (`results/dreamer_gnome_room_board.jpg`)
+
+| Piece | How it was placed | Outline overlap with its cut-out |
+|---|---|---|
+| The set (emptied room, 262,144 Gaussians) | middle of the blockout it replaces | 0.48 |
+| Gnome | where its foot meets the floor | 0.80 |
+| Armchair | the same | 0.86 |
+| Table | the same | 0.78 |
+
+- **Worked:** one dream gave a set and three things, each its own object in the scene; "remove the gnome, the
+  armchair and the table" gave a clean empty room to build the set from; firelight, daylight and a lantern each
+  light set and things together with shadows between them.
+- **Not right:** the set's plastered walls came out thin or missing in places (beams hang in the air, the sky shows
+  through); the table was cut with a bite where the gnome stood in front of it; nothing has a back (no recolour
+  here); the set is one piece, not tiles.
+- **Why the walls:** the generator makes things, not rooms. Flat walls behind everything else are what it drops.
+  Walls and floor want to be built from the blockout's own planes with the dream laid on as colour, and only the
+  fireplace, beams and window made as things.
+
+**Dream weight** (`results/dreamer_style_and_weight_board.jpg`, rows A to C). The dial: the dream starts from the
+source picture and runs only the last part of its 8 steps.
+
+| Weight | Whole scene: change inside the gnome / outside | Gnome only: inside / outside | Set only: inside / outside |
+|---|---|---|---|
+| 25 % | 0.011 / 0.009 | 0.007 / 0.003 | 0.005 / 0.009 |
+| 50 % | 0.111 / 0.015 | 0.089 / 0.003 | 0.007 / 0.014 |
+| 62 % | 0.208 / 0.029 | 0.145 / 0.004 | 0.015 / 0.026 |
+| 75 % | 0.229 / 0.055 | 0.186 / 0.004 | 0.024 / 0.050 |
+| 100 % | 0.272 / 0.203 | 0.188 / 0.004 | 0.045 / 0.197 |
+
+- **It is a dial, and the mask holds:** with the gnome alone, nothing outside him moves (0.003 to 0.004).
+- **It is steep and uneven:** nothing at 25 %, the gnome appears at 50 %, the room only between 75 and 100 %. A
+  small bright thing answers long before big grey walls do. Five even steps on the dial are not five even looks.
+- **From a grey source it cannot add "a little detail":** there is nothing to keep. The case the maintainer asked
+  about (a strong base render, small extras) needs a finished render as the source; row F is the nearest test.
+
+**Styles** (rows D to F)
+
+- **In step:** claymation, cartoon and watercolour all hold the layout. Watercolour is clearly its own look;
+  claymation and cartoon are close to each other.
+- **Out of step:** the mask holds (outside the gnome changes at most 0.006), but the gnome re-dreamt alone in his
+  small patch is poor: faces break. He wants dreaming large and alone, then putting back.
+- **Style by weight** (cartoon towards watercolour): gradual and usable from 50 to 75 %; at 100 % the drawing loosens.
+
+**The file.** `build/dreamer_spike/hands_on/dreamer_gnome_room.blend`, left open: "1 Unlit splats - no lights",
+"2 Firelight", "3 Daylight", "4 Lantern", the blockout as wires in each.
+
+Scripts: `comfy/room_runner.py`, `comfy/style_weight_round_trip.py`, `--shell` in `comfy/scene_stages_round_trip.py`.
+One run; styles and weights are pictures only, nothing of them was built in 3D.

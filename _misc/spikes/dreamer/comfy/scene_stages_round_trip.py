@@ -40,12 +40,10 @@ UNLIT = ("The picture is a plain grey model of a couch and a floor lamp. Paint i
          "overcast sky: it comes from every side at once. No cast shadows, no dark side, no bright side, no highlights; only the gentle soft "
          "shading that lives in creases and under overhangs. Every thing stays exactly where the grey model has it and exactly that size. Plain "
          "flat pale grey background and floor, nothing else in the picture.")
-OTHER_SIDE = ("The first picture is a plain grey model of a couch and a floor lamp, seen from another side. The second picture shows the same couch "
-              "and the same lamp already painted, seen from the front. Paint the first picture as exactly those two things seen from this side: the "
-              "same colours, the same materials, the same cartoon style; what the front did not show (the back of the couch, the back of the lamp) "
-              "is painted plainly in the same colours and materials. The light is soft and even, as under a bright overcast sky, from every side at "
-              "once: no cast shadows, no dark side, no highlights; only the gentle soft shading in creases and under overhangs. Every thing stays "
-              "exactly where the grey model has it and exactly that size. Plain flat pale grey background and floor, nothing else in the picture.")
+# A first try gave the model the side's grey model AND the painted front ("paint the first as the things in the second").
+# It ignored the grey model and painted the front again, twice.  So a side is dreamt from its own grey model and words alone.
+OTHER_SIDE = (UNLIT + " The two things are seen from behind and to one side, exactly as the grey model shows them: the back of the couch is one "
+              "plain teal panel of the same fabric, and the orange cushions show only where the grey model shows them.")
 CREATIVE = ("Repaint this picture with new lighting and change nothing else. It is evening: a low, warm sun shines in from the left through a "
             "window; the right sides are in cool blue shade; long shadows fall to the right on the floor. Keep every shape, outline, colour patch "
             "and detail exactly where it is and exactly the same size. Same background.")
@@ -175,7 +173,7 @@ def main():
     groups = {it["word"]: [{"item": it["name"], "camera": cam}] for it in items}
     for n_v, vw in enumerate(views):
         vb = load(vw["blockout"])
-        vu = dream("unlit_" + vw["name"], [vb, unlit], OTHER_SIDE, args.seed + 20 + n_v)
+        vu = dream("unlit_" + vw["name"], [vb], OTHER_SIDE, args.seed)
         more, R["unlit"][vw["name"]], _s = things_of(vw["name"], vu, vb)
         for it in more:
             it["camera"] = {"location": vw["location"], "target": vw["target"], "lens": vw.get("lens", 50.0)}
@@ -216,8 +214,8 @@ def main():
                                     "sun_angle_degrees": 2.0, "ambient": 0.6, "backdrop": light["background_colour_of_the_dream"]}}}
         if args.hands_on_file:
             man["hands_on"] = {"save_to": args.hands_on_file, "ambient_scale": 0.5, "scenes": [
-                {"name": "1 Spliced from three sides - one sun", "things": joined, "rig": "one_sun", "blockout": True, "behind": os.path.join(args.out, "dream_creative.png")},
-                {"name": "2 Front dream only - one sun", "things": front, "rig": "one_sun", "blockout": True, "behind": os.path.join(args.out, "dream_creative.png")}]}
+                {"name": "1 Front dream only - one sun", "things": front, "rig": "one_sun", "blockout": True, "behind": os.path.join(args.out, "dream_creative.png")},
+                {"name": "2 Spliced from three sides - one sun", "things": joined, "rig": "one_sun", "blockout": True, "behind": os.path.join(args.out, "dream_creative.png")}]}
         json.dump(man, open(args.manifest_out, "w", encoding="utf-8"), indent=1)
     with open(os.path.join(args.out, "scene_stages_results.json"), "w", encoding="utf-8") as fh:
         json.dump(R, fh, indent=1)

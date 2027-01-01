@@ -45,6 +45,8 @@ then `alpha_notes_surroundings_from_a_dream.md` (the numbered rules), then the R
 - **Per object / per set** = the same inside a mask / its inverse. The mask holds (change outside it 0.003 to 0.006).
 - **A small thing is dreamt large and alone, then put back.** In its own small patch it breaks.
 - **Styles** (claymation, cartoon, watercolour) hold the layout, in step and out of step.
+- **A reference picture** (world reference, character sheet) as a second picture: palette and some manner arrive on the
+  tagged part, light does not; a character's strongest own colours resist the sheet.
 
 ## ❌ What failed, so nobody repeats it
 

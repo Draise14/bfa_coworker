@@ -1,0 +1,29 @@
+{
+ "errors": [],
+ "seconds": {
+  "sheet_claymation": 5.1,
+  "world_claymation": 2.4,
+  "gnome_claymation": 7.8,
+  "room_claymation": 7.8,
+  "sheet_watercolor": 2.7,
+  "world_watercolor": 2.4,
+  "gnome_watercolor": 7.7,
+  "room_watercolor": 7.8,
+  "sheet_gouache": 2.7,
+  "world_gouache": 2.4,
+  "gnome_gouache": 7.9,
+  "room_gouache": 7.8
+ },
+ "room_claymation": {
+  "changed_in_the_room": 0.04,
+  "changed_inside_the_gnome": 0.017
+ },
+ "room_watercolor": {
+  "changed_in_the_room": 0.06,
+  "changed_inside_the_gnome": 0.041
+ },
+ "room_gouache": {
+  "changed_in_the_room": 0.07,
+  "changed_inside_the_gnome": 0.033
+ }
+}

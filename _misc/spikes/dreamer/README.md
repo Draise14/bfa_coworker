@@ -2263,3 +2263,29 @@ soften the last unlit step, or the style is delit away with the shadows.
 Scripts: `--complete`, `--describe`, `--unlit-from` in `comfy/scene_stages_round_trip.py`; `comfy/restyle_round_trip.py`;
 `comfy/gradient_runner.py`. One run (a first start failed on a name used twice in my script). 24 splats, 33 shots.
 No hands-on file for this one.
+
+### A reference picture onto tagged parts of the view: a character sheet, a world reference, three looks
+
+🖼️ **Overview.** The last view-to-dream question: can a reference picture, not words, decide how a tagged part of
+the view is painted? A character sheet for the gnome and a world reference for the room, in claymation, watercolour
+and gouache/oil, each with clothes and wall colours the source does not have. The world reference arrives well:
+the room takes its colours and some of its way of painting, and the gnome is left alone. The character sheet
+arrives only in part: the coat and boots change, the hat stays red in all three. Pictures only.
+
+| Look | Sheet asked for | Gnome got | World asked for | Room got |
+|---|---|---|---|---|
+| Claymation | blue hat, mustard coat, red scarf | mustard coat; hat still red | teal walls, dark wood | teal walls, yes |
+| Watercolour | purple hat, orange coat, green mittens | orange coat; hat still red | lavender walls, honey wood | lavender walls, washes, yes |
+| Gouache / oil | green hat, crimson coat, black boots | crimson coat, black boots; hat still red | deep red walls, firelit night | red walls and a framed painting; not the firelight |
+
+- **How:** references were dreamt here (nothing from elsewhere). The gnome is his completed cut-out, alone and large,
+  with the sheet as a second picture, started from himself at 7 of 8 steps. The room is the finished cartoon picture
+  with the world reference as a second picture, started from itself at 7 of 8 steps, held to everything but the gnome.
+- **The mask holds again:** the room changes 0.04 to 0.07, the gnome inside it 0.02 to 0.04.
+- **Why the hat stays:** starting from the gnome himself keeps his strongest colour. The sheet needs a lower start
+  (more of the steps), or the gnome's colour taken out first (start from his unlit grey model).
+- **Light does not come over** from the world reference; it has to be asked for in words, as before.
+- **Out of step** (gnome from one sheet, room from another world) is only putting two results together, and works.
+- The model writes nonsense lettering on sheets; harmless here.
+
+File: `results/dreamer_reference_transfer_board.jpg`. Script: `comfy/reference_transfer_round_trip.py`. One run, 12 dreams.

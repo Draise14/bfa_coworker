@@ -90,7 +90,7 @@ requests only, never merged by the agent.
 | 1 | Dream weight on the whole scene | ✅ works: 25 / 50 / 75 % hold the view, 100 % is a directed dream with room to move |
 | 2 | Dream weight per object | ✅ works: mask from the 3D scene; the paintable region grows with the weight; outline read back from the dream |
 | 3 | Dream direction per scene | 🚧 words and a world reference picture work for palette and manner; light only by words |
-| 4 | Dream direction per prop | 🚧 words per tag inside the tag's own mask (in test); a character sheet arrives only in part |
+| 4 | Dream direction per prop | 🚧 words per tag inside the tag's own mask bind a word to a place (no invented fireplace) but give a patchwork; a character sheet arrives only in part |
 | 5 | Dream variation by seed | 📝 not tested as a control (every poke used fixed seeds) |
 | 6 | Dream light, or delight, by weight | 📝 not built: the splat material has a dial between "as painted" and "takes lamps"; delighting is on or off |
 

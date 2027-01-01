@@ -2370,3 +2370,29 @@ trigger, so render the source without cast shadows; and dream each tagged box in
 words, as the gnome is (the masks come free from the scene).
 
 File: `results/dreamer_block_gnome_weight_board.jpg`, `results/block_gnome_weight_results.json`. 36 dreams, one run. Pictures only.
+
+### Tags inside their own masks; the gnome kept clear of the table; a 75 % that moves
+
+🏷️ **Overview.** Three fixes asked for after the last round: stop things being invented below 100 %, let 75 % move
+nearly as far as 100 % on the gnome, and (seen by the maintainer while this ran) stop the gnome's feet being painted
+into the table. Dreaming tag by tag, each inside its own mask from the 3D scene with its own words, does stop the
+second fireplace: the fireplace is painted where its box is and nowhere else. It costs the picture its unity. The
+gnome's 75 % now moves, and he stays clear of the table. The shadowless source did **not** come out shadowless, so
+that half of the idea is still untested.
+
+| Track | Second fireplace invented? | Outside every tag, change at 75 % | Unity of the picture |
+|---|---|---|---|
+| Whole view, one dream | yes, at 50 and 75 %, in all three looks | 0.16 | one painting |
+| Tag by tag (8 dreams) | no, at any weight | 0.03 | patchwork: each part lit and drawn by itself, beams heavy on the walls, rug lost at low weight |
+
+- **Tags must act inside masks** to bind a word to a place; that is now shown both ways (words alone failed last round).
+- **The patchwork** comes from eight separate dreams, each seeing the others only as what is already painted. A last
+  low-weight dream over the whole view (25 %, which invents nothing) is the obvious thing to try to pull it together.
+- **The gnome alone:** his grown region is cut back wherever another prop shows in the view, so the table stays whole.
+  75 % now starts from nothing inside his region with the sharp view as guide, and is close to 100 % in how far he is redrawn.
+- **Not shadowless:** the second render switched off the shadow of the spike's own sun, but the picture still has
+  cast shadows (another lamp of the scene casts them). My mistake; the source used here has shadows.
+- 8 dreams a view in place of 1: about 35 s in place of 4 s.
+
+Files: `results/dreamer_tagged_scene_board.jpg`, `results/tagged_scene_results.json`. Scripts:
+`comfy/tagged_scene_round_trip.py`, `comfy/tagged_runner.py`; `render_masks` in the viewport script. 36 + 12 dreams.

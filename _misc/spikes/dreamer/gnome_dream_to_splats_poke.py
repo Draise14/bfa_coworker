@@ -545,6 +545,20 @@ def recolour(spec, items, scene):
     ob, how = import_splat(spec["name"], spec["out"])
     ob.matrix_world = ob0.matrix_world.copy()
     S["obs"][spec["name"]] = ob
+    if spec.get("also_solid"):                                    # the same splat without its faint Gaussians, to see what they do to shadows
+        lim = float(spec["also_solid"])
+        keep = v["opacity"] > math.log(lim / (1.0 - lim))
+        path = spec["out"].replace(".ply", "_solid.ply")
+        with open(path, "wb") as fh:
+            fh.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\n" % int(keep.sum())).encode("ascii"))
+            for k in v.dtype.names:
+                fh.write(("property float %s\n" % k).encode("ascii"))
+            fh.write(b"end_header\n")
+            fh.write(v[keep].tobytes())
+        ob2, _how = import_splat(spec["name"] + "_solid", path)
+        ob2.matrix_world = ob0.matrix_world.copy()
+        S["obs"][spec["name"] + "_solid"] = ob2
+        rec["without_faint_gaussians"] = {"kept": int(keep.sum()), "cut": int((~keep).sum()), "faint_means_opacity_under": lim}
     return rec
 
 
@@ -1405,6 +1419,31 @@ def tick():
                     fill.data.use_shadow = False
                     fill.hide_viewport = False
                 R.setdefault("rigs_used", {})[name] = key
+            # settings tried per shot, by a word in the shot's name: {"word": [["eevee.taa_samples", 64], ["light.shadow_soft_size", 0.0], ...]}
+            for path, old in S.pop("tweaked", []):                # first back to how it was
+                try:
+                    setattr(path[0], path[1], old)
+                except Exception:
+                    pass
+            S["tweaked"], S["wait"] = [], None
+            for word, sets in S["man"].get("tweaks", {}).items():
+                if word not in name:
+                    continue
+                for key, val in sets:
+                    kind, attr = key.split(".", 1)
+                    if kind == "wait":
+                        S["wait"] = float(val)
+                        continue
+                    targets = {"eevee": [scene.eevee], "light": [o.data for o in scene.objects if o.type == 'LIGHT' and not o.hide_viewport],
+                               "material": [m for m in bpy.data.materials if m.name.startswith("Dreamer splat")]}.get(kind, [])
+                    for tg in targets:
+                        try:
+                            old = getattr(tg, attr)
+                            setattr(tg, attr, val)
+                            S["tweaked"].append(((tg, attr), old))
+                            R.setdefault("tweaks", {}).setdefault(name, {})[key] = [repr(old), repr(getattr(tg, attr))]
+                        except Exception as ex:
+                            R.setdefault("tweaks", {}).setdefault(name, {})[key] = "not there: " + str(ex)[:120]
             if "with_sun" in name:                                # sun together with the world (show() takes the sun away when the world is on)
                 S["space"].shading.type = 'RENDERED'
                 S["space"].shading.use_scene_lights = True
@@ -1422,6 +1461,8 @@ def tick():
                 through(view)
             S["shot"] = name
             S["phase"] = "shot_take"
+            if S.get("wait"):
+                return S["wait"]
             return 4.0 if lights else 1.5
         if ph == "capture_set":
             if not S["capture"]:

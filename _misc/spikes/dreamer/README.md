@@ -2532,3 +2532,44 @@ watercolour references arrive more faintly than the claymation ones.
 
 Files: `results/dreamer_seeds_and_reference_weight_board.jpg`, `results/dreamer_world_tag_board.jpg`,
 `results/seeds_reference_world_results.json`. `--others` in `comfy/tagged_scene_round_trip.py`. One run, 56 pictures.
+
+### The dreams in the viewport, and the gnome put back by depth
+
+🖥️ **Overview.** Two things the maintainer asked for. First, a fault: a gnome dreamt strongly lost his place in depth,
+because the whole region he was dreamt in was pasted back, chair and all. He is now put back by depth. Second: what
+does all this look like *in the interface*? Every control is shown on one watercolour scene inside a real
+Bforartists window, the dream lying in the viewport through the camera and a panel of the drafted controls beside
+it, as a grid of frames and as a full-screen video. The panel is a mock-up: the pictures are real spike results made
+beforehand, and the sliders are not wired to anything.
+
+**Put back by depth** (`results/dreamer_depth_put_back_before_after.jpg`)
+
+| Own dream weight | New outline against his mask (overlap / size) | Of the region he was dreamt in, left as it was behind him |
+|---|---|---|
+| 25 % | 0.93 / 0.96 | 2,053 of 41,685 px |
+| 50 % | 0.89 / 0.95 | 7,587 of 48,004 |
+| 75 % | 0.82 / 1.07 | 16,232 of 60,826 |
+| 100 % | 0.68 / 1.48 | 27,157 of 84,810 |
+
+- **The cause:** to let him outgrow his outline he is dreamt in a grown region, which may run over what stands behind
+  him (the chair). The dream repaints everything in that region; pasting it all back changed the chair or drew it in
+  front of him.
+- **The fix:** his outline is read back from the dream; only that outline (and where he stood) is taken, laid over
+  what is behind him. What stands in front (the table) is never dreamt and stays on top. The rest of the region
+  keeps the picture it had: up to a third of it at 100 %, which the dream had changed by about 0.1.
+- **His own seed at 100 %** now gives four different gnomes (size 1.4 to 1.8 of his mask) with the room unmoved.
+- Still by segmenter: the outline is found by the word "gnome" in the dreamt picture. A thing the segmenter cannot
+  name would need another way.
+
+**In the viewport** (`results/dreamer_in_viewport_grid.jpg`, `results/dreamer_in_the_viewport.mp4`, 57 s)
+
+- A real Bforartists 5.3.1 window at 1920 x 1000: the half-blocked scene, the dream as the camera's background
+  image at full strength, and a "Dreamer (mock-up)" tab in the sidebar with the controls in four boxes (Scene, Tag,
+  Object, World); the control each frame is about is marked.
+- 39 frames: dream weight (6), tag bias (5), the gnome's own dream weight (5) and seed (4), scene-light influence (5),
+  reference weight (5), world backdrop (4), world light (5).
+- At dream weight 0 % the frame is the viewport itself, with no picture.
+
+`interface` in the viewport script's manifest; `put_back_by_depth()` and `--gnome-fix` in
+`comfy/tagged_scene_round_trip.py`; `comfy/make_viewport_video.py`. One run each (a first interface run stopped on
+a mistake of mine in the script).

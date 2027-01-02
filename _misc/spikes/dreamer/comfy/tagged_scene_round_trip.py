@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
     ap.add_argument("--depths", default="", help="JSON: how far each tag stands from the camera; a tag may grow over what stands behind it, never over what stands in front")
     ap.add_argument("--no-gnome-track", action="store_true")
+    ap.add_argument("--others", action="store_true", help="seed per object, reference weight, and the world tag (backdrop, world light)")
+    ap.add_argument("--refs", default="", help="folder with world_<look>.jpg and sheet_<look>.jpg")
     ap.add_argument("--dials", action="store_true", help="three dials as ladders: dream weight up to the full dream, tag bias, scene-light influence")
     ap.add_argument("--looks", default="", help="comma-separated looks to run (default: all)")
     ap.add_argument("--scene-light-words", default="", help="the scene's own lamps, said in words (written from the lamps' data)")
@@ -207,6 +209,96 @@ def main():
             json.dump(R, open(os.path.join(args.out, "dials_results.json"), "w"), indent=1)
         print(json.dumps(R), flush=True)
         print("DIALS DONE", flush=True)
+        return
+
+    if args.others:
+        STEP = {25: 3, 50: 2, 75: 1, 100: 0}
+        SET = [t for t in ("walls", "floor", "rug", "fireplace", "window") if t in masks]
+        set_mask = np.zeros((N, N), dtype=np.float32)
+        for t in SET:
+            set_mask = np.maximum(set_mask, np.asarray(masks[t], dtype=np.float32))
+        set_img = Image.fromarray(set_mask.astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))
+        sky_img = Image.fromarray((255 - np.where(tagged_any, 255, 0)).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2))   # what no tag covers: the world behind the set
+        all_img = Image.fromarray(np.where(tagged_any, 255, 0).astype(np.uint8)).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(2))
+        gm = np.asarray(masks["gnome"]) > 127
+
+        def build(look, scene_seed, gnome_seed, upto_gnome=False):
+            """The tagged picture: every tag in its mask.  Each tag's seed comes from the scene's seed; the gnome may have his own."""
+            cur = src
+            for n_t, (tag, words) in enumerate(TAGS):
+                if tag not in masks:
+                    continue
+                if tag == "gnome" and upto_gnome:
+                    return cur
+                seed = gnome_seed if tag == "gnome" else scene_seed + n_t
+                got = run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. Soft even light. It stays exactly where the grey model has it and "
+                          "exactly that size. Nothing else is added." % (words, look["style"]), seed, [src], start=cur, start_step=0, mask=region(tag, 9, 2))
+                cur = got if got is not None else cur
+            return cur
+
+        def gnome_on(cur, look, seed):
+            got = run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. Soft even light. It stays exactly where the grey model has it and "
+                      "exactly that size. Nothing else is added." % (TAGS[-1][1], look["style"]), seed, [src], start=cur, start_step=0, mask=region("gnome", 9, 2))
+            return got if got is not None else cur
+
+        for key, look in looks.items():
+            t0 = time.perf_counter()
+            S0, G0 = args.seed, args.seed + 7
+            # 1. seeds.  The gnome's own seed changes, the scene's stays: only he should change.
+            before = build(look, S0, G0, upto_gnome=True)
+            base = gnome_on(before, look, G0)
+            base.save(os.path.join(args.out, "seed_%s_base.jpg" % key), quality=90)
+            for n_s in (1, 2, 3, 4):
+                g = gnome_on(before, look, G0 + 100 * n_s)
+                g.save(os.path.join(args.out, "seed_gnome_%s_%d.jpg" % (key, n_s)), quality=90)
+                d = np.abs(A(g) - A(base)).mean(axis=2)
+                R["seed_gnome_%s_%d" % (key, n_s)] = {"changed_inside_the_gnome": round(float(d[gm].mean()), 3), "changed_outside_him": round(float(d[~gm].mean()), 3)}
+            #    The scene's seed changes, the gnome keeps his own: everything but he should change.
+            for n_s in (1, 2, 3, 4):
+                g = build(look, S0 + 100 * n_s, G0)
+                g.save(os.path.join(args.out, "seed_scene_%s_%d.jpg" % (key, n_s)), quality=90)
+                d = np.abs(A(g) - A(base)).mean(axis=2)
+                R["seed_scene_%s_%d" % (key, n_s)] = {"changed_inside_the_gnome": round(float(d[gm].mean()), 3), "changed_outside_him": round(float(d[~gm].mean()), 3)}
+            # 2. reference weight.  A world reference on the set; a character sheet on the gnome.
+            for kind, mask_img, words in (("world", set_img, "Repaint the marked parts of the first picture (walls, floor, fireplace, window, rug) in the colours and the way of painting of the "
+                                            "second picture. Every part stays exactly where it is and exactly the same size."),
+                                           ("sheet", region("gnome", 9, 2), "Repaint the gnome marked in the first picture as the character of the second picture: the same clothes, the same "
+                                            "colours, the same way of painting. He keeps his place and his size.")):
+                f = os.path.join(args.refs, "%s_%s.jpg" % (kind, key))
+                if not (args.refs and os.path.exists(f)):
+                    continue
+                ref = Image.open(f).convert("RGB").resize((N, N), Image.LANCZOS)
+                ref.save(os.path.join(args.out, "ref_%s_%s_picture.jpg" % (kind, key)), quality=90)
+                for w in (25, 50, 75, 100):
+                    got = run(words, args.seed + 60, [base if w < 100 or kind == "world" else src, ref], start=base, start_step=STEP[w], mask=mask_img)
+                    if got is not None:
+                        got.save(os.path.join(args.out, "ref_%s_%s_%03d.jpg" % (kind, key, w)), quality=90)
+            # 3. the world tag: what stands behind the set, and the light it gives, each with its own influence
+            world = "a clear night sky full of stars over dark rolling hills, with a large pale moon"
+            for w in (25, 50, 75, 100):
+                got = run("In this picture, paint the marked part, the world behind and around the little room, as %s, painted as %s. Nothing of the room changes." % (world, look["style"]),
+                          args.seed + 70, [base], start=base, start_step=STEP[w], mask=sky_img)
+                if got is not None:
+                    got.save(os.path.join(args.out, "world_backdrop_%s_%03d.jpg" % (key, w)), quality=90)
+                    if w == 100:
+                        with_sky = got
+            lit0 = None
+            for w in (25, 50, 75, 100):
+                got = run("Repaint the marked part of this picture, the little room and everything in it, with new lighting and change nothing else. It is lit by the world "
+                          "around it: cool, pale moonlight from the night sky, from above, and deep blue shade. As %s. Keep every shape, outline, colour patch and detail "
+                          "exactly where it is and exactly the same size." % look["style"], args.seed + 71, [base], start=base, start_step=STEP[w], mask=all_img)
+                if got is not None:
+                    got.save(os.path.join(args.out, "world_light_%s_%03d.jpg" % (key, w)), quality=90)
+                    lit0 = got
+            if lit0 is not None:
+                got = run("In this picture, paint the marked part, the world behind and around the little room, as %s, painted as %s. Nothing of the room changes." % (world, look["style"]),
+                          args.seed + 70, [lit0], start=lit0, start_step=0, mask=sky_img)
+                if got is not None:
+                    got.save(os.path.join(args.out, "world_both_%s.jpg" % key), quality=90)
+            R["seconds_" + key] = round(time.perf_counter() - t0, 1)
+            json.dump(R, open(os.path.join(args.out, "others_results.json"), "w"), indent=1)
+        print(json.dumps(R), flush=True)
+        print("OTHERS DONE", flush=True)
         return
 
     if args.tag_weight:

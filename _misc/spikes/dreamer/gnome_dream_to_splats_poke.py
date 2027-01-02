@@ -1040,6 +1040,86 @@ def blockout(scene, spec):
     return names
 
 
+def position_material(what="Position"):
+    """A material that shows where each point of a surface is in the scene (or which way it faces), as plain numbers."""
+    m = bpy.data.materials.new("Dreamer " + what)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    em = nt.nodes.new("ShaderNodeEmission")
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    nt.links.new(geo.outputs[what], em.inputs["Color"])
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    return m
+
+
+def bake_numbers(src, what, path, scene, size=1024):
+    """Where each texel of a thing's own UV map is in the scene (or which way it faces), saved as an array, top row first."""
+    ob = src.copy()
+    ob.data = src.data.copy()
+    scene.collection.objects.link(ob)
+    mat = position_material(what)
+    ob.data.materials.clear()
+    ob.data.materials.append(mat)
+    img = bpy.data.images.new("Numbers " + what, size, size, alpha=True, float_buffer=True)
+    img.colorspace_settings.name = 'Non-Color'
+    bn = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    bn.image = img
+    for nd in mat.node_tree.nodes:
+        nd.select = False
+    bn.select = True
+    mat.node_tree.nodes.active = bn
+    eng = scene.render.engine
+    scene.render.engine = 'CYCLES'
+    scene.cycles.samples = 1
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    ob.hide_viewport = ob.hide_render = False
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.context.view_layer.update()
+    try:
+        with bpy.context.temp_override(window=S["win"], screen=S["win"].screen, area=S["area"], region=S["region"], active_object=ob, object=ob, selected_objects=[ob]):
+            bpy.ops.object.bake(type='EMIT', margin=0)
+        buf = np.empty(size * size * 4, dtype=np.float32)
+        img.pixels.foreach_get(buf)
+        np.save(path, buf.reshape(size, size, 4)[::-1])
+    finally:
+        scene.render.engine = eng
+        bpy.data.objects.remove(ob)
+    return os.path.exists(path)
+
+
+def displace_by_view(ob, spec):
+    """Move the points of a mesh that one camera sees, along that camera's line of sight, by a map of distances (metres, positive = away)."""
+    D, P = np.load(spec["delta"]), np.load(spec["position"])
+    H, W = D.shape
+    M = Matrix(spec["matrix"])
+    Mi, eye, f = M.inverted(), M.translation, float(spec.get("lens", 50.0)) / 36.0
+    k, tol = float(spec.get("strength", 1.0)), float(spec.get("tolerance", 0.03))
+    mw = ob.matrix_world
+    mwi, rot = mw.inverted(), mw.to_3x3()
+    moved, far = 0, 0.0
+    for v in ob.data.vertices:
+        w = mw @ v.co
+        c = Mi @ w
+        if c.z > -1e-6:
+            continue
+        col, row = int((0.5 + f * c.x / -c.z) * W), int((0.5 - f * c.y / -c.z) * H)
+        if not (0 <= col < W and 0 <= row < H) or P[row, col, 3] < 0.5 or (Vector(P[row, col, :3].tolist()) - w).length > tol:
+            continue                                               # outside the picture, or behind something from this camera
+        ray = (w - eye).normalized()
+        facing = max(0.0, -ray.dot((rot @ v.normal).normalized()))   # fades out towards the outline, so the seen and unseen parts stay joined
+        d = float(D[row, col]) * k * facing
+        if abs(d) > 1e-5:
+            v.co = mwi @ (w + ray * d)
+            moved += 1
+            far = max(far, abs(d))
+    ob.data.update()
+    return {"points": len(ob.data.vertices), "moved": moved, "furthest_m": round(far, 4)}
+
+
 def hands_on(spec, base):
     """One file to open and play with: a scene per light setup, each with the splat, its own lamps, world and backdrop.
 
@@ -1366,6 +1446,35 @@ def tick():
                     scene.camera = vc
                     scene.render.filepath = pv["to"]
                     bpy.ops.render.render(write_still=True)
+                    extra = {"matrix": [[float(x) for x in row] for row in vc.matrix_world]}
+                    if pv.get("position_to"):                      # where each pixel of that picture is in the scene: one sample a pixel, no blending at edges
+                        try:
+                            vl = bpy.context.view_layer
+                            st = scene.render.image_settings
+                            keep = (st.file_format, st.color_depth, scene.render.filter_size, scene.eevee.taa_render_samples)
+                            vl.material_override = position_material()
+                            st.file_format, st.color_depth = 'OPEN_EXR', '32'
+                            scene.render.filter_size, scene.eevee.taa_render_samples = 0.01, 1
+                            scene.render.filepath = pv["position_to"] + ".exr"
+                            bpy.ops.render.render(write_still=True)
+                            vl.material_override = None
+                            st.file_format = keep[0]
+                            st.color_depth = keep[1]
+                            scene.render.filter_size, scene.eevee.taa_render_samples = keep[2], keep[3]
+                            pim = bpy.data.images.load(pv["position_to"] + ".exr")
+                            buf = np.empty(pim.size[0] * pim.size[1] * 4, dtype=np.float32)
+                            pim.pixels.foreach_get(buf)
+                            np.save(pv["position_to"], buf.reshape(pim.size[1], pim.size[0], 4)[::-1])
+                            bpy.data.images.remove(pim)
+                            extra["position"] = os.path.exists(pv["position_to"])
+                        except Exception:
+                            R["errors"].append("position %s: %s" % (pv["name"], traceback.format_exc()[-900:]))
+                    for key, what in (("uv_position_to", "Position"), ("uv_normal_to", "Normal")):
+                        if pv.get(key):
+                            try:
+                                extra[key] = bake_numbers(tagged[0], what, pv[key], scene)
+                            except Exception:
+                                R["errors"].append("%s %s: %s" % (key, pv["name"], traceback.format_exc()[-900:]))
                     for o, h in others:
                         o.hide_render = h
                     for o in scene.objects:
@@ -1375,6 +1484,7 @@ def tick():
                     scene.render.image_settings.color_mode = 'RGB'
                     R.setdefault("prop_views", {})[pv["name"]] = {"location": [float(x) for x in loc], "target": [float(x) for x in c], "lens": 50.0,
                                                                    "meshes": [o.name for o in tagged], "rendered": os.path.exists(pv["to"])}
+                    R["prop_views"][pv["name"]].update(extra)
                     bpy.data.objects.remove(vc)
                     save()
                 scene.camera = cam
@@ -1478,6 +1588,18 @@ def tick():
                         ob.name = "%s#%d" % (pj["name"], n_o)
                         scene.collection.objects.link(ob)
                         S["obs"][ob.name] = ob
+                        if pj.get("displace"):                      # reshaped: the points one camera sees are moved along its line of sight
+                            R.setdefault("displaced", {})[ob.name] = displace_by_view(ob, pj["displace"])
+                        if pj.get("uv_image"):                     # one finished texture on the thing's own UV map
+                            m3 = bpy.data.materials.new("Texture on " + ob.name)
+                            m3.use_nodes = True
+                            t3 = m3.node_tree.nodes.new("ShaderNodeTexImage")
+                            t3.image = bpy.data.images.load(pj["uv_image"], check_existing=True)
+                            b3 = next(n for n in m3.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+                            b3.inputs["Roughness"].default_value = 0.8
+                            m3.node_tree.links.new(t3.outputs["Color"], b3.inputs["Base Color"])
+                            ob.data.materials.clear()
+                            ob.data.materials.append(m3)
                         if not sides:
                             continue
                         own_uv = ob.data.uv_layers.active.name if ob.data.uv_layers.active else None

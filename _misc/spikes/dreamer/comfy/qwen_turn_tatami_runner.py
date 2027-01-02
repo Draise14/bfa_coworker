@@ -26,9 +26,15 @@ for _ in range(150):
         time.sleep(1)
 subprocess.run([sys.executable, "-B", os.path.join(S, "qwen_turn_round_trip.py"), "--url", URL, "--views", os.path.join(SRC, "views"), "--cams", os.path.join(SRC, "cams.json"),
                 "--out", D, "--prop", PROP, "--look", LOOK])
-TEX = os.path.join(D, "uv_led.png") if os.path.exists(os.path.join(D, "uv_led.png")) else sys.argv[9]       # the texture Tatami reads: this run's, or a given one
+TEX = next((os.path.join(D, n) for n in ("uv_qwen.png", "uv_led.png") if os.path.exists(os.path.join(D, n))), sys.argv[9])       # the texture Tatami reads: this run's, or a given one
 TD = os.path.join(D, "tatami")
 subprocess.run([sys.executable, "-B", os.path.join(S, "tatami_round_trip.py"), "--url", URL, "--texture", TEX, "--out", TD])
+CUTS = sys.argv[10] if len(sys.argv) > 10 else ""                   # dream pictures of props: does the base colour map work as a delight on them?
+if CUTS:
+    import glob
+    for f in sorted(glob.glob(os.path.join(CUTS, "cut_*_d000.png"))):
+        subprocess.run([sys.executable, "-B", os.path.join(S, "tatami_round_trip.py"), "--url", URL, "--texture", f, "--out", os.path.join(D, "tatami_delight"), "--maps", "basecolor",
+                        "--tag", "_" + os.path.basename(f)[4:-9]])
 subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq %d -or $_.ParentProcessId -eq %d } | "
                 "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (PID, PID)])
 print("IMAGE SERVER STOPPED", flush=True)
@@ -40,6 +46,8 @@ if os.path.exists(TEX):
     proj = [{"name": "plain", "prefixes": pre}]
     if os.path.exists(os.path.join(D, "uv_alone.png")):
         proj.append({"name": "alone", "prefixes": pre, "uv_image": os.path.join(D, "uv_alone.png")})
+    if os.path.exists(os.path.join(D, "uv_led.png")) and TEX != os.path.join(D, "uv_led.png"):
+        proj.append({"name": "klein_led", "prefixes": pre, "uv_image": os.path.join(D, "uv_led.png")})
     proj.append({"name": "led", "prefixes": pre, "uv_image": TEX})
     if have["basecolor"]:
         proj.append({"name": "base", "prefixes": pre, "uv_image": tm("basecolor")})
@@ -56,7 +64,7 @@ if os.path.exists(TEX):
         return [c[0] + r * math.cos(a), c[1] + r * math.sin(a), c[2] + up], c
 
     shots, names = [], [p["name"] for p in proj]
-    for k in ("alone", "led"):
+    for k in ("alone", "klein_led", "led"):
         if k in names:
             for deg in (0, 60, 120, 180, 240, 300):
                 shots.append(["ui_p_%s_a%03d_daylight" % (k, deg), ["%s#0" % k], 1] + list(orbit(deg)))
@@ -64,7 +72,7 @@ if os.path.exists(TEX):
         if k in names:
             for deg in (0, 130):
                 shots.append(["ui_p_mat_%s_a%03d_rakelamp" % (k, deg), ["%s#0" % k], 1] + list(orbit(deg, 0.8, 2.3)))
-    label = {"plain": "The existing prop", "alone": "Each side dreamt on its own", "led": "Sides led by the turned pictures", "base": "Tatami base colour",
+    label = {"plain": "The existing prop", "alone": "Each side dreamt on its own", "klein_led": "Sides led by the turned pictures (klein)", "led": "Sides remade by the other model", "base": "Tatami base colour",
              "maps": "Tatami base colour, roughness, normal, ambient occlusion", "relief": "The same, with relief from the height map"}
     scenes = [{"name": "%d %s" % (i + 1, label[k]), "things": ["%s#0" % k], "rig": "rakelamp" if k in ("base", "maps", "relief") else "daylight"} for i, k in enumerate(names)]
     sp = json.load(open(os.path.join(L, "gnome_room_block_gnome.json"), encoding="utf-8"))

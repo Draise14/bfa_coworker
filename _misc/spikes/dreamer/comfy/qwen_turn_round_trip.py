@@ -35,20 +35,25 @@ TURNS = {"right": "<sks> right side view elevated shot medium shot", "left": "<s
          "front_left": "<sks> front-left quarter view elevated shot medium shot"}
 
 
-def turn_job(phrase, seed, nodes):
+def turn_job(phrase, seed, nodes, pictures=("dreamer_qt_in.png",), angles=True):
+    """Qwen Image Edit 2511, four steps.  ``angles``: with the multiple-angles LoRA (the phrase names a camera); without it, a plain edit from one or two pictures."""
     wf = {"u": {"class_type": "UNETLoader", "inputs": {"unet_name": "Qwen-Image-Edit-2511-FP8_e4m3fn.safetensors", "weight_dtype": "default"}},
           "c": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image", "device": "default"}},
           "v": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
-          "l1": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["u", 0], "lora_name": "qwen-image-edit-2511-multiple-angles-lora.safetensors", "strength_model": 1.0}},
+          "l1": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["u", 0], "lora_name": "qwen-image-edit-2511-multiple-angles-lora.safetensors",
+                                                               "strength_model": 1.0 if angles else 0.0}},
           "l2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["l1", 0], "lora_name": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors", "strength_model": 1.0}},
           "m": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["l2", 0], "shift": 3.0}},
-          "n": {"class_type": "CFGNorm", "inputs": {"model": ["m", 0], "strength": 1.0}},
-          "i": {"class_type": "LoadImage", "inputs": {"image": "dreamer_qt_in.png"}},
-          "p": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["c", 0], "vae": ["v", 0], "image1": ["i", 0], "prompt": phrase}},
-          "q": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["c", 0], "vae": ["v", 0], "image1": ["i", 0], "prompt": ""}},
-          "e": {"class_type": "VAEEncode", "inputs": {"pixels": ["i", 0], "vae": ["v", 0]}}}
+          "n": {"class_type": "CFGNorm", "inputs": {"model": ["m", 0], "strength": 1.0}}}
+    ins = {"clip": ["c", 0], "vae": ["v", 0]}
+    for k, name in enumerate(pictures):
+        wf["i%d" % k] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        ins["image%d" % (k + 1)] = ["i%d" % k, 0]
+    wf["p"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": dict(ins, prompt=phrase)}
+    wf["q"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": dict(ins, prompt="")}
+    wf["e"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["i0", 0], "vae": ["v", 0]}}
     pos, neg = ["p", 0], ["q", 0]
-    if "FluxKontextMultiReferenceLatentMethod" in nodes:           # how this model family is told to read its reference picture
+    if "FluxKontextMultiReferenceLatentMethod" in nodes:           # how this model family is told to read its reference pictures
         wf["pm"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": pos, "reference_latents_method": "index_timestep_zero"}}
         wf["qm"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": neg, "reference_latents_method": "index_timestep_zero"}}
         pos, neg = ["pm", 0], ["qm", 0]
@@ -111,6 +116,10 @@ def main():
     turned, R["seconds"]["turns"] = {}, {}
     for name, phrase in TURNS.items():
         t = time.perf_counter()
+        kept = os.path.join(args.out, "turned_%s.jpg" % name)
+        if os.path.exists(kept):                                   # made by an earlier run from the same front dream (same seed)
+            turned[name] = Image.open(kept).convert("RGB").resize((N, N), Image.LANCZOS)
+            continue
         data, _t = timed_job(client, turn_job(phrase, args.seed, nodes), {"dreamer_qt_in.png": png(front)})
         turned[name] = Image.open(io.BytesIO(data)).convert("RGB").resize((N, N), Image.LANCZOS)
         turned[name].save(os.path.join(args.out, "turned_%s.jpg" % name), quality=92)
@@ -131,12 +140,25 @@ def main():
         f2 = (255 - np.asarray(out).astype(int).min(axis=2)) > 28
         return out, float((f2 & INS[n]).sum()) / max(float((f2 | INS[n]).sum()), 1.0)
 
+    def shape(mask, S=96):
+        """An outline brought to one common size and centre (same scale both ways), so that outlines from different pictures can be laid on each other."""
+        ys, xs = np.nonzero(mask)
+        k = S * 0.42 / max(np.sqrt(float(mask.sum())), 1.0)
+        g = np.zeros((S, S), dtype=bool)
+        yy, xx = ((ys - ys.mean()) * k + S / 2).astype(int), ((xs - xs.mean()) * k + S / 2).astype(int)
+        ok = (yy >= 0) & (yy < S) & (xx >= 0) & (xx < S)
+        g[yy[ok], xx[ok]] = True
+        return g
+
+    solid = lambda pic: (255 - np.asarray(pic).astype(int).min(axis=2)) > 28
     guide, R["turn_for_side"] = {}, {}
     free = dict(turned)
-    for n in (3, 1, 2):
-        best = max(free, key=lambda k: fitted(free[k], n)[1])
-        guide[n], score = fitted(free.pop(best), n)
-        R["turn_for_side"]["s%d" % n] = {"turn": best, "outline_overlap": round(score, 3)}
+    for n in (1, 3, 2):
+        want = shape(INS[n])
+        score = {k: float((shape(solid(v)) & want).sum()) / max(float((shape(solid(v)) | want).sum()), 1.0) for k, v in free.items()}
+        best = max(score, key=score.get)
+        guide[n] = fitted(free.pop(best), n)[0]
+        R["turn_for_side"]["s%d" % n] = {"turn": best, "outline_overlap": round(score[best], 3), "runner_up": sorted(score.items(), key=lambda kv: -kv[1])[1][0] if len(score) > 1 else None}
     t0 = time.perf_counter()
     led = [front] + [None] * 3
     for n in (1, 2, 3):
@@ -145,6 +167,21 @@ def main():
                        "and the same marks in the same places on it. Soft even light, no cast shadows. Keep the first picture's shape, outline, size and place exactly. "
                        "Plain white background." % (what, style), [SRC[n], guide[n]], SRC[n], hold(INS[n]), STEP[args.weight])
     R["seconds"]["three_sides_led_by_turned_pictures"] = round(time.perf_counter() - t0, 1)
+
+    # a second way, with no angle names at all: Qwen remakes each side's plain capture as the object in the front dream
+    t0 = time.perf_counter()
+    qled = [front] + [None] * 3
+    for n in (1, 2, 3):
+        data, _t = timed_job(client, turn_job("The first picture shows %s as a plain grey 3D model. The second picture shows the very same object, remade as %s, seen from another "
+                                              "side. Remake the object in the first picture so that it is that same remade object seen from the first picture's side: the same "
+                                              "materials, the same patches and colours, carried round to this side. Keep the first picture's camera, shape, outline and size "
+                                              "exactly. Soft even light, plain white background." % (what, style), args.seed, nodes,
+                                              pictures=("dreamer_qt_a.png", "dreamer_qt_b.png"), angles=False), {"dreamer_qt_a.png": png(SRC[n]), "dreamer_qt_b.png": png(front)})
+        q = Image.open(io.BytesIO(data)).convert("RGB").resize((N, N), Image.LANCZOS)
+        q.save(os.path.join(args.out, "qwen_side_%d.jpg" % n), quality=92)
+        R.setdefault("qwen_side_outline_overlap", {})["s%d" % n] = round(float((solid(q) & INS[n]).sum()) / max(float((solid(q) | INS[n]).sum()), 1.0), 3)
+        qled[n] = q
+    R["seconds"]["three_sides_remade_by_qwen"] = round(time.perf_counter() - t0, 1)
 
     UP, UN = np.load(os.path.join(args.views, "uv_pos_%s.npy" % prop)).astype(np.float64), np.load(os.path.join(args.views, "uv_nrm_%s.npy" % prop)).astype(np.float64)
     U = UP.shape[0]
@@ -179,13 +216,13 @@ def main():
 
     bleed = lambda t: np.where(valid[..., None], t, masked_soft(t, valid, 6))
     R["sides_disagree_where_two_see_a_texel"] = {}
-    for name, pics in (("alone", alone), ("led", led)):
+    for name, pics in (("alone", alone), ("led", led), ("qwen", qled)):
         tex, done, gap = to_texture(pics)
         R["sides_disagree_where_two_see_a_texel"][name] = round(gap, 4)
         to_img(bleed(np.where((valid & ~done)[..., None], 0.18, tex))).save(os.path.join(args.out, "uv_%s.png" % name))
-    rows = Image.new("RGB", (388 * 4 - 4, 388 * 4 - 4), (255, 255, 255))
+    rows = Image.new("RGB", (388 * 4 - 4, 388 * 5 - 4), (255, 255, 255))
     blank = Image.new("RGB", (N, N), (255, 255, 255))
-    for r, pics in enumerate((SRC, alone, [front] + [guide[n] for n in (1, 2, 3)], led)):
+    for r, pics in enumerate((SRC, alone, [front] + [guide[n] for n in (1, 2, 3)], led, qled)):
         for n in range(4):
             rows.paste((pics[n] or blank).resize((384, 384), Image.LANCZOS), (n * 388, r * 388))
     rows.save(os.path.join(args.out, "sides.jpg"), quality=90)

@@ -118,6 +118,14 @@ for name, c in sorted(cams.items()):
         rec["tolerance_%dcm" % int(tol * 100)] = {"stencil_says_seen": int(mine.sum()), "rays_say_seen": int(true.sum()),
                                                   "painted_but_hidden": int((mine & ~true).sum()), "share_of_painted_that_is_hidden": round(float((mine & ~true).sum()) / max(float(mine.sum()), 1.0), 4),
                                                   "seen_but_not_painted": int((true & ~mine).sum())}
+    up = os.path.join(views, "uvp_%s.npy" % name)
+    if os.path.exists(up):                                        # the tighter stencil: the camera's pixel must show this very texel
+        Q = np.load(up).astype(np.float64)
+        U = UP.shape[0]
+        d_uv = np.hypot(Q[row, col, 0] - (xs[pick] + 0.5) / U, Q[row, col, 1] - (1.0 - (ys[pick] + 0.5) / U)) * U
+        mine = ok & (Q[row, col, 3] > 0.5) & (d_uv < 3.0) & (facing > 0.15)
+        rec["same_texel"] = {"stencil_says_seen": int(mine.sum()), "rays_say_seen": int(true.sum()), "painted_but_hidden": int((mine & ~true).sum()),
+                             "share_of_painted_that_is_hidden": round(float((mine & ~true).sum()) / max(float(mine.sum()), 1.0), 4), "seen_but_not_painted": int((true & ~mine).sum())}
     R["cameras"][name] = rec
 json.dump(R, open(out, "w"), indent=1)
 print("CHECK " + json.dumps(R), flush=True)

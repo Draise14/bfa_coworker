@@ -1052,7 +1052,7 @@ def position_material(what="Position", lo=None, size=None):
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     em = nt.nodes.new("ShaderNodeEmission")
     geo = nt.nodes.new("ShaderNodeNewGeometry")
-    src = geo.outputs[what]
+    src = nt.nodes.new("ShaderNodeTexCoord").outputs["UV"] if what == "UV" else geo.outputs[what]
     if lo is not None:
         sub = nt.nodes.new("ShaderNodeVectorMath")
         sub.operation = 'SUBTRACT'
@@ -1456,37 +1456,55 @@ def tick():
                     film = scene.render.film_transparent
                     scene.render.film_transparent = True
                     scene.render.image_settings.color_mode = 'RGBA'
+                    head, dimmed = None, []
+                    if pv.get("headlight"):                        # the same even light from every side: a lamp at the camera, the scene's own lamps off
+                        dimmed = [(o, o.hide_render) for o in scene.objects if o.type == 'LIGHT']
+                        for o, _h in dimmed:
+                            o.hide_render = True
+                        hd = bpy.data.lights.new("Headlight", 'SUN')
+                        hd.energy, hd.use_shadow = float(pv["headlight"]), False
+                        head = bpy.data.objects.new("Headlight", hd)
+                        scene.collection.objects.link(head)
+                        head.matrix_world = vc.matrix_world.copy()
                     bpy.context.view_layer.update()
                     scene.camera = vc
                     scene.render.filepath = pv["to"]
                     bpy.ops.render.render(write_still=True)
+                    if head is not None:
+                        bpy.data.objects.remove(head)
+                        for o, h in dimmed:
+                            o.hide_render = h
                     extra = {"matrix": [[float(x) for x in row] for row in vc.matrix_world]}
-                    if pv.get("position_to"):                      # where each pixel of that picture is in the scene: one sample a pixel, no blending at edges
+                    b_lo = [float(x) - 0.05 for x in lo]
+                    b_size = [float(h - l) + 0.1 for l, h in zip(lo, hi)]
+                    # numbers for each pixel of that picture, one sample a pixel, no blending at edges: where it is in the scene, and which texel of the UV map it is
+                    for key, what, box in (("position_to", "Position", (b_lo, b_size)), ("uv_to", "UV", (None, None))):
+                        if not pv.get(key):
+                            continue
                         try:
                             vl = bpy.context.view_layer
                             st = scene.render.image_settings
                             keep = (st.file_format, st.color_depth, scene.render.filter_size, scene.eevee.taa_render_samples)
-                            b_lo = [float(x) - 0.05 for x in lo]
-                            b_size = [float(h - l) + 0.1 for l, h in zip(lo, hi)]
-                            vl.material_override = position_material("Position", b_lo, b_size)
+                            vl.material_override = position_material(what, box[0], box[1])
                             st.file_format, st.color_depth = 'OPEN_EXR', '32'
                             scene.render.filter_size, scene.eevee.taa_render_samples = 0.01, 1
-                            scene.render.filepath = pv["position_to"] + ".exr"
+                            scene.render.filepath = pv[key] + ".exr"
                             bpy.ops.render.render(write_still=True)
                             vl.material_override = None
                             st.file_format = keep[0]
                             st.color_depth = keep[1]
                             scene.render.filter_size, scene.eevee.taa_render_samples = keep[2], keep[3]
-                            pim = bpy.data.images.load(pv["position_to"] + ".exr")
+                            pim = bpy.data.images.load(pv[key] + ".exr")
                             buf = np.empty(pim.size[0] * pim.size[1] * 4, dtype=np.float32)
                             pim.pixels.foreach_get(buf)
                             arr = buf.reshape(pim.size[1], pim.size[0], 4)[::-1].copy()
-                            arr[..., :3] = arr[..., :3] * np.array(b_size, dtype=np.float32) + np.array(b_lo, dtype=np.float32)
-                            np.save(pv["position_to"], arr)
+                            if box[0] is not None:
+                                arr[..., :3] = arr[..., :3] * np.array(box[1], dtype=np.float32) + np.array(box[0], dtype=np.float32)
+                            np.save(pv[key], arr)
                             bpy.data.images.remove(pim)
-                            extra["position"] = os.path.exists(pv["position_to"])
+                            extra[key.replace("_to", "")] = os.path.exists(pv[key])
                         except Exception:
-                            R["errors"].append("position %s: %s" % (pv["name"], traceback.format_exc()[-900:]))
+                            R["errors"].append("%s %s: %s" % (key, pv["name"], traceback.format_exc()[-900:]))
                     for key, what in (("uv_position_to", "Position"), ("uv_normal_to", "Normal")):
                         if pv.get(key):
                             try:

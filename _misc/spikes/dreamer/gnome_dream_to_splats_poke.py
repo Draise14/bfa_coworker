@@ -1040,8 +1040,11 @@ def blockout(scene, spec):
     return names
 
 
-def position_material(what="Position"):
-    """A material that shows where each point of a surface is in the scene (or which way it faces), as plain numbers."""
+def position_material(what="Position", lo=None, size=None):
+    """A material that shows where each point of a surface is in the scene (or which way it faces), as plain numbers.
+
+    ``lo`` and ``size``: the numbers are written as a share of that box (0 to 1), because a rendered picture drops negative colours.
+    """
     m = bpy.data.materials.new("Dreamer " + what)
     m.use_nodes = True
     nt = m.node_tree
@@ -1049,7 +1052,18 @@ def position_material(what="Position"):
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     em = nt.nodes.new("ShaderNodeEmission")
     geo = nt.nodes.new("ShaderNodeNewGeometry")
-    nt.links.new(geo.outputs[what], em.inputs["Color"])
+    src = geo.outputs[what]
+    if lo is not None:
+        sub = nt.nodes.new("ShaderNodeVectorMath")
+        sub.operation = 'SUBTRACT'
+        sub.inputs[1].default_value = tuple(lo)
+        nt.links.new(src, sub.inputs[0])
+        div = nt.nodes.new("ShaderNodeVectorMath")
+        div.operation = 'DIVIDE'
+        div.inputs[1].default_value = tuple(size)
+        nt.links.new(sub.outputs["Vector"], div.inputs[0])
+        src = div.outputs["Vector"]
+    nt.links.new(src, em.inputs["Color"])
     nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
     return m
 
@@ -1452,7 +1466,9 @@ def tick():
                             vl = bpy.context.view_layer
                             st = scene.render.image_settings
                             keep = (st.file_format, st.color_depth, scene.render.filter_size, scene.eevee.taa_render_samples)
-                            vl.material_override = position_material()
+                            b_lo = [float(x) - 0.05 for x in lo]
+                            b_size = [float(h - l) + 0.1 for l, h in zip(lo, hi)]
+                            vl.material_override = position_material("Position", b_lo, b_size)
                             st.file_format, st.color_depth = 'OPEN_EXR', '32'
                             scene.render.filter_size, scene.eevee.taa_render_samples = 0.01, 1
                             scene.render.filepath = pv["position_to"] + ".exr"
@@ -1464,7 +1480,9 @@ def tick():
                             pim = bpy.data.images.load(pv["position_to"] + ".exr")
                             buf = np.empty(pim.size[0] * pim.size[1] * 4, dtype=np.float32)
                             pim.pixels.foreach_get(buf)
-                            np.save(pv["position_to"], buf.reshape(pim.size[1], pim.size[0], 4)[::-1])
+                            arr = buf.reshape(pim.size[1], pim.size[0], 4)[::-1].copy()
+                            arr[..., :3] = arr[..., :3] * np.array(b_size, dtype=np.float32) + np.array(b_lo, dtype=np.float32)
+                            np.save(pv["position_to"], arr)
                             bpy.data.images.remove(pim)
                             extra["position"] = os.path.exists(pv["position_to"])
                         except Exception:

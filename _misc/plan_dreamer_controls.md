@@ -21,6 +21,18 @@ with, so that the real add-on starts from agreed controls and not from the spike
    direction is enough to light the dream. A separate light direction that overrides the scene direction is an opt-in, not the default.
 6. **Delight weight lives at scene level, with object and material overrides**, exactly like the dream weight.
 
+7. **Tag bias replaces "tag dream weight"** as the tag-level control (confirmed).
+8. **100 % dream weight is the full dream**: no respect for the viewport's shapes, only its direction, and something new. Everything below 100 %
+   behaves as the spike's ladder does now (the spike's present "100 %, a directed dream with room to move" becomes the step just under it).
+   The maintainer wants to be able to simply dream sometimes.
+9. **A tag on the world shader affects the backdrop and the light the world gives, each with its own influence weight**, so background and world
+   light can be decoupled.
+10. **Tag bias still applies inside an object that has its own dream weight.** Less bias gives the dream more room there.
+11. **Scene-light influence is a slider**, not a switch.
+12. **Variation: an object may keep its own seed** while the rest is re-dreamt; without one it falls back to the scene's seed.
+13. **Test tracks from here on: claymation and watercolour.** The gouache/oil track is dropped to make room for more tests. Boards keep the layout
+    of the "light from scene" grid (reference columns first, then the ladder).
+
 ## 🧭 The levels
 
 | Level | Acts on | Controls |
@@ -38,7 +50,7 @@ it and never over what stands in front.
 
 | Control | What it changes in the picture | Range | Spike evidence |
 |---|---|---|---|
-| **Dream weight** | how far the whole picture leaves the viewport | 0 %: the viewport. 25 %: the viewport, tinted. 50 %: surfaces painted, props held. 75 %: a full painting on the viewport's layout. 100 %: a directed dream with room to move (outlines change, fitting things are added) | ✅ "dream weight from a half-finished scene" board. Finished props hold at low weight; grey boxes need less weight and are guessed |
+| **Dream weight** | how far the whole picture leaves the viewport | 0 %: the viewport. 25 %: the viewport, tinted. 50 %: surfaces painted, props held. 75 %: a full painting on the viewport's layout. just under 100 %: a directed dream with room to move (outlines change, fitting things are added). 100 %: the full dream, taking only direction from the viewport (decided; not yet tested) | ✅ "dream weight from a half-finished scene" board. Finished props hold at low weight; grey boxes need less weight and are guessed |
 | **Dream direction** | what the scene is painted as: subject and look, in words | text | ✅ three looks (claymation, watercolour, gouache/oil) hold the layout |
 | **Variation** | another dream of the same settings | seed | 📝 not tested as a control |
 | **Scene-light influence** | whether, and how much, the dream listens to the scene's own lamps | 0 %: not listened to; the dream direction lights the picture. 100 %: the lamps decide | ✅ the two ends: direction alone lights the dream ("night, firelight"); the lamps written as a sentence from their data light it as the scene is lit ("light from scene" board). A lit view as a picture does not work. The dial between is not built |
@@ -94,10 +106,20 @@ hidden parts restored, is only for building the object in 3D.
 
 ## ❓ Open questions for the maintainer
 
-- How does a tag on the **world shader** show in the picture: as the backdrop behind the set only, or also as the light the world gives?
-- When an object has its own dream weight **and** carries a tag: does the tag bias still apply inside it?
-- Scene-light influence between 0 and 100 %: is a halfway value meaningful to an artist, or is it a switch?
-- Is **variation** one seed for the scene, or may an object keep its own seed so that it stays while the rest is re-dreamt?
+- None open from the second round. To be found by building: how the two world influences (backdrop, world light) are shown to the artist, and
+  whether per-object seeds survive a change of the scene's dream weight.
+
+## 🧪 Not yet tested as dials (next grids)
+
+| Dial | What is known | What a grid must show |
+|---|---|---|
+| Tag bias, 0 to 100 % | the two ends | the steps between: how the dream drifts from the tag as bias falls |
+| Scene-light influence, 0 to 100 % | the two ends (direction alone; lamps as a sentence) | the steps between |
+| Dream weight at a true 100 % | only the directed dream just under it | the full dream from direction alone |
+| Seed per object | nothing | one object re-dreamt by its own seed while the rest stays |
+| Delight weight, with overrides | the two ends | the steps between, in 3D |
+| Reference weight | on or off | the steps between |
+| World tag: backdrop and world light | nothing | each influence alone, then both |
 
 ## 📎 Sources
 

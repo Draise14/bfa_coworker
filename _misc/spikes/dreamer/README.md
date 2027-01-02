@@ -2679,3 +2679,39 @@ neither. The next refinement to try is the first delighting's brightness with th
 (a gain per pixel at a small radius, not 48 px), so shading goes and colour stays.
 
 Hands-on file: `dreamer_test_2c_claymation.blend` (5 scenes) on the maintainer's D: drive.
+
+### Tests 2a and 2b: a dream on an existing 3D object, by weight
+
+![Claymation](results/dreamer_existing_props_clay_board.jpg)
+![Splash](results/dreamer_existing_props_splash_board.jpg)
+
+**What and why.** The maintainer's tests 2a (dream onto an existing object: new textures) and 2b (existing object to a
+dreamt splat, delit, relit), both by weight. Props: the CC0 armchair and round table, finished models. Looks:
+claymation and the splash look from his reference picture.
+
+**How.** Each prop is rendered alone, close, without shadows, with a see-through surround (`prop_views`: colour and
+mask in one picture, camera recorded). Weight 25, 50, 75, 100 = the dream starts from that picture at step 3, 2, 1,
+0 of 8. **2a:** the dream is held inside the prop's outline, and the picture is thrown back onto a copy of the
+prop's own mesh from the same camera (`projections`: a UV Project modifier and an image material). **2b:** the dream
+is free to redraw the outline, is delit with the broad brightness gain, and becomes a splat placed where the prop
+stood. Weight 0 in 2b is the prop's own picture as a splat.
+
+**What came out** (one run, one seed; 16 textures, 18 splats, about 140 s a prop and look).
+
+| | 2a: texture on the mesh | 2b: dreamt splat |
+|---|---|---|
+| The weight ladder | Even. Colour change inside the outline rises 0.03-0.10 at 25 % to 0.13-0.16 at 100 %; outside it stays at noise (0.01). | Even to 75 %. At 100 % the claymation dream rephotographs the prop (studio backdrop, the patchwork chair becomes plain leather): a jump in kind. |
+| The outline | Held, by construction. | Overlap with the prop 0.95-1.00 at 25 %, 0.85-0.94 at 100 % in clay; the splash look bursts it: 0.72 (chair) and 0.47 (table) at 100 %. |
+| In 3D | Sits on the mesh exactly from the dream's side; real geometry, real shadows, stays a mesh. | Relights and casts shadows. Placed overlap 0.61-0.75, falling to 0.41-0.50 for splash at 75-100 % where spatter becomes flat sheets. |
+| Oddities | Splash on the table at 25 % did nothing (change 0.008). | The existing prop itself makes a fair splat (weight 0). |
+
+**Not shown.** The second 2a camera was aimed badly by me: the chair is out of frame, so how the thrown texture
+smears on the far side is only seen on the table top. Displacement or a remodel (the other half of 2a) was not tried.
+
+**Reading.** 2a is the cheap, exact route while the shape stays: one dream is one side's texture, so a whole prop
+needs several sides or a bake. 2b is the route once the shape should change; for looks that throw paint, hold the
+weight at or under 75 %, or the outline and the placing go.
+
+Hands-on file: `dreamer_test_2a_2b_existing_props.blend` (18 scenes) on the maintainer's D: drive.
+Files: `comfy/existing_object_round_trip.py`, `comfy/existing_object_runner.py`, `prop_views` and `projections` in
+the viewport script's manifest; numbers in `results/dreamer_existing_props_results.json`.

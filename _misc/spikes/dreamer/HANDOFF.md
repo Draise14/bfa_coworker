@@ -106,12 +106,15 @@ requests only, never merged by the agent.
 
 Rule for all of them: nothing is invented below 100 %.
 
-## 🧪 Test 2, as the maintainer set it (2c run on 2027-01-02; 2a and 2b not run)
+## 🧪 Test 2, as the maintainer set it (all three run once on 2027-01-02)
 
 Three looks (claymation, watercolour, gouache/oil); subject a chair or table (finished model) or the gnome (blockout).
 
 - **2a. Dream onto an existing 3D object, by weight.** For instance new textures on the chair; perhaps displacement, or a remodel towards a new shape.
 - **2b. Existing object to dreamt splat, by weight**, delit, then relit.
+  **2a and 2b run once** (chair and table; claymation and a look from a reference; weights 25 to 100): the texture route
+  is exact and even by weight; the splat route is even to 75 %. Displacement and remodel not tried. Boards
+  `results/dreamer_existing_props_*_board.jpg`, README section "Tests 2a and 2b".
 - **2c. A super-stylised dream of the props, in 3D.** Broad strokes, strong stylised outlines (scraped brushes, bleeding ink wash). How far does a
   look go into 3D? How is it delit? How does it look with and without delighting?
   **Run once** (ink wash with bleed, Fauvist impasto; gnome, chair, table; delight 0, 50, 100): the looks reach 3D on

@@ -2984,3 +2984,37 @@ the way to get them is to write the best-facing side to the texture and dream th
 
 Hands-on file: `dreamer_test_2a_four_sides_on_one_sheet.blend` (5 scenes) on the maintainer's D: drive.
 Files: `comfy/grid_views_round_trip.py`, `comfy/grid_views_runner.py`.
+
+### The seams kept as a mask and dreamt again, through cameras that look at them
+
+![Seams dreamt again](results/dreamer_seams_dreamt_again_board.jpg)
+
+**What and why.** The maintainer's idea once the camera system worked and the seam became the problem: keep the
+seam as a mask and mend it like the unreached parts, with new dreamt paint. Run on the four-sides-on-one-sheet
+texture of the chair.
+
+**How.** The seam is every written texel within 9 texels of a place where the writing side changes (a mask on the
+UV map). Four more cameras stand half way between the ring's and look straight at the seams. Each captures the
+chair with the texture so far; the seam, seen through that camera, is dreamt again from step 2 of 8 with all else
+held; only seam texels are written back, through the stencil. The unreached parts are then dreamt on the UV map.
+
+**What came out** (one run, one seed; 22 s for the four seam dreams).
+
+- The mask is right: it draws the lines one sees on the chair, and 96 % of it could be reached by the four cameras.
+  It is 32 % of the texture at this width, because small parts (legs, frame) change side often.
+- The colour step across the line halves: 0.130 before, 0.067 after (two neighbouring texels elsewhere differ by
+  0.009).
+- To the eye the seams are softer but still there. A narrow band dreamt late can smooth a line; it cannot make two
+  halves that were painted differently into one: a clay shape cut by the seam stays cut, and the cloth stays
+  lighter on one side.
+
+**Reading.** The mask and the cameras-on-the-seam loop work and cost little. What to change next is the dream
+inside the mask, not the mechanism: a wider band, an earlier start (more freedom), and leaving whole cut shapes
+inside the mask so that they are remade whole.
+
+Hands-on file: `dreamer_test_2a_seams_dreamt_again.blend` (3 scenes) on the maintainer's D: drive.
+Files: `comfy/seam_blend_round_trip.py`, `comfy/seam_blend_runner.py`.
+
+**Maintainer's note on the pixel volume (2027-01-02):** the further a dream has progressed, the finer its pixels
+could be drawn (large pixels for the first guess, small for the last). Not built; the film's present form is good
+enough for now.

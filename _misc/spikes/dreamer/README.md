@@ -2507,3 +2507,28 @@ sliders: each step is visibly between its neighbours, and the layout holds where
 - One dream of about a hundred failed on a dropped connection; its tag kept the picture it had.
 
 Files: `results/dreamer_three_dials_board.jpg`, `results/three_dials_results.json`. `--dials` in `comfy/tagged_scene_round_trip.py`. One run, 30 pictures.
+
+### The other dials: a seed per object, reference weight, and the world tag with two influences
+
+🎲 **Overview.** The rest of the controls that had never been tested as dials, in the two looks. An object can keep or
+change its own seed apart from the scene's. A reference picture arrives by weight. And the world tag (what stands
+behind the set) works with two separate influences, one for the backdrop and one for the light the world gives.
+All four work. The weak spots: strong light and strong references still shift an object's own colours, and the
+watercolour references arrive more faintly than the claymation ones.
+
+| Dial | What was done | Result |
+|---|---|---|
+| **The gnome's own seed** (scene seed kept) | only his dream repeated with 4 seeds | only he changes: inside him 0.13 to 0.25, outside 0.002 |
+| **The scene's seed** (he keeps his own) | every other tag re-dreamt with 4 seeds | the room changes each time (0.07 to 0.08); he stays recognisably the same (0.05 to 0.09, against 0.13 to 0.25 when his own seed changes), not pixel for pixel: his surroundings differ |
+| **Reference weight, world reference on the set** | 25, 50, 75, 100 % | claymation: walls turn towards the reference's teal step by step; at 100 % parts are redrawn. Watercolour: faint, lavender only in patches |
+| **Reference weight, character sheet on the gnome** | the same | coat first (25 to 50 %), and now the hat too (75 to 100 % in claymation): at 100 % he starts from his grey model, so his own red no longer wins. Watercolour: coat arrives, hat only in part |
+| **World tag, backdrop influence** | a starry night over hills behind the set | sky, stars, moon and hills come in step by step; the room is untouched |
+| **World tag, world-light influence** | moonlight from that world on the room | the room goes blue step by step; the backdrop is untouched; both at 100 % sit together |
+
+- **Decoupled, as asked:** backdrop without world light, world light without backdrop, or both.
+- **Colour shift, third time:** under moonlight at 75 and 100 % the claymation gnome's red hat turns blue. Light
+  passes need the objects' own colours protected (or a delight step that knows them).
+- **The world tag's region** is simply "what no tag covers". It is repainted as a flat backdrop, not as a dome.
+
+Files: `results/dreamer_seeds_and_reference_weight_board.jpg`, `results/dreamer_world_tag_board.jpg`,
+`results/seeds_reference_world_results.json`. `--others` in `comfy/tagged_scene_round_trip.py`. One run, 56 pictures.

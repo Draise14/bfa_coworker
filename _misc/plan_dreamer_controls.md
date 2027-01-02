@@ -109,17 +109,22 @@ hidden parts restored, is only for building the object in 3D.
 - None open from the second round. To be found by building: how the two world influences (backdrop, world light) are shown to the artist, and
   whether per-object seeds survive a change of the scene's dream weight.
 
-## 🧪 Not yet tested as dials (next grids)
+## 🧪 Dials: what is tested (2027-01-01)
 
-| Dial | What is known | What a grid must show |
+| Dial | Status | Board |
 |---|---|---|
-| Tag bias, 0 to 100 % | the two ends | the steps between: how the dream drifts from the tag as bias falls |
-| Scene-light influence, 0 to 100 % | the two ends (direction alone; lamps as a sentence) | the steps between |
-| Dream weight at a true 100 % | only the directed dream just under it | the full dream from direction alone |
-| Seed per object | nothing | one object re-dreamt by its own seed while the rest stays |
-| Delight weight, with overrides | the two ends | the steps between, in 3D |
-| Reference weight | on or off | the steps between |
-| World tag: backdrop and world light | nothing | each influence alone, then both |
+| Dream weight, 0 to a true 100 % (full dream) | ✅ a ladder | "three dials" |
+| Tag bias, 0 to 100 % | ✅ a ladder (uneven between 25 and 50 % in one look) | "three dials" |
+| Scene-light influence, 0 to 100 % | ✅ an even ladder | "three dials" |
+| Object or material dream weight override | ✅ a ladder; off = held | "tag dream weight and light", "blockout gnome" |
+| Seed per object, falling back to the scene's | ✅ only the object changes; with the scene re-dreamt it stays recognisably itself | "seeds and reference weight" |
+| Reference weight (world reference, character sheet) | ✅ a ladder; weaker in watercolour | "seeds and reference weight" |
+| World tag: backdrop influence and world-light influence | ✅ each alone, and both | "world tag" |
+| Delight weight, with overrides | 📝 only its two ends, in 3D | (test 2) |
+| Per material (not per object) | 📝 not tested | |
+
+How every dial is made today: the picture at the dial's zero first, then pulled towards the dial's hundred over 5, 6, 7 or all 8 steps.
+Known weakness across dials: strong light and strong references shift an object's own colours.
 
 ## 📎 Sources
 

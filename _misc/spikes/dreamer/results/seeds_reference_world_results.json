@@ -1,0 +1,79 @@
+{
+ "errors": [],
+ "tags_with_a_mask": {
+  "walls": 0.233,
+  "floor": 0.107,
+  "rug": 0.021,
+  "fireplace": 0.076,
+  "window": 0.006,
+  "chair": 0.02,
+  "table": 0.01,
+  "gnome": 0.037
+ },
+ "seed_gnome_claymation_1": {
+  "changed_inside_the_gnome": 0.129,
+  "changed_outside_him": 0.002
+ },
+ "seed_gnome_claymation_2": {
+  "changed_inside_the_gnome": 0.171,
+  "changed_outside_him": 0.002
+ },
+ "seed_gnome_claymation_3": {
+  "changed_inside_the_gnome": 0.173,
+  "changed_outside_him": 0.002
+ },
+ "seed_gnome_claymation_4": {
+  "changed_inside_the_gnome": 0.218,
+  "changed_outside_him": 0.002
+ },
+ "seed_scene_claymation_1": {
+  "changed_inside_the_gnome": 0.088,
+  "changed_outside_him": 0.074
+ },
+ "seed_scene_claymation_2": {
+  "changed_inside_the_gnome": 0.071,
+  "changed_outside_him": 0.077
+ },
+ "seed_scene_claymation_3": {
+  "changed_inside_the_gnome": 0.064,
+  "changed_outside_him": 0.065
+ },
+ "seed_scene_claymation_4": {
+  "changed_inside_the_gnome": 0.058,
+  "changed_outside_him": 0.072
+ },
+ "seconds_claymation": 349.2,
+ "seed_gnome_watercolor_1": {
+  "changed_inside_the_gnome": 0.211,
+  "changed_outside_him": 0.002
+ },
+ "seed_gnome_watercolor_2": {
+  "changed_inside_the_gnome": 0.196,
+  "changed_outside_him": 0.002
+ },
+ "seed_gnome_watercolor_3": {
+  "changed_inside_the_gnome": 0.178,
+  "changed_outside_him": 0.002
+ },
+ "seed_gnome_watercolor_4": {
+  "changed_inside_the_gnome": 0.246,
+  "changed_outside_him": 0.002
+ },
+ "seed_scene_watercolor_1": {
+  "changed_inside_the_gnome": 0.069,
+  "changed_outside_him": 0.077
+ },
+ "seed_scene_watercolor_2": {
+  "changed_inside_the_gnome": 0.062,
+  "changed_outside_him": 0.081
+ },
+ "seed_scene_watercolor_3": {
+  "changed_inside_the_gnome": 0.053,
+  "changed_outside_him": 0.078
+ },
+ "seed_scene_watercolor_4": {
+  "changed_inside_the_gnome": 0.084,
+  "changed_outside_him": 0.08
+ },
+ "seconds_watercolor": 345.8
+}

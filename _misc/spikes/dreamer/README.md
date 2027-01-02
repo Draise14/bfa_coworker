@@ -3018,3 +3018,34 @@ Files: `comfy/seam_blend_round_trip.py`, `comfy/seam_blend_runner.py`.
 **Maintainer's note on the pixel volume (2027-01-02):** the further a dream has progressed, the finer its pixels
 could be drawn (large pixels for the first guess, small for the last). Not built; the film's present form is good
 enough for now.
+
+### The joined delighting: the repaint's brightness at a small radius, on the dream's own hue
+
+![Joined delighting](results/dreamer_joined_delight_board.jpg)
+
+**What and why.** Two halves of a delight existed: the first takes light and colour together, the refined takes
+neither. The joined one takes the flat repaint's brightness at a small radius (8 px, so shading and contact
+shadows should go) and applies it to the dream itself, so hue and detail finer than that stay. Where the repaint
+changed a colour and not only its light (its hue differs from the dream's), its brightness is not trusted and the
+broad gain of the refined delighting is used there.
+
+**What came out** (one run, one seed; claymation and splash; gnome, chair, table).
+
+| Shading between 8 and 48 px left (1 = as dreamt) | Refined 100 | Joined 100 |
+|---|---|---|
+| Clay chair | 0.96 | 0.86 |
+| Clay table | 0.99 | 0.79 |
+| Clay gnome | 1.00 | 0.99 |
+| Splash, all three | 0.50 to 0.53 | 0.50 to 0.55 |
+
+- Colour moves as little as with the refined delighting (0.05 to 0.09) and the speckle stays (1.0 to 1.4).
+- On clay it removes 14 to 21 % more of the mid-scale shading on chair and table, nothing on the gnome. To the eye
+  the joined and the refined versions are hard to tell apart, unlit and relit.
+- On splash it equals the refined one: the repaint is trusted on only 30 to 43 % of the surface there (60 to 67 %
+  on clay), so most of it falls back.
+
+**Reading.** A small step, not the delight. The limit is the repaint itself: where it can be trusted it changes
+little, and where it changes much it cannot be trusted. A model made for the job (an albedo estimator) is the next
+thing to try; see the Tatami base colour test below.
+
+Files: `comfy/stylised_props_round_trip.py` (`j050`, `j100`, `--versions`, `--small`).

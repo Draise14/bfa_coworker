@@ -1337,6 +1337,44 @@ def tick():
                     bpy.ops.render.render(write_still=True)
                     R.setdefault("blockout_views_rendered", {})[vw["name"]] = os.path.exists(vw["to"])
                     bpy.data.objects.remove(vc)
+                for pv in S["man"].get("prop_views", []):          # one existing thing alone, close, no shadows, see-through around it: colour and mask in one picture
+                    tagged = [o for o in scene.objects if o.type == 'MESH' and o.name.startswith(tuple(pv["prefixes"]))]
+                    if not tagged:
+                        continue
+                    pts = np.array([o.matrix_world @ Vector(c) for o in tagged for c in o.bound_box])
+                    lo, hi = pts.min(axis=0), pts.max(axis=0)
+                    c = Vector(((lo + hi) / 2.0).tolist())
+                    loc = c + Vector(pv.get("from", (0.5, -0.85, 0.35))).normalized() * (float(np.linalg.norm(hi - lo)) / 2.0 * 3.3)
+                    cd = bpy.data.cameras.new("Prop_" + pv["name"])
+                    cd.lens, cd.sensor_width = 50.0, 36.0
+                    vc = bpy.data.objects.new("Prop_" + pv["name"], cd)
+                    scene.collection.objects.link(vc)
+                    G["look_at"](vc, tuple(loc), c)
+                    others = [(o, o.hide_render) for o in scene.objects if o.type in ('MESH', 'POINTCLOUD') and o not in tagged]
+                    for o, _h in others:
+                        o.hide_render = True
+                    was = {o.name: o.data.use_shadow for o in scene.objects if o.type == 'LIGHT'}
+                    for o in scene.objects:
+                        if o.type == 'LIGHT':
+                            o.data.use_shadow = False
+                    film = scene.render.film_transparent
+                    scene.render.film_transparent = True
+                    scene.render.image_settings.color_mode = 'RGBA'
+                    bpy.context.view_layer.update()
+                    scene.camera = vc
+                    scene.render.filepath = pv["to"]
+                    bpy.ops.render.render(write_still=True)
+                    for o, h in others:
+                        o.hide_render = h
+                    for o in scene.objects:
+                        if o.type == 'LIGHT':
+                            o.data.use_shadow = was[o.name]
+                    scene.render.film_transparent = film
+                    scene.render.image_settings.color_mode = 'RGB'
+                    R.setdefault("prop_views", {})[pv["name"]] = {"location": [float(x) for x in loc], "target": [float(x) for x in c], "lens": 50.0,
+                                                                   "meshes": [o.name for o in tagged], "rendered": os.path.exists(pv["to"])}
+                    bpy.data.objects.remove(vc)
+                    save()
                 scene.camera = cam
             if S["man"].get("interface"):                          # the dreams shown in the viewport, with a panel of the controls beside them
                 interface_setup(cam)
@@ -1417,6 +1455,46 @@ def tick():
                     hide += item.get("hide", [])
                 except Exception:
                     R["errors"].append("%s: %s" % (name, traceback.format_exc()[-1500:]))
+                save()
+            for pj in S["man"].get("projections", []):             # an existing thing with a dream laid on it as its texture, thrown from the dream's camera
+                try:
+                    cd = bpy.data.cameras.new("Proj_" + pj["name"])
+                    cd.lens, cd.sensor_width = float(pj["camera"].get("lens", 50.0)), 36.0
+                    pc = bpy.data.objects.new("Proj_" + pj["name"], cd)
+                    scene.collection.objects.link(pc)
+                    G["look_at"](pc, tuple(pj["camera"]["location"]), Vector(pj["camera"]["target"]))
+                    bpy.context.view_layer.update()
+                    img = bpy.data.images.load(pj["image"], check_existing=True) if pj.get("image") else None
+                    srcs = [o for o in scene.objects if o.type == 'MESH' and o.name.startswith(tuple(pj["prefixes"]))]
+                    for n_o, src in enumerate(srcs):
+                        ob = src.copy()
+                        ob.data = src.data.copy()
+                        ob.name = "%s#%d" % (pj["name"], n_o)
+                        scene.collection.objects.link(ob)
+                        if img:
+                            ob.data.uv_layers.new(name="dream")
+                            md = ob.modifiers.new("Dream projection", 'UV_PROJECT')
+                            md.uv_layer, md.projector_count = "dream", 1
+                            md.projectors[0].object = pc
+                            md.aspect_x = md.aspect_y = 1.0
+                            mat = bpy.data.materials.new("Dream on " + ob.name)
+                            mat.use_nodes = True
+                            nt = mat.node_tree
+                            uv = nt.nodes.new("ShaderNodeUVMap")
+                            uv.uv_map = "dream"
+                            tex = nt.nodes.new("ShaderNodeTexImage")
+                            tex.image, tex.extension = img, 'CLIP'
+                            bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+                            bsdf.inputs["Roughness"].default_value = 0.8
+                            nt.links.new(uv.outputs["UV"], tex.inputs["Vector"])
+                            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+                            ob.data.materials.clear()
+                            ob.data.materials.append(mat)
+                        S["obs"][ob.name] = ob
+                    pc.hide_viewport = True
+                    R.setdefault("projections", {})[pj["name"]] = len(srcs)
+                except Exception:
+                    R["errors"].append("projection %s: %s" % (pj["name"], traceback.format_exc()[-1500:]))
                 save()
             for o in scene.objects:                                # blockout things that the made things replace
                 if S["man"].get("hide_prefixes") and o.name.startswith(tuple(S["man"]["hide_prefixes"])) and o.name not in S["obs"]:

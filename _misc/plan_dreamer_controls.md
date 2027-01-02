@@ -1,6 +1,6 @@
 # 🎛️ Dreamer controls: what the artist turns, and what each one changes in the picture
 
-**Status**: 📝 Draft — first written 2027-01-01 from the spike in `_misc/spikes/dreamer/`. Not approved. Nothing here is built as product.
+**Status**: 📝 Draft — first written 2027-01-01 from the spike in `_misc/spikes/dreamer/`; revised the same day with the maintainer's answers to the first open questions (see "Decided"). Not approved. Nothing here is built as product.
 
 **Overview.** The Dreamer turns the viewport into a dream (a painted picture of the scene) and a dream into 3D. The
 spike showed that one "strength" slider is not enough: the artist needs to say *how far* the dream may leave the
@@ -9,18 +9,30 @@ and *in what light*. This page drafts those controls in four levels, from the wh
 pinned on a tag, and says for each what it changes on screen and what evidence the spike has. It is a draft to argue
 with, so that the real add-on starts from agreed controls and not from the spike's scripts.
 
+## ✅ Decided by the maintainer (2027-01-01)
+
+1. **The dream weight is global**, set at scene level. An object or a material may override it. Nothing else is a dream weight.
+2. **A tag carries a bias, not a weight.** At whatever dream weight applies, the tag bias says whether the dream works its own way (low bias) or
+   respects the tag even while it dreams (high bias). A tag can also sit on the world shader.
+3. **Where there is a tag there can be a reference picture, with a reference weight.**
+4. **There is no separate "hold".** The override is the mask: an object or material first has "use scene dream weight" (the default); switched to
+   its own dream weight, more means it dreams more, and off means it is held, masked out of the dream.
+5. **Light: "do we listen to the scene's lights or not"**, as an influence weight. When the scene's lights are not listened to, the scene's dream
+   direction is enough to light the dream. A separate light direction that overrides the scene direction is an opt-in, not the default.
+6. **Delight weight lives at scene level, with object and material overrides**, exactly like the dream weight.
+
 ## 🧭 The levels
 
 | Level | Acts on | Controls |
 |---|---|---|
-| 1. Scene (top) | the whole view | dream weight, dream direction, variation, dream light, delight weight |
-| 2. Tag | every object carrying a tag ("wall", "fireplace", "character") | tag dream weight, tag direction |
-| 3. Object / material | one object, or one material on it | object dream weight, object direction, hold ("leave this as it is") |
-| 4. Reference | a picture pinned to the scene, a tag or an object | reference, reference weight |
+| 1. Scene (top) | the whole view, and the world shader | dream weight, dream direction, variation, scene-light influence, (opt-in) light direction, delight weight |
+| 2. Tag | every object carrying a tag ("wall", "fireplace", "character"), or the world | tag direction (words), tag bias, tag reference and its weight |
+| 3. Object / material | one object, or one material on it | "use scene dream weight" or its own dream weight (off = held); the same for delight weight |
+| 4. Reference | a picture pinned to the scene or to a tag | reference, reference weight |
 
-A lower level overrides the level above it for its own part of the picture, and only there. Masks for tags and
-objects come from the 3D scene itself (a second render with everything else held out), with the distance of each
-from the camera, so a part may grow over what stands behind it and never over what stands in front.
+A lower level overrides the level above it for its own part of the picture, and only there. Masks for tags, objects and materials come from the 3D
+scene itself (a second render with everything else held out), with the distance of each from the camera, so a part may grow over what stands behind
+it and never over what stands in front.
 
 ## 1️⃣ Scene level
 
@@ -29,8 +41,9 @@ from the camera, so a part may grow over what stands behind it and never over wh
 | **Dream weight** | how far the whole picture leaves the viewport | 0 %: the viewport. 25 %: the viewport, tinted. 50 %: surfaces painted, props held. 75 %: a full painting on the viewport's layout. 100 %: a directed dream with room to move (outlines change, fitting things are added) | ✅ "dream weight from a half-finished scene" board. Finished props hold at low weight; grey boxes need less weight and are guessed |
 | **Dream direction** | what the scene is painted as: subject and look, in words | text | ✅ three looks (claymation, watercolour, gouache/oil) hold the layout |
 | **Variation** | another dream of the same settings | seed | 📝 not tested as a control |
-| **Dream light** | the light of the finished dream, as one light on everything in its place | words ("night, firelight"), or the scene's own lamps, written as a sentence from their data (✅ "light from scene" board; a lit view as a picture does not work) | ✅ as an edit of the unlit dream (drawing kept 0.97 to 0.99), and as a light pass after tag dreams ("tag dream weight and light" board). ⚠️ repaints untagged background; strong light shifts colours |
-| **Delight weight** | how much of the dream's own light is taken out before it becomes 3D | 0 %: the dream as painted (light baked in). 100 %: unlit, ready for lamps | 🚧 the two ends work (baked, and unlit then relit); the dial between them is not built. ⚠️ at 100 % it also removes painterly looks |
+| **Scene-light influence** | whether, and how much, the dream listens to the scene's own lamps | 0 %: not listened to; the dream direction lights the picture. 100 %: the lamps decide | ✅ the two ends: direction alone lights the dream ("night, firelight"); the lamps written as a sentence from their data light it as the scene is lit ("light from scene" board). A lit view as a picture does not work. The dial between is not built |
+| **Light direction** (opt-in) | a light asked for in words that overrides the scene direction's light | text | ✅ as the light pass. ⚠️ repaints untagged background; strong light shifts colours |
+| **Delight weight** | how much of the dream's own light is taken out before it becomes 3D; object and material may override | 0 %: the dream as painted (light baked in). 100 %: unlit, ready for lamps | 🚧 the two ends work (baked, and unlit then relit); the dial between them is not built. ⚠️ at 100 % it also removes painterly looks |
 
 Rule: below 100 % dream weight nothing is invented. Invention is what 100 % is for.
 
@@ -38,8 +51,13 @@ Rule: below 100 % dream weight nothing is invented. Invention is what 100 % is f
 
 | Control | What it changes in the picture | Range | Spike evidence |
 |---|---|---|---|
-| **Tag dream weight** | how far that tagged part may be stylised and outgrow its outline, on top of the scene's dream weight | 25 %: keeps its outline. 50 %: outline softens. 75 %: stylised, leans and bulges. 100 %: redrawn with character | ✅ "tag dream weight and light" board: four distinct steps once evened out; layout holds at every step |
 | **Tag direction** | what that part is: "the only fireplace", "plastered wall, nothing against it" | text per tag | ✅ inside the tag's mask it binds the word to the place (no second fireplace). ❌ the same words in the scene's one prompt do not |
+| **Tag bias** | how much the dream, at the dream weight that applies there, keeps to the tag or goes its own way | 0 %: the tag is ignored, the dream decides. 100 %: the dream respects the tag even while it dreams | 🚧 only the two ends are tested: tags off (one dream; a fireplace invented elsewhere) and tags held to their masks (every part in its place). The dial between them is not built |
+| **Tag reference, and its weight** | a picture pinned to the tag: palette and manner of painting for that part | picture + 0 to 100 % | 🚧 world reference onto the room ✅; character sheet in part; the weight is not built |
+
+⚠️ What the spike called "tag dream weight" (boards "a tag's own weight" and "tag dream weight and light") is not this bias. It laddered how far a
+tagged part may be stylised and outgrow its outline. Under the decisions above that is an **object or material dream weight override**; the boards
+are evidence for level 3.
 
 Cost today: one dream per tag (about 4 s each), then one light pass, so that the parts sit in one light.
 
@@ -47,11 +65,12 @@ Cost today: one dream per tag (about 4 s each), then one light pass, so that the
 
 | Control | What it changes in the picture | Spike evidence |
 |---|---|---|
-| **Object dream weight** | as the dream weight, for one object: its paintable region grows with the weight (9 to 81 px of 1024), and the outline the dream gave it is read back and used to put it back | ✅ "blockout gnome" board: outside the object the picture changes under 0.01 |
-| **Object direction** | what this object is, in words | ✅ the gnome alone |
-| **Hold** | this object or material stays exactly as rendered | ✅ by mask (the "set only" and "gnome only" tracks) |
-| **Dreamt large** | a small object is dreamt in its own enlarged patch and put back through its mask | ✅ faces break without it |
-| **Per material** | the same, for one material slot of an object | 📝 not tested; the mask would come from a material pass |
+| **Use scene dream weight** (default) | the object or material dreams as the scene does | ✅ the whole-view tracks |
+| **Own dream weight** (override) | how far this object or material leaves the viewport: its paintable region grows with the weight (9 to 81 px of 1024), it is stylised and may outgrow its outline, and the outline the dream gave it is read back and used to put it back | ✅ "blockout gnome" and "tag dream weight" boards: outside the object the picture changes under 0.01 |
+| **Own dream weight off** | held: masked out of the dream, stays exactly as rendered | ✅ the "set only" and "gnome only" tracks |
+| **Delight weight override** | as the scene's delight weight, for this object or material | 📝 not built |
+| **Dreamt large** (automatic, not a control) | a small object is dreamt in its own enlarged patch and put back through its mask | ✅ faces break without it |
+| **Per material** | all of the above for one material slot | 📝 not tested; the mask would come from a material pass |
 
 In a picture the source's mask decides what shows (what was hidden stays hidden). The cut-out dreamt whole, with its
 hidden parts restored, is only for building the object in 3D.
@@ -69,16 +88,16 @@ hidden parts restored, is only for building the object in 3D.
 1. Render the viewport through the dream camera with **no cast shadows** (every lamp's shadow off).
 2. Render a **mask per tag and per object**, and note each one's distance from the camera.
 3. **Scene dream** at the scene's dream weight (skipped when tags are on).
-4. **Tag and object dreams**, each inside its region, far to near, each at its own weight and with its own words or reference.
-5. **Light pass**: one dream light on everything in its place.
+4. **Tag and object dreams**, each inside its region, far to near: the tag's words, bias and reference; the object's or material's own dream weight where it has one; held parts left out.
+5. **Light pass**: one light on everything in its place, from the scene's lamps by their influence, else from the dream direction.
 6. Optional: **dream to 3D** (cut-outs dreamt whole, delit by the delight weight, one splat each, placed by the blockout, lit with lamps).
 
 ## ❓ Open questions for the maintainer
 
-- Is the tag dream weight an absolute setting, or a multiplier on the scene's dream weight?
-- Does "hold" belong at object level only, or also as a tag ("everything tagged prop stays")?
-- Should the light pass take its light from the scene's lamps by default, and from words only when asked?
-- Where does the delight weight live: at scene level (one setting), or per object?
+- How does a tag on the **world shader** show in the picture: as the backdrop behind the set only, or also as the light the world gives?
+- When an object has its own dream weight **and** carries a tag: does the tag bias still apply inside it?
+- Scene-light influence between 0 and 100 %: is a halfway value meaningful to an artist, or is it a switch?
+- Is **variation** one seed for the scene, or may an object keep its own seed so that it stays while the rest is re-dreamt?
 
 ## 📎 Sources
 

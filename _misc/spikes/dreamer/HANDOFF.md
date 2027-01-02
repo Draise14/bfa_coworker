@@ -95,8 +95,11 @@ requests only, never merged by the agent.
 | 5 | Dream variation by seed | 📝 not tested as a control (every poke used fixed seeds) |
 | 6 | Dream light, or delight, by weight | 📝 not built: the splat material has a dial between "as painted" and "takes lamps"; delighting is on or off |
 
-| 7 | Tag dream weight, on top of the dream weight (added 2027-01-01) | ✅ four distinct steps after evening out; layout holds; depth order between props works |
+| 7 | Object or material dream weight override (the spike's "tag dream weight" ladder; renamed by the maintainer's decisions of 2027-01-01, see `_misc/plan_dreamer_controls.md`) | ✅ four distinct steps after evening out; layout holds; depth order between props works |
 | 8 | Light pass after tag dreams (even light, or dream light) | ✅ one light on everything in its place; 🚧 also repaints untagged background, shifts colours under strong light |
+
+| 9 | Tag bias: keep to the tag, or let the dream go its own way | 🚧 two ends tested (tags off, tags held to masks); no dial |
+| 10 | Scene-light influence: listen to the scene's lamps or not | 🚧 two ends tested (direction alone; lamps as a sentence); no dial |
 
 Rule for all of them: nothing is invented below 100 %.
 

@@ -1068,6 +1068,38 @@ def position_material(what="Position", lo=None, size=None):
     return m
 
 
+def numbers_pass(scene, path, what, lo=None, size=None):
+    """One picture of numbers through the scene's camera (where each pixel is, or which texel it shows), saved as an array, top row first."""
+    vl = bpy.context.view_layer
+    st = scene.render.image_settings
+    keep = (st.file_format, st.color_depth, st.color_mode, scene.render.filter_size, scene.eevee.taa_render_samples, scene.render.film_transparent)
+    vl.material_override = position_material(what, lo, size)
+    scene.render.film_transparent = True
+    st.file_format, st.color_depth, st.color_mode = 'OPEN_EXR', '32', 'RGBA'
+    scene.render.filter_size, scene.eevee.taa_render_samples = 0.01, 1
+    scene.render.filepath = path + ".exr"
+    try:
+        bpy.ops.render.render(write_still=True)
+    finally:
+        vl.material_override = None
+        st.file_format = keep[0]
+        st.color_depth, st.color_mode = keep[1], keep[2]
+        scene.render.filter_size, scene.eevee.taa_render_samples, scene.render.film_transparent = keep[3], keep[4], keep[5]
+    pim = bpy.data.images.load(path + ".exr")
+    buf = np.empty(pim.size[0] * pim.size[1] * 4, dtype=np.float32)
+    pim.pixels.foreach_get(buf)
+    arr = buf.reshape(pim.size[1], pim.size[0], 4)[::-1].copy()
+    if lo is not None:
+        arr[..., :3] = arr[..., :3] * np.array(size, dtype=np.float32) + np.array(lo, dtype=np.float32)
+    np.save(path, arr)
+    bpy.data.images.remove(pim)
+    try:
+        os.remove(path + ".exr")
+    except OSError:
+        pass
+    return os.path.exists(path)
+
+
 def bake_numbers(src, what, path, scene, size=1024):
     """Where each texel of a thing's own UV map is in the scene (or which way it faces), saved as an array, top row first."""
     ob = src.copy()
@@ -1429,9 +1461,27 @@ def tick():
                     G["look_at"](vc, tuple(vw["location"]), Vector(vw["target"]))
                     bpy.context.view_layer.update()
                     scene.camera = vc
+                    was_v = {}
+                    if vw.get("no_shadows"):
+                        was_v = {o.name: o.data.use_shadow for o in scene.objects if o.type == 'LIGHT'}
+                        for o in scene.objects:
+                            if o.type == 'LIGHT':
+                                o.data.use_shadow = False
+                        bpy.context.view_layer.update()
                     scene.render.filepath = vw["to"]
                     bpy.ops.render.render(write_still=True)
+                    for nm, val in was_v.items():
+                        scene.objects[nm].data.use_shadow = val
                     R.setdefault("blockout_views_rendered", {})[vw["name"]] = os.path.exists(vw["to"])
+                    if vw.get("position_to"):                      # where each pixel of that view is in the scene, and the camera: a dream can then follow the camera
+                        try:
+                            box = vw.get("box", [[-12.0, -12.0, -2.0], [24.0, 24.0, 14.0]])
+                            ok_p = numbers_pass(scene, vw["position_to"], "Position", box[0], box[1])
+                            R.setdefault("blockout_view_cameras", {})[vw["name"]] = {"matrix": [[float(x) for x in row] for row in vc.matrix_world],
+                                                                                      "lens": float(cd.lens), "position": ok_p}
+                        except Exception:
+                            R["errors"].append("view position %s: %s" % (vw["name"], traceback.format_exc()[-900:]))
+                        save()
                     bpy.data.objects.remove(vc)
                 for pv in S["man"].get("prop_views", []):          # one existing thing alone, close, no shadows, see-through around it: colour and mask in one picture
                     tagged = [o for o in scene.objects if o.type == 'MESH' and o.name.startswith(tuple(pv["prefixes"]))]

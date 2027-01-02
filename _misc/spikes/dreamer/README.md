@@ -2937,6 +2937,20 @@ a volume as the camera pushes through, and whether the forming picture can be pr
 - ComfyUI can send such previews while a job runs; here they were made by re-running, which gives them in full
   quality but costs extra and is not how a live tool would get them.
 
+**Third cut, after the maintainer's notes** (make the sticky pixels about 4 px and deliberate; marry them with the
+part being dreamt, while the camera moves and not only on settling; pixels of a dream left half-made should stay
+where they were in 3D and fade).
+
+The film's main take is now one continuous shot, every layer drawn as 4 px pixels placed in the scene:
+- moving: the last dream's pixels stick to the scene and thin out; under them the plain view of the current
+  camera shows at once, dim (needs no dreaming);
+- resting: a dream starts, and each of its guesses (after 0.9 s, then about every half second) is added as a new
+  layer of pixels while the layers under it fade;
+- moving on before the dream is done: the half-made pixels stay where they were in the scene and fade over 1.4 s;
+- settled: the big pixels sharpen into the finished picture.
+Staged from real guesses at four stops (4, 6, 8, 10) and the measured arrival times. Not tested: a dream that
+keeps running while the camera moves (here a dream belongs to the stop it started at).
+
 Files: `comfy/orbit_redream_round_trip.py` (`stop_after`), `comfy/orbit_redream_runner.py`,
 `comfy/forming_steps_runner.py`, `comfy/make_orbit_video.py`.
 

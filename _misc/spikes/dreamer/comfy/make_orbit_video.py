@@ -137,36 +137,101 @@ def through(points, colours, stop, before):
     return out
 
 
+def cam_at(stop):
+    a = np.arctan2(CAM0[1], CAM0[0]) + np.radians((stop - (R["stops"] - 1) / 2.0) * STEP_DEG)
+    loc = np.array([np.hypot(CAM0[0], CAM0[1]) * np.cos(a), np.hypot(CAM0[0], CAM0[1]) * np.sin(a), CAM0[2]])
+    f = (TGT - loc) / np.linalg.norm(TGT - loc)
+    r = np.cross(f, [0.0, 0.0, 1.0])
+    r /= np.linalg.norm(r)
+    return loc, f, r, np.cross(r, f)
+
+
+BIG = 4                                                           # a sticky pixel is this many screen pixels wide
+G = P // BIG
+_POS = {}
+
+
+def points_of(kk, picture):
+    """A picture of stop kk as points in the scene: one point for each of its pixels."""
+    if kk not in _POS:
+        _POS[kk] = np.load(os.path.join(SRC, "pos_o%02d.npy" % kk)).astype(np.float32)
+    Pm = _POS[kk]
+    col = np.asarray(Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8)).resize((Pm.shape[1], Pm.shape[0]), Image.LANCZOS), dtype=np.float32)
+    ok = Pm[..., 3] > 0.5
+    return Pm[..., :3][ok], col[ok]
+
+
+def draw_points(layer, cam):
+    """One layer of points as big pixels: colour and where it covers, on the coarse grid."""
+    pts, cols = layer
+    loc, f, r, u = cam
+    d = pts - loc
+    z = d @ f
+    c = ((0.5 + FL * (d @ r) / np.maximum(z, 1e-6)) * G).astype(int)
+    rw = ((0.5 - FL * (d @ u) / np.maximum(z, 1e-6)) * G).astype(int)
+    ok = (z > 0.05) & (c >= 0) & (c < G) & (rw >= 0) & (rw < G)
+    order = np.argsort(-z)
+    o = order[ok[order]]
+    img, cov = np.zeros((G, G, 3), np.float32), np.zeros((G, G, 1), np.float32)
+    img[rw[o], c[o]] = cols[o]
+    cov[rw[o], c[o]] = 1.0
+    return img, cov
+
+
+big = lambda a: np.repeat(np.repeat(a, BIG, axis=0), BIG, axis=1)
+
+
 def scenes():
     yield "title", [card([("Dreamer: view to dream while the camera moves", 40, TEXT, True), ("a spike recording, 2 January 2027", 22, DIM, False), ("", 14, DIM, False),
                           ("Every picture is a real dream and every wait is the measured one.", 24, TEXT, False),
                           ("The interaction is staged: nothing here ran live in a viewport.", 24, ORANGE, False)])] * int(3.2 * FPS)
-    # the dream as a volume of pixels: push through it, stop, and watch the new dream form step by step
-    fr = []
-    for a, b in ((4, 8), (8, 4)):
-        pts, cols = cloud(a)
-        form = [pic("form_o%02d_s%d.jpg" % (b, jn)) for jn in range(1, 8)] + [FULL[b]]
-        at = FORM_AT + [T_FULL]
-        cur = FULL[a].copy()
-        n = int(2.8 * FPS)
-        for i in range(n):
-            stop = a + (b - a) * ease(i / (n - 1))
-            cur = through(pts, cols, stop, cur)
-            fr.append(frame("Move: the dream is a volume of pixels", "each pixel sits where the scene says it is", VIEW[int(round(stop))], cur,
-                            labels=("viewport: the plain scene", "the last dream's pixels, pushed by the scene's own geometry"),
-                            foot="Gaps open where the new camera sees what the old one did not; the frame before trails behind in them."))
-        n = int((T_FULL + 1.6) * FPS)
-        held = cur.copy()
-        for i in range(n):
-            t = i / FPS
-            right, lb = held, "stopped: the dream starts"
-            for jn, ta in enumerate(at):
-                if t >= ta:
-                    prev = held if jn == 0 else form[jn - 1]
-                    right = mix(prev, form[jn], ease((t - ta) / 0.18))
-                    lb = "the dream's own guess after step %d of 7" % (jn + 1) if jn < 7 else "the finished dream, after %.1f s" % T_FULL
-            fr.append(frame("Stop: the new dream forms", "the clock runs in real time", VIEW[b], right, labels=("viewport: the plain scene", lb), clock=min(t, T_FULL), bar=t / T_FULL,
-                            foot="These are the very pictures the dream passes through: the first is on screen after %.1f s." % FORM_AT[0]))
+    # one take: the dream is a volume of big pixels.  Moving: they stick to the scene; the plain view fills the gaps at once; a new dream starts as soon as the
+    # camera rests and each of its guesses is added as new pixels; moving on before it is done leaves the half-made pixels where they were, fading.
+    form = {kk: [pic("form_o%02d_s%d.jpg" % (kk, jn)) for jn in range(1, 8)] + [FULL[kk]] for kk in (6, 8, 10)}
+    at = FORM_AT + [T_FULL]
+    legs = [(4, 6, 1.1, 1.7), (6, 8, 1.1, T_FULL + 2.4), (8, 10, 1.1, 1.2), (10, 6, 1.6, T_FULL + 2.4)]        # from, to, seconds moving, seconds resting
+    layers = [{"pts": points_of(4, FULL[4]), "born": -9.0, "dies": None, "stop": 4}]       # each: points, when it appeared, when something newer took its place
+    fr, t, FADE_IN, FADE_OUT = [], 0.0, 0.25, 1.4
+    for a, b, move, rest in legs:
+        n_move, n_rest = int(move * FPS), int(rest * FPS)
+        for i in range(n_move + n_rest):
+            moving = i < n_move
+            stop = a + (b - a) * ease(i / max(n_move - 1, 1)) if moving else float(b)
+            tr = (i - n_move) / FPS                                   # seconds since the camera came to rest
+            if not moving and b in form:
+                for jn, ta in enumerate(at):
+                    if abs(tr - ta) < 0.5 / FPS:                      # a new guess is ready: it becomes pixels in the scene, and the layers under it start to fade
+                        for L_ in layers:
+                            if L_["dies"] is None:
+                                L_["dies"] = t
+                        layers.append({"pts": points_of(b, form[b][jn]), "born": t, "dies": None, "stop": b, "final": jn == 7})
+            cam = cam_at(stop)
+            kv = int(round(stop))
+            base = np.asarray(Image.fromarray(VIEW[kv].astype(np.uint8)).resize((G, G), Image.BILINEAR), dtype=np.float32)
+            out = base * 0.42 + np.float32(WALL) * 0.58                # at once, before any dreaming: the plain view, dim, as big pixels
+            layers = [L_ for L_ in layers if L_["dies"] is None or t - L_["dies"] < FADE_OUT]
+            for L_ in layers:
+                al = ease((t - L_["born"]) / FADE_IN)
+                if L_["dies"] is not None:
+                    al *= 1.0 - ease((t - L_["dies"]) / FADE_OUT)
+                if moving and L_["dies"] is None and L_["stop"] != b:
+                    al *= 1.0 - 0.45 * ease(i / max(n_move - 1, 1))    # the pixels of the view being left thin out as the camera goes
+                img, cov = draw_points(L_["pts"], cam)
+                out = out * (1 - al * cov) + img * (al * cov)
+            right = big(out)
+            lb = "moving: the last pixels stick to the scene; the plain view fills in at once"
+            clock = bar = None
+            if not moving:
+                top = layers[-1]
+                if b in form:
+                    done = sum(1 for ta in at if tr >= ta)
+                    lb = "resting: dreaming, no guess yet" if done == 0 else ("resting: the dream's guess after step %d of 7, as pixels" % done if done < 8 else "settled: the finished dream")
+                    clock, bar = min(tr, T_FULL), tr / T_FULL
+                    if top.get("final") and tr > T_FULL:               # settled: the big pixels sharpen into the full picture
+                        right = mix(right, FULL[b], ease((tr - T_FULL - 0.25) / 0.8))
+            fr.append(frame("The dream as a volume of pixels", "one take: move, rest, move on, settle", VIEW[kv], right, labels=("viewport: the plain scene", lb), clock=clock, bar=bar,
+                            foot="Big pixels: the dream in the making. Move on early and they stay where they were, fading."))
+            t += 1.0 / FPS
     yield "volume", fr
     fr, order = [], list(range(R["stops"])) + list(range(R["stops"] - 2, 0, -1))
     ch = R["change_between_stops"]
@@ -181,8 +246,8 @@ def scenes():
                         ("full dream, 1024 px, 8 steps:  %.1f s" % T_FULL, 26, TEXT, False),
                         ("its first guess on screen:  %.1f s, then one about every half second" % FORM_AT[0], 26, TEXT, False),
                         ("last dream pushed to a new camera:  %.2f s, no dreaming" % T_CARRY, 26, TEXT, False), ("", 10, DIM, False),
-                        ("Not real time. While moving: the last dream as a volume of pixels.", 24, ORANGE, False),
-                        ("On stopping: the new dream forms through its own steps.", 24, ORANGE, False),
+                        ("Not real time. While moving: the last dream as a volume of big pixels,", 24, ORANGE, False),
+                        ("the plain view under it at once. Resting: each guess joins the volume.", 24, ORANGE, False),
                         ("A separate quick dream (512 px, %.1f s) does not agree with the full one." % T_LOW, 24, ORANGE, False)])] * int(6.0 * FPS)
 
 

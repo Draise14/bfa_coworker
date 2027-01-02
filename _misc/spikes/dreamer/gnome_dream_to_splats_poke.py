@@ -1055,6 +1055,8 @@ def hands_on(spec, base):
         scene.render.resolution_x = scene.render.resolution_y = base.render.resolution_x
         scene.view_settings.view_transform = base.view_settings.view_transform
         for thing in sc.get("things", [sc["thing"]] if sc.get("thing") else []):
+            if thing not in S["obs"]:                              # a thing that failed to be made: the file is still saved without it
+                continue
             ob = S["obs"][thing]
             if not sc.get("material", True):                     # the splat exactly as made: its own copy, with no material
                 ob = ob.copy()

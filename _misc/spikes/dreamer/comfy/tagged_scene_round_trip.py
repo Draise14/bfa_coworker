@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
     ap.add_argument("--depths", default="", help="JSON: how far each tag stands from the camera; a tag may grow over what stands behind it, never over what stands in front")
     ap.add_argument("--no-gnome-track", action="store_true")
+    ap.add_argument("--dials", action="store_true", help="three dials as ladders: dream weight up to the full dream, tag bias, scene-light influence")
+    ap.add_argument("--looks", default="", help="comma-separated looks to run (default: all)")
     ap.add_argument("--scene-light-words", default="", help="the scene's own lamps, said in words (written from the lamps' data)")
     ap.add_argument("--lit-view", default="", help="the view as a grey model lit by the scene's own lamps: a second guide for the light pass")
     ap.add_argument("--tag-weight", action="store_true", help="the tag-weight round: scene dream weight fixed, the tags' own weight laddered")
@@ -150,6 +152,62 @@ def main():
                   "the same way. It stays the painting it is, as %s. Keep every shape, outline, colour patch and detail of the first picture exactly where it "
                   "is and exactly the same size; nothing is added and nothing is taken away." % look["style"], args.seed + 51, [cur, lit_view])
         return got if got is not None else cur
+
+    looks = {k: v for k, v in LOOKS.items() if not args.looks or k in args.looks.split(",")}
+    if args.dials:
+        SCENE_W = 75
+        STEP = {25: 3, 50: 2, 75: 1, 100: 0}
+        MORNING = "a bright, sunny morning: warm sunlight fills the room"
+        for key, look in looks.items():
+            t0 = time.perf_counter()
+            what = WHAT + ", on " + MORNING                      # the scene's dream direction carries a light of its own
+            # 1. dream weight, up to the full dream
+            for w in (25, 50, 75):
+                im = run("Repaint this picture of a 3D scene as %s, painted as %s. %s" % (what, look["style"], hold), args.seed, [src], start=src, start_step=HOLD[w])
+                if im is not None:
+                    im.save(os.path.join(args.out, "dw_%s_%03d.jpg" % (key, w)), quality=90)
+            im = run("The picture is a rough, blurred view of a 3D scene. Paint %s, as %s. %s" % (what, look["style"], free), args.seed, [src.filter(ImageFilter.GaussianBlur(8))])
+            if im is not None:
+                im.save(os.path.join(args.out, "dw_%s_095.jpg" % key), quality=90)
+            im = run("Paint %s, as %s. A free, finished painting with a composition of its own." % (what, look["style"]), args.seed, [])   # no picture at all: direction only
+            if im is not None:
+                im.save(os.path.join(args.out, "dw_%s_100.jpg" % key), quality=90)
+            # 2. tag bias: the dream's own picture, pulled towards the tags more and more
+            own = run("Repaint this picture of a 3D scene as %s, painted as %s. %s" % (what, look["style"], hold), args.seed, [src], start=src, start_step=HOLD[SCENE_W])
+            if own is None:
+                continue
+            own.save(os.path.join(args.out, "bias_%s_000.jpg" % key), quality=90)
+            full = None
+            for b in (25, 50, 75, 100):
+                cur = own
+                for n_t, (tag, words) in enumerate(TAGS):
+                    if tag not in masks:
+                        continue
+                    got = run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. It stays exactly where the grey model has it and exactly that "
+                              "size. Nothing else is added." % (words, look["style"]), args.seed + n_t, [src], start=cur, start_step=STEP[b], mask=region(tag, 9, 2))
+                    cur = got if got is not None else cur
+                cur.save(os.path.join(args.out, "bias_%s_%03d.jpg" % (key, b)), quality=90)
+                d = np.abs(A(cur) - A(own)).mean(axis=2)
+                R["bias_%s_%03d" % (key, b)] = {"changed_from_the_dreams_own_picture_inside_the_tags": round(float(d[tagged_any].mean()), 3),
+                                                  "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3)}
+                full = cur
+            # 3. scene-light influence: from the direction's own light to the scene's lamps
+            if full is not None and args.scene_light_words:
+                LIGHTS["direction"] = MORNING
+                p0 = light_pass(full, look, "direction")
+                p0.save(os.path.join(args.out, "light_%s_000.jpg" % key), quality=90)
+                for sl in (25, 50, 75, 100):
+                    got = run("Repaint this picture with new lighting and change nothing else. The light is %s. Everything is lit by that light, as one painting, as %s. "
+                              "Keep every shape, outline, colour patch and detail exactly where it is and exactly the same size; nothing is added and nothing is taken "
+                              "away." % (args.scene_light_words, look["style"]), args.seed + 50, [full], start=p0, start_step=STEP[sl])
+                    if got is not None:
+                        got.save(os.path.join(args.out, "light_%s_%03d.jpg" % (key, sl)), quality=90)
+                        R["light_%s_%03d" % (key, sl)] = {"changed_from_the_directions_light": round(float(np.abs(A(got) - A(p0)).mean()), 3)}
+            R["seconds_" + key] = round(time.perf_counter() - t0, 1)
+            json.dump(R, open(os.path.join(args.out, "dials_results.json"), "w"), indent=1)
+        print(json.dumps(R), flush=True)
+        print("DIALS DONE", flush=True)
+        return
 
     if args.tag_weight:
         SCENE_W = 75

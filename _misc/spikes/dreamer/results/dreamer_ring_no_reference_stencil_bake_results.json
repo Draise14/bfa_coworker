@@ -1,0 +1,52 @@
+{
+ "prop": "chair",
+ "look": "clay",
+ "weight": 75,
+ "seconds": {
+  "angles": 32.2,
+  "uv": 10.4
+ },
+ "cameras": [
+  {
+   "camera": 0,
+   "already_finished_in_its_picture": 0.0,
+   "texels_written": 289975,
+   "texture_finished_after": 0.392
+  },
+  {
+   "camera": 1,
+   "already_finished_in_its_picture": 0.423,
+   "texels_written": 119125,
+   "texture_finished_after": 0.554
+  },
+  {
+   "camera": 2,
+   "already_finished_in_its_picture": 0.196,
+   "texels_written": 93699,
+   "texture_finished_after": 0.68
+  },
+  {
+   "camera": 3,
+   "already_finished_in_its_picture": 0.581,
+   "texels_written": 39687,
+   "texture_finished_after": 0.734
+  },
+  {
+   "camera": 4,
+   "already_finished_in_its_picture": 0.639,
+   "texels_written": 115840,
+   "texture_finished_after": 0.891
+  },
+  {
+   "camera": 5,
+   "already_finished_in_its_picture": 0.84,
+   "texels_written": 15422,
+   "texture_finished_after": 0.912
+  }
+ ],
+ "texture_finished_with_slanted_texels": 0.924,
+ "uv": {
+  "texels_of_the_thing": 739000,
+  "reached_by_no_camera": 0.076
+ }
+}

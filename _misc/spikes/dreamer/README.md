@@ -2831,3 +2831,29 @@ from above and one from below only for what the ring cannot reach.
 Hands-on file: `dreamer_test_2a_six_angles_stencil_bake.blend` (3 scenes) on the maintainer's D: drive.
 Files: `comfy/stencil_bake_round_trip.py`, `comfy/stencil_bake_runner.py`, `occlusion_check_poke.py`; `uv_to` and
 `headlight` in `prop_views`.
+
+### The same loop without a second picture: each angle dreams its own side
+
+![Ring, no reference](results/dreamer_ring_no_reference_stencil_bake_board.jpg)
+
+**What and why.** The maintainer found the fault in the later angles: given the first dream as a second picture, the
+dream of a new angle copies that picture onto the chair instead of making the look for the new side. Here later
+angles get no second picture: only the capture with the texture so far, and words. Cameras: a level ring of four
+in ordinary light, then one from above and one from below (its own lamp).
+
+**What came out** (one run, one seed; chair, claymation, weight 75 %; angles 32 s, UV 10 s).
+
+- He was right. Each side now has its own patchwork, made for that view, and it joins the finished parts at their
+  edges. The back is no longer a copy of the front.
+- The texture is 39 % finished after the front, 73 % after the ring, 89 % with the view from above, 92 % with all
+  six and slanted texels; 8 % is reached by no camera and dreamt on the UV map.
+- New fault: without the second picture the dream sometimes leaves a plain part plain. Part of the seat and of the
+  inner back stayed white or grey through the quarter turn and the view from above, and since a texel is written
+  once, that white is in the texture.
+
+**Reading.** No second picture for later angles. What still has to be solved is telling the dream that every plain
+part must be remade (a texel should only count as finished if its dream really changed it), or giving it the look
+turned to the new angle. A model that turns a picture to a named camera angle (Qwen Image Edit 2511 with its
+multiple-angles LoRA; both are already on the maintainer's PC, licences unread) is the candidate for the latter.
+
+Hands-on file: `dreamer_test_2a_ring_no_reference_stencil_bake.blend` (3 scenes) on the maintainer's D: drive.

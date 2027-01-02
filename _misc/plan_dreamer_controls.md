@@ -33,6 +33,9 @@ with, so that the real add-on starts from agreed controls and not from the spike
 13. **Test tracks from here on: claymation and watercolour.** The gouache/oil track is dropped to make room for more tests. Boards keep the layout
     of the "light from scene" grid (reference columns first, then the ladder).
 
+14. **A reference may change the colours of the source 3D at full reference weight** (2027-01-01, late). That is wanted, not a fault: the "colour
+    shift" warnings in this page apply to light passes, not to references.
+
 ## 🧭 The levels
 
 | Level | Acts on | Controls |

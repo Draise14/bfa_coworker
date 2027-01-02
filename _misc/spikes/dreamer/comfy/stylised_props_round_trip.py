@@ -86,6 +86,8 @@ def main():
     ap.add_argument("--looks", default="splash,inkwash,fauve")
     ap.add_argument("--stats-of", default="", help="only read the splats in this folder and write their numbers")
     ap.add_argument("--gaussians", type=int, default=131072)
+    ap.add_argument("--versions", default="", help="build these versions for every look, instead of the plan (e.g. d000,r100,j050,j100)")
+    ap.add_argument("--small", type=int, default=8, help="the joined delighting takes the repaint's brightness at this radius")
     ap.add_argument("--broad", type=int, default=48)
     ap.add_argument("--fine", type=int, default=24)
     ap.add_argument("--seed", type=int, default=41)
@@ -158,10 +160,20 @@ def main():
             gain = np.clip(masked_soft(A @ LUMA, m2, args.broad) / np.maximum(masked_soft(li, m, args.broad), 1e-3), 0.5, 2.0)
             gain = np.where(m, gain, 1.0)[..., None]
             refined = np.clip(I * gain, 0.0, 1.0)
+            # the joined delighting: the repaint's brightness at a small radius (shading and contact shadows go), on the painting's own hue and fine detail.
+            # Where the repaint changed a colour and not only its light, its brightness is not to be trusted: there the broad gain is used.
+            sI, sA = masked_soft(I, m, args.small), masked_soft(A, m2, args.small)
+            lI, lA = np.maximum(sI @ LUMA, 1e-3), np.maximum(sA @ LUMA, 1e-3)
+            hue_gap = np.abs(sI / lI[..., None] - sA / lA[..., None]).mean(axis=2)
+            trust = np.clip(1.0 - hue_gap / 0.45, 0.0, 1.0)
+            g_small = np.clip(lA / lI, 0.4, 2.5)
+            g_join = np.where(m, trust * g_small + (1.0 - trust) * gain[..., 0], 1.0)[..., None]
+            joined = np.clip(I * g_join, 0.0, 1.0)
             # the spatter: everything that is not the white ground belongs to the thing
             far = 255 - np.asarray(painted).min(axis=2).astype(np.int32)
             spatter = Image.fromarray(np.maximum(np.asarray(alpha), np.where(far > 36, 255, 0)).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8))
-            versions = {"d000": (I, alpha), "o100": (first, alpha), "r050": (0.5 * I + 0.5 * refined, alpha), "r100": (refined, alpha), "sp000": (I, spatter)}
+            versions = {"d000": (I, alpha), "o100": (first, alpha), "r050": (0.5 * I + 0.5 * refined, alpha), "r100": (refined, alpha),
+                        "j050": (0.5 * I + 0.5 * joined, alpha), "j100": (joined, alpha), "sp000": (I, spatter)}
             hp = lambda lin: lin - np.stack([masked_soft(lin[..., c], m, 6) for c in range(3)], -1)      # what is finer than about 6 px: the speckles
             sp0 = float(np.std(hp(I)[m]))
             sh0 = float(np.std(masked_soft(li, m, args.broad)[m]))
@@ -169,17 +181,21 @@ def main():
             row = [source, painted]
             x0, y0, x1, y1 = box
             side, cx, cy = int(max(x1 - x0, y1 - y0) * 1.25), (x0 + x1) // 2, (y0 + y1) // 2
-            for tag in ["d000", "o100", "r050", "r100", "sp000"]:
+            want = args.versions.split(",") if args.versions else PLAN.get(look, [])
+            rec["repaint_trusted_share"] = round(float(trust[m].mean()), 3)
+            for tag in ["d000", "o100", "r050", "r100", "j050", "j100", "sp000"]:
                 lin, al = versions[tag]
                 img = Image.fromarray((np.clip(lin, 0.0, 1.0) ** (1.0 / 2.2) * 255).astype(np.uint8))
                 if tag != "d000":
                     white = Image.new("RGB", (N, N), (255, 255, 255))
                     white.paste(img, (0, 0), al)
                     row.append(white)
-                rec[tag] = {"speckle_kept": round(float(np.std(hp(lin)[m])) / max(sp0, 1e-6), 2),
+                rec[tag] = {"fine_shading_left": round(float(np.std((masked_soft(lin @ LUMA, m, args.small) / np.maximum(masked_soft(lin @ LUMA, m, args.broad), 1e-3))[m]))
+                                                       / max(float(np.std((masked_soft(li, m, args.small) / np.maximum(masked_soft(li, m, args.broad), 1e-3))[m])), 1e-6), 2),
+                            "speckle_kept": round(float(np.std(hp(lin)[m])) / max(sp0, 1e-6), 2),
                             "broad_shading_left": round(float(np.std(masked_soft(lin @ LUMA, m, args.broad)[m])) / max(sh0, 1e-6), 2),
                             "colour_moved": round(float(np.abs(lin - I)[m].mean()), 3)}
-                if tag not in PLAN.get(look, []):
+                if tag not in want:
                     continue
                 rgba = img.convert("RGBA")
                 rgba.putalpha(al)
@@ -196,7 +212,7 @@ def main():
                     items.append({"name": name, "ply": ply, "cut": cut_path, "box": [int(v) for v in box], "picture": pic_path, "foot_on_floor": True, "rest_on": "floor",
                                   "look": look, "prop": prop, "version": tag})
             R["%s_%s" % (prop, look)] = rec
-            strip = Image.new("RGB", (384 * 6 + 20, 384), (255, 255, 255))
+            strip = Image.new("RGB", (388 * len(row) - 4, 384), (255, 255, 255))
             for i, im in enumerate(row):
                 strip.paste(im.resize((384, 384), Image.LANCZOS), (i * 388, 0))
             strips.append(strip)

@@ -14,6 +14,7 @@ T, PID, SRC, D, PROPS = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4],
 REF = sys.argv[6] if len(sys.argv) > 6 else ""
 FIRST = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] != "-" else ""
 LOOKS = sys.argv[8] if len(sys.argv) > 8 else ""
+VERSIONS = sys.argv[9] if len(sys.argv) > 9 else ""
 L, S = os.path.join(T, "live"), os.path.join(T, "comfy_scripts")
 EXE = r"C:\3D_Stuff\Bforartists 5.3.1\bforartists.exe"
 URL = "http://127.0.0.1:8199"
@@ -26,7 +27,7 @@ for _ in range(150):
     except Exception:
         time.sleep(1)
 subprocess.run([sys.executable, "-B", os.path.join(S, "stylised_props_round_trip.py"), "--url", URL, "--view", os.path.join(SRC, "view_no_shadows.png"),
-                "--masks", os.path.join(SRC, "masks"), "--out", D, "--comfy-output", os.path.join(T, "comfy", "output")] + (["--reference", REF] if REF and REF != "-" else []) + (["--looks", LOOKS] if LOOKS else []))
+                "--masks", os.path.join(SRC, "masks"), "--out", D, "--comfy-output", os.path.join(T, "comfy", "output")] + (["--reference", REF] if REF and REF != "-" else []) + (["--looks", LOOKS] if LOOKS else []) + (["--versions", VERSIONS] if VERSIONS else []))
 if FIRST:
     subprocess.run([sys.executable, "-B", os.path.join(S, "stylised_props_round_trip.py"), "--out", D, "--stats-of", FIRST])
 subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq %d -or $_.ParentProcessId -eq %d } | "

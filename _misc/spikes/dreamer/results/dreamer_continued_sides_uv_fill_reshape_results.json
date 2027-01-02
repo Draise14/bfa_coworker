@@ -1,0 +1,26 @@
+{
+ "prop": "chair",
+ "look": "clay",
+ "weight": 75,
+ "seconds": {
+  "sides": 30.9,
+  "uv": 11.6,
+  "reshape": 2.0
+ },
+ "carried_from_finished_sides": {
+  "1": 0.399,
+  "3": 0.194,
+  "2": 0.482
+ },
+ "uv": {
+  "texels_of_the_thing": 739000,
+  "seen_by_a_camera": 0.853,
+  "seen_by_none": 0.147
+ },
+ "reshape": {
+  "estimator_against_true_depth_rms_m": 0.0354,
+  "dream_against_source_rms_m": 0.0251,
+  "largest_m": 0.08
+ },
+ "material_nodes_installed": []
+}

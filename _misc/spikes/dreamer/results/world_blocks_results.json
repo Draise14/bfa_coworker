@@ -1,0 +1,41 @@
+{
+ "block_side_metres": 10.0,
+ "blocks": {
+  "behind": {
+   "centre": [
+    -5.0,
+    8.5
+   ],
+   "things_in_the_plan": 9,
+   "layout_camera": [
+    7.17,
+    -12.19,
+    17.0
+   ],
+   "dream_seconds": 7.4,
+   "block_fills_share_of_picture": 0.297,
+   "dream_and_layout_outlines_overlap": 0.908,
+   "gaussians": 262144,
+   "splat_seconds": 17.1,
+   "ply_bytes": 17826208
+  },
+  "right": {
+   "centre": [
+    8.6,
+    5.1
+   ],
+   "things_in_the_plan": 7,
+   "layout_camera": [
+    -12.04,
+    -7.14,
+    17.0
+   ],
+   "dream_seconds": 6.9,
+   "block_fills_share_of_picture": 0.24,
+   "dream_and_layout_outlines_overlap": 0.884,
+   "gaussians": 262144,
+   "splat_seconds": 15.2,
+   "ply_bytes": 17826208
+  }
+ }
+}

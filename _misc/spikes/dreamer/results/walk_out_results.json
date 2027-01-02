@@ -1,0 +1,86 @@
+{
+ "step_degrees": 40.0,
+ "view_width_degrees": 75.0,
+ "views": {
+  "p000": {
+   "yaw": 0.0,
+   "already_known_share": 0.22,
+   "seconds": 6.4,
+   "how_far_klein_moved_what_was_known": 0.0854,
+   "grey_left_in_the_new_part": 0.055
+  },
+  "p040": {
+   "yaw": 40.0,
+   "already_known_share": 0.457,
+   "seconds": 3.5,
+   "how_far_klein_moved_what_was_known": 0.0178,
+   "grey_left_in_the_new_part": 0.003
+  },
+  "m040": {
+   "yaw": -40.0,
+   "already_known_share": 0.457,
+   "seconds": 3.6,
+   "how_far_klein_moved_what_was_known": 0.0305,
+   "grey_left_in_the_new_part": 0.029
+  },
+  "p080": {
+   "yaw": 80.0,
+   "already_known_share": 0.457,
+   "seconds": 3.8,
+   "how_far_klein_moved_what_was_known": 0.0327,
+   "grey_left_in_the_new_part": 0.003
+  },
+  "m080": {
+   "yaw": -80.0,
+   "already_known_share": 0.457,
+   "seconds": 3.7,
+   "how_far_klein_moved_what_was_known": 0.025,
+   "grey_left_in_the_new_part": 0.015
+  },
+  "p120": {
+   "yaw": 120.0,
+   "already_known_share": 0.457,
+   "seconds": 3.8,
+   "how_far_klein_moved_what_was_known": 0.0431,
+   "grey_left_in_the_new_part": 0.005
+  },
+  "m120": {
+   "yaw": -120.0,
+   "already_known_share": 0.457,
+   "seconds": 3.9,
+   "how_far_klein_moved_what_was_known": 0.0205,
+   "grey_left_in_the_new_part": 0.014
+  },
+  "p160": {
+   "yaw": 160.0,
+   "already_known_share": 0.457,
+   "seconds": 3.6,
+   "how_far_klein_moved_what_was_known": 0.0321,
+   "grey_left_in_the_new_part": 0.011
+  },
+  "m160": {
+   "yaw": -160.0,
+   "already_known_share": 0.457,
+   "seconds": 3.5,
+   "how_far_klein_moved_what_was_known": 0.0215,
+   "grey_left_in_the_new_part": 0.014
+  }
+ },
+ "prompt": "The flat grey area of this picture is missing. Paint it in so that the picture is complete: continue the same misty cartoon forest outward from what is already painted, with tall mossy trees, the same ground with fallen leaves and tufts of grass, the same pale fog, the same soft light and the same hand-painted style with dark outlines. Keep everything that is already painted exactly as it is. No grey may remain. No people, no animals, no statues.",
+ "closing_the_ring": {
+  "overlap_share_of_a_view": 0.457,
+  "difference_where_the_two_ways_round_meet": 0.2342,
+  "same_measure_between_view_0_and_plus_40": 0.0004
+ },
+ "all_round_picture": {
+  "size": [
+   2048,
+   1024
+  ],
+  "covered_share": 0.411,
+  "covered_from_degrees_below_to_above_horizon": [
+   48.1,
+   26.6
+  ]
+ }
+}

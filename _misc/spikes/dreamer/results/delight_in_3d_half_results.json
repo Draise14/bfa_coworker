@@ -1,0 +1,11 @@
+{
+ "points": 131072,
+ "points_with_a_colour_family": 127732,
+ "neighbourhood_size_share_of_the_thing": 0.05,
+ "strength": 0.5,
+ "share_of_points_in_painted_shade": 0.537,
+ "brightness_spread_within_colours_before": 1.212,
+ "brightness_spread_within_colours_after": 1.196,
+ "points_in_shade_brightness_before": 0.078,
+ "points_in_shade_brightness_after": 0.111
+}

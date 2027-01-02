@@ -1,0 +1,74 @@
+{
+ "face_width_degrees": 120.0,
+ "plate_fades_over_share_of_its_width": 0.1,
+ "healed_band_pixels": 0,
+ "blended_by_instruction": true,
+ "faces": {
+  "front": {
+   "how_far_klein_moved_the_plate_while_blending": 0.0415,
+   "how_far_klein_moved_the_surroundings_while_blending": 0.1124,
+   "edge_of_the_plate_stands_out_by": 2.36,
+   "share_of_the_dream_kept_exact": 0.66,
+   "dream_camera_differs_from_the_dream_by": 0.0162,
+   "already_known_share": 0.138,
+   "seconds": 7.4,
+   "how_far_klein_moved_what_was_known": 0.2191,
+   "grey_left_in_the_new_part": 0.009,
+   "yaw": 0.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.5
+  },
+  "right": {
+   "already_known_share": 0.166,
+   "seconds": 3.9,
+   "how_far_klein_moved_what_was_known": 0.043,
+   "grey_left_in_the_new_part": 0.002,
+   "yaw": 90.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "left": {
+   "already_known_share": 0.166,
+   "seconds": 3.9,
+   "how_far_klein_moved_what_was_known": 0.0565,
+   "grey_left_in_the_new_part": 0.014,
+   "yaw": -90.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "back": {
+   "already_known_share": 0.615,
+   "seconds": 4.4,
+   "how_far_klein_moved_what_was_known": 0.0362,
+   "grey_left_in_the_new_part": 0.008,
+   "yaw": 180.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "up": {
+   "already_known_share": 0.848,
+   "seconds": 4.4,
+   "how_far_klein_moved_what_was_known": 0.0338,
+   "grey_left_in_the_new_part": 0.003,
+   "yaw": 0.0,
+   "pitch_down_degrees": -90.0,
+   "k": 0.28868
+  },
+  "down": {
+   "already_known_share": 0.848,
+   "seconds": 4.3,
+   "how_far_klein_moved_what_was_known": 0.0926,
+   "grey_left_in_the_new_part": 0.035,
+   "yaw": 0.0,
+   "pitch_down_degrees": 90.0,
+   "k": 0.28868
+  }
+ },
+ "all_round_picture": {
+  "size": [
+   2048,
+   1024
+  ],
+  "covered_share": 1.0
+ }
+}

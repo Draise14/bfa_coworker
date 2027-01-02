@@ -1,0 +1,101 @@
+{
+ "size": 1024,
+ "views": 6,
+ "errors": [],
+ "notes": [],
+ "dreams": [
+  {
+   "view": 0,
+   "with_anchor": false,
+   "ms": 3257.3
+  },
+  {
+   "view": 1,
+   "with_anchor": true,
+   "ms": 4681.6
+  },
+  {
+   "view": 5,
+   "with_anchor": true,
+   "ms": 4510.5
+  },
+  {
+   "view": 2,
+   "with_anchor": true,
+   "ms": 4727.1
+  },
+  {
+   "view": 4,
+   "with_anchor": true,
+   "ms": 4491.0
+  },
+  {
+   "view": 3,
+   "with_anchor": true,
+   "ms": 4771.9
+  }
+ ],
+ "order": [
+  0,
+  1,
+  5,
+  2,
+  4,
+  3
+ ],
+ "depth_check": {
+  "cam0": {
+   "raw_min": 0.9821488857269287,
+   "raw_max": 1.0,
+   "distance_min": 5.571,
+   "distance_median": 13.594
+  },
+  "cam1": {
+   "raw_min": 0.9821488857269287,
+   "raw_max": 1.0,
+   "distance_min": 5.571,
+   "distance_median": 13.426
+  },
+  "cam2": {
+   "raw_min": 0.9821487665176392,
+   "raw_max": 1.0,
+   "distance_min": 5.571,
+   "distance_median": 13.637
+  },
+  "cam3": {
+   "raw_min": 0.9821488857269287,
+   "raw_max": 1.0,
+   "distance_min": 5.571,
+   "distance_median": 13.637
+  },
+  "cam4": {
+   "raw_min": 0.9821488857269287,
+   "raw_max": 1.0,
+   "distance_min": 5.571,
+   "distance_median": 13.426
+  },
+  "cam5": {
+   "raw_min": 0.9821487665176392,
+   "raw_max": 1.0,
+   "distance_min": 5.571,
+   "distance_median": 13.594
+  }
+ },
+ "prompts": {
+  "first": "Redraw this picture as a stylised cartoon 3D illustration, hand-painted look, chunky shapes, soft green forest light. It is a garden gnome statue carved from weathered grey stone, sitting on a boulder in a forest clearing, overgrown with moss. The red object is his tall pointed hat, carved stone almost hidden under thick green moss. The orange object is his round carved stone head, weathered grey stone with lichen. The pink object is his big round stone nose, smooth worn grey stone. The yellow object is his long carved stone beard with tufts of moss. The blue object is his stout carved stone body, grey stone with patches of moss. The purple object is his chunky carved stone boots. The teal object is a low boulder he sits on, covered in moss with tiny mushrooms. The grey ground is forest floor with short grass and fallen leaves. The pale blue surroundings are a misty forest of tall trees. Do not keep the flat key colours. Keep every object's position, size and shape exactly; add no new objects.",
+  "with_anchor": "Image 1 is a 3D blockout in flat key colours. Image 2 is the finished painting of this exact view; flat mid-grey areas in it are not painted yet. Paint image 1 as a stylised cartoon 3D illustration, hand-painted look, chunky shapes, soft green forest light, with exactly the look, colours, light and background of image 2, and fill the grey areas to match. It is a garden gnome statue carved from weathered grey stone, sitting on a boulder in a forest clearing, overgrown with moss. The red object is his tall pointed hat, carved stone almost hidden under thick green moss. The orange object is his round carved stone head, weathered grey stone with lichen. The pink object is his big round stone nose, smooth worn grey stone. The yellow object is his long carved stone beard with tufts of moss. The blue object is his stout carved stone body, grey stone with patches of moss. The purple object is his chunky carved stone boots. The teal object is a low boulder he sits on, covered in moss with tiny mushrooms. The grey ground is forest floor with short grass and fallen leaves. The pale blue surroundings are a misty forest of tall trees. Do not keep the flat key colours. Keep every object's position, size and shape exactly; add no new objects."
+ },
+ "splat_points": {
+  "Hat": 54,
+  "Beard": 706,
+  "Body": 1998,
+  "Stone": 16878,
+  "Head": 505
+ },
+ "splat_views": [
+  0,
+  2,
+  4
+ ],
+ "finished": true
+}

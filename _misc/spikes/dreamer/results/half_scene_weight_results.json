@@ -1,0 +1,104 @@
+{
+ "errors": [],
+ "patch_side_px": 416,
+ "share_of_the_view_tagged": 0.01,
+ "scene_claymation_025": {
+  "changed_inside_the_thing": 0.038,
+  "changed_outside_it": 0.029
+ },
+ "thing_claymation_025": {
+  "changed_inside_the_thing": 0.017,
+  "changed_outside_it": 0.0
+ },
+ "scene_claymation_050": {
+  "changed_inside_the_thing": 0.048,
+  "changed_outside_it": 0.081
+ },
+ "thing_claymation_050": {
+  "changed_inside_the_thing": 0.032,
+  "changed_outside_it": 0.0
+ },
+ "scene_claymation_075": {
+  "changed_inside_the_thing": 0.098,
+  "changed_outside_it": 0.204
+ },
+ "thing_claymation_075": {
+  "changed_inside_the_thing": 0.067,
+  "changed_outside_it": 0.0
+ },
+ "scene_claymation_100": {
+  "changed_inside_the_thing": 0.224,
+  "changed_outside_it": 0.246
+ },
+ "thing_claymation_100": {
+  "changed_inside_the_thing": 0.218,
+  "changed_outside_it": 0.001
+ },
+ "seconds_claymation": 42.4,
+ "scene_watercolor_025": {
+  "changed_inside_the_thing": 0.043,
+  "changed_outside_it": 0.025
+ },
+ "thing_watercolor_025": {
+  "changed_inside_the_thing": 0.016,
+  "changed_outside_it": 0.0
+ },
+ "scene_watercolor_050": {
+  "changed_inside_the_thing": 0.091,
+  "changed_outside_it": 0.057
+ },
+ "thing_watercolor_050": {
+  "changed_inside_the_thing": 0.035,
+  "changed_outside_it": 0.0
+ },
+ "scene_watercolor_075": {
+  "changed_inside_the_thing": 0.135,
+  "changed_outside_it": 0.178
+ },
+ "thing_watercolor_075": {
+  "changed_inside_the_thing": 0.089,
+  "changed_outside_it": 0.0
+ },
+ "scene_watercolor_100": {
+  "changed_inside_the_thing": 0.251,
+  "changed_outside_it": 0.262
+ },
+ "thing_watercolor_100": {
+  "changed_inside_the_thing": 0.148,
+  "changed_outside_it": 0.0
+ },
+ "seconds_watercolor": 41.5,
+ "scene_gouache_025": {
+  "changed_inside_the_thing": 0.042,
+  "changed_outside_it": 0.028
+ },
+ "thing_gouache_025": {
+  "changed_inside_the_thing": 0.016,
+  "changed_outside_it": 0.0
+ },
+ "scene_gouache_050": {
+  "changed_inside_the_thing": 0.054,
+  "changed_outside_it": 0.076
+ },
+ "thing_gouache_050": {
+  "changed_inside_the_thing": 0.041,
+  "changed_outside_it": 0.0
+ },
+ "scene_gouache_075": {
+  "changed_inside_the_thing": 0.106,
+  "changed_outside_it": 0.199
+ },
+ "thing_gouache_075": {
+  "changed_inside_the_thing": 0.071,
+  "changed_outside_it": 0.0
+ },
+ "scene_gouache_100": {
+  "changed_inside_the_thing": 0.225,
+  "changed_outside_it": 0.239
+ },
+ "thing_gouache_100": {
+  "changed_inside_the_thing": 0.147,
+  "changed_outside_it": 0.0
+ },
+ "seconds_gouache": 41.3
+}

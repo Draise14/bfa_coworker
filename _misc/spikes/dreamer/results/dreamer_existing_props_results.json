@@ -1,0 +1,132 @@
+{
+ "seconds": {
+  "chair_clay": 132.8,
+  "chair_splash": 153.6,
+  "table_clay": 133.0,
+  "table_splash": 153.2
+ },
+ "chair_clay": {
+  "w025": {
+   "texture_changed_inside": 0.072,
+   "texture_changed_outside": 0.0112,
+   "free_changed_inside": 0.078,
+   "free_outline_overlap_with_the_source": 0.997
+  },
+  "w050": {
+   "texture_changed_inside": 0.122,
+   "texture_changed_outside": 0.0114,
+   "free_changed_inside": 0.129,
+   "free_outline_overlap_with_the_source": 0.993
+  },
+  "w075": {
+   "texture_changed_inside": 0.14,
+   "texture_changed_outside": 0.0102,
+   "free_changed_inside": 0.145,
+   "free_outline_overlap_with_the_source": 0.981
+  },
+  "w100": {
+   "texture_changed_inside": 0.153,
+   "texture_changed_outside": 0.0109,
+   "free_changed_inside": 0.142,
+   "free_outline_overlap_with_the_source": 0.938
+  }
+ },
+ "chair_splash": {
+  "w025": {
+   "texture_changed_inside": 0.098,
+   "texture_changed_outside": 0.0095,
+   "free_changed_inside": 0.107,
+   "free_outline_overlap_with_the_source": 0.988
+  },
+  "w050": {
+   "texture_changed_inside": 0.111,
+   "texture_changed_outside": 0.0086,
+   "free_changed_inside": 0.137,
+   "free_outline_overlap_with_the_source": 0.964
+  },
+  "w075": {
+   "texture_changed_inside": 0.17,
+   "texture_changed_outside": 0.0078,
+   "free_changed_inside": 0.194,
+   "free_outline_overlap_with_the_source": 0.967
+  },
+  "w100": {
+   "texture_changed_inside": 0.158,
+   "texture_changed_outside": 0.0077,
+   "free_changed_inside": 0.2,
+   "free_outline_overlap_with_the_source": 0.716
+  }
+ },
+ "table_clay": {
+  "w025": {
+   "texture_changed_inside": 0.03,
+   "texture_changed_outside": 0.0117,
+   "free_changed_inside": 0.032,
+   "free_outline_overlap_with_the_source": 0.992
+  },
+  "w050": {
+   "texture_changed_inside": 0.061,
+   "texture_changed_outside": 0.0119,
+   "free_changed_inside": 0.077,
+   "free_outline_overlap_with_the_source": 0.976
+  },
+  "w075": {
+   "texture_changed_inside": 0.099,
+   "texture_changed_outside": 0.0114,
+   "free_changed_inside": 0.145,
+   "free_outline_overlap_with_the_source": 0.92
+  },
+  "w100": {
+   "texture_changed_inside": 0.125,
+   "texture_changed_outside": 0.0117,
+   "free_changed_inside": 0.183,
+   "free_outline_overlap_with_the_source": 0.845
+  }
+ },
+ "table_splash": {
+  "w025": {
+   "texture_changed_inside": 0.008,
+   "texture_changed_outside": 0.0117,
+   "free_changed_inside": 0.008,
+   "free_outline_overlap_with_the_source": 0.954
+  },
+  "w050": {
+   "texture_changed_inside": 0.113,
+   "texture_changed_outside": 0.0115,
+   "free_changed_inside": 0.046,
+   "free_outline_overlap_with_the_source": 0.92
+  },
+  "w075": {
+   "texture_changed_inside": 0.15,
+   "texture_changed_outside": 0.0108,
+   "free_changed_inside": 0.152,
+   "free_outline_overlap_with_the_source": 0.726
+  },
+  "w100": {
+   "texture_changed_inside": 0.154,
+   "texture_changed_outside": 0.0111,
+   "free_changed_inside": 0.195,
+   "free_outline_overlap_with_the_source": 0.472
+  }
+ },
+ "placed_outline_overlap": {
+  "b_chair_w000": 0.631,
+  "b_chair_clay_w025": 0.615,
+  "b_chair_clay_w050": 0.616,
+  "b_chair_clay_w075": 0.614,
+  "b_chair_clay_w100": 0.657,
+  "b_chair_splash_w025": 0.632,
+  "b_chair_splash_w050": 0.632,
+  "b_chair_splash_w075": 0.413,
+  "b_chair_splash_w100": 0.447,
+  "b_table_w000": 0.744,
+  "b_table_clay_w025": 0.72,
+  "b_table_clay_w050": 0.702,
+  "b_table_clay_w075": 0.746,
+  "b_table_clay_w100": 0.744,
+  "b_table_splash_w025": 0.699,
+  "b_table_splash_w050": 0.613,
+  "b_table_splash_w075": 0.566,
+  "b_table_splash_w100": 0.498
+ }
+}

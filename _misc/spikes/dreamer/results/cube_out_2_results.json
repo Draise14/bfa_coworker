@@ -1,0 +1,66 @@
+{
+ "face_width_degrees": 120.0,
+ "faces": {
+  "front": {
+   "already_known_share": 0.138,
+   "seconds": 7.0,
+   "how_far_klein_moved_what_was_known": 0.2191,
+   "grey_left_in_the_new_part": 0.009,
+   "yaw": 0.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.5
+  },
+  "right": {
+   "already_known_share": 0.166,
+   "seconds": 3.7,
+   "how_far_klein_moved_what_was_known": 0.0452,
+   "grey_left_in_the_new_part": 0.002,
+   "yaw": 90.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "left": {
+   "already_known_share": 0.166,
+   "seconds": 3.8,
+   "how_far_klein_moved_what_was_known": 0.061,
+   "grey_left_in_the_new_part": 0.023,
+   "yaw": -90.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "back": {
+   "already_known_share": 0.615,
+   "seconds": 4.3,
+   "how_far_klein_moved_what_was_known": 0.0341,
+   "grey_left_in_the_new_part": 0.005,
+   "yaw": 180.0,
+   "pitch_down_degrees": 0.0,
+   "k": 0.28868
+  },
+  "up": {
+   "already_known_share": 0.848,
+   "seconds": 4.1,
+   "how_far_klein_moved_what_was_known": 0.0241,
+   "grey_left_in_the_new_part": 0.005,
+   "yaw": 0.0,
+   "pitch_down_degrees": -90.0,
+   "k": 0.28868
+  },
+  "down": {
+   "already_known_share": 0.848,
+   "seconds": 4.3,
+   "how_far_klein_moved_what_was_known": 0.0783,
+   "grey_left_in_the_new_part": 0.005,
+   "yaw": 0.0,
+   "pitch_down_degrees": 90.0,
+   "k": 0.28868
+  }
+ },
+ "all_round_picture": {
+  "size": [
+   2048,
+   1024
+  ],
+  "covered_share": 1.0
+ }
+}

@@ -1,0 +1,223 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "boulder": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.328,
+    0.405,
+    0.286
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.6459,
+   "outline_overlap": 0.665,
+   "colour_difference": 0.133,
+   "best_score": 0.532,
+   "second_best_score": 0.532,
+   "worst_score": 0.432,
+   "turn_about_up_degrees": 285,
+   "moved_up_to_rest_on_floor": 0.105
+  },
+  "gnome": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.309,
+    0.331,
+    0.278
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0599,
+   "outline_overlap": 0.809,
+   "colour_difference": 0.188,
+   "best_score": 0.62,
+   "second_best_score": 0.615,
+   "worst_score": 0.35,
+   "turn_about_up_degrees": 220,
+   "moved_up_to_rest_on_boulder": 0.089
+  },
+  "mushroom": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.335,
+    0.357,
+    0.34
+   ],
+   "points": 131072,
+   "depth_from": "ray onto Stone",
+   "scale": 0.3589,
+   "outline_overlap": 0.776,
+   "colour_difference": 0.215,
+   "best_score": 0.561,
+   "second_best_score": 0.56,
+   "worst_score": 0.396,
+   "turn_about_up_degrees": 275,
+   "moved_up_to_rest_on_boulder": 0.127
+  },
+  "bush_1": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.416,
+    0.529,
+    0.298
+   ],
+   "points": 131072,
+   "depth_from": "where its foot meets the floor",
+   "scale": 2.6454,
+   "outline_overlap": 0.375,
+   "colour_difference": 0.353,
+   "best_score": 0.022,
+   "second_best_score": 0.02,
+   "worst_score": -1.0,
+   "turn_about_up_degrees": 310,
+   "stands_at": [
+    -1.74,
+    -6.54,
+    1.15
+   ],
+   "moved_up_to_rest_on_floor": 0.005
+  },
+  "bush_2": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.443,
+    0.559,
+    0.38
+   ],
+   "points": 131072,
+   "depth_from": "where its foot meets the floor",
+   "scale": 1.628,
+   "outline_overlap": 0.747,
+   "colour_difference": 0.231,
+   "best_score": 0.516,
+   "second_best_score": 0.514,
+   "worst_score": -0.039,
+   "turn_about_up_degrees": 170,
+   "stands_at": [
+    -0.22,
+    -9.85,
+    0.7
+   ],
+   "moved_up_to_rest_on_floor": -0.042
+  },
+  "fern_3": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.506,
+    0.613,
+    0.449
+   ],
+   "points": 131072,
+   "depth_from": "where its foot meets the floor",
+   "scale": 1.1859,
+   "outline_overlap": 0.549,
+   "colour_difference": 0.269,
+   "best_score": 0.279,
+   "second_best_score": 0.276,
+   "worst_score": 0.042,
+   "turn_about_up_degrees": 260,
+   "stands_at": [
+    0.29,
+    -5.34,
+    0.52
+   ],
+   "moved_up_to_rest_on_floor": -0.043
+  },
+  "fern_4": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.313,
+    0.414,
+    0.288
+   ],
+   "points": 131072,
+   "depth_from": "where its foot meets the floor",
+   "scale": 1.1651,
+   "outline_overlap": 0.755,
+   "colour_difference": 0.277,
+   "best_score": 0.477,
+   "second_best_score": 0.475,
+   "worst_score": 0.099,
+   "turn_about_up_degrees": 275,
+   "stands_at": [
+    5.44,
+    0.41,
+    0.52
+   ],
+   "moved_up_to_rest_on_floor": -0.203
+  },
+  "rock_5": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.534,
+    0.533,
+    0.544
+   ],
+   "points": 131072,
+   "depth_from": "where its foot meets the floor",
+   "scale": 0.3795,
+   "outline_overlap": 0.78,
+   "colour_difference": 0.123,
+   "best_score": 0.657,
+   "second_best_score": 0.642,
+   "worst_score": -0.022,
+   "turn_about_up_degrees": 285,
+   "stands_at": [
+    5.15,
+    -9.54,
+    0.09
+   ],
+   "moved_up_to_rest_on_floor": -0.006
+  },
+  "rock_6": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.59,
+    0.514,
+    0.434
+   ],
+   "points": 131072,
+   "depth_from": "where its foot meets the floor",
+   "scale": 0.3959,
+   "outline_overlap": 0.491,
+   "colour_difference": 0.248,
+   "best_score": 0.243,
+   "second_best_score": 0.242,
+   "worst_score": -0.134,
+   "turn_about_up_degrees": 75,
+   "stands_at": [
+    2.48,
+    -10.7,
+    0.13
+   ],
+   "moved_up_to_rest_on_floor": 0.008
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_p1_dome_and_gnome_dream_camera.png",
+  "ui_p2_props_added_dream_camera.png",
+  "ui_p3_props_added_turned_30.png",
+  "ui_p4_props_added_turned_90.png",
+  "ui_p5_dome_alone_from_the_eye_looking_right.png",
+  "ui_p6_props_added_from_the_eye_looking_right.png",
+  "ui_p7_dome_alone_from_the_eye_looking_left.png",
+  "ui_p8_props_added_from_the_eye_looking_left.png",
+  "ui_p9_props_added_stepped_3m_right.png",
+  "ui_pa_props_added_walked_in_looking_right.png",
+  "ui_pb_props_added_from_above.png"
+ ],
+ "finished": true
+}

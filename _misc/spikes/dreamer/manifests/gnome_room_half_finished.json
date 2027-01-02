@@ -1,0 +1,152 @@
+{
+ "turn_degrees": -14.4,
+ "scale_all": 1.0,
+ "parts": [
+  {
+   "name": "Room floor",
+   "kind": "box",
+   "at": [
+    0,
+    0,
+    0.03
+   ],
+   "scale": [
+    3.6,
+    3.6,
+    0.06
+   ]
+  },
+  {
+   "name": "Wall back",
+   "kind": "box",
+   "at": [
+    0,
+    1.9,
+    1.2
+   ],
+   "scale": [
+    3.8,
+    0.2,
+    2.4
+   ]
+  },
+  {
+   "name": "Wall left",
+   "kind": "box",
+   "at": [
+    -1.9,
+    0,
+    1.2
+   ],
+   "scale": [
+    0.2,
+    3.6,
+    2.4
+   ]
+  },
+  {
+   "name": "Fireplace",
+   "kind": "box",
+   "at": [
+    0.7,
+    1.55,
+    0.65
+   ],
+   "scale": [
+    1.3,
+    0.5,
+    1.3
+   ]
+  },
+  {
+   "name": "Chimney",
+   "kind": "box",
+   "at": [
+    0.7,
+    1.62,
+    1.85
+   ],
+   "scale": [
+    0.8,
+    0.36,
+    1.1
+   ]
+  },
+  {
+   "name": "Mantel",
+   "kind": "box",
+   "at": [
+    0.7,
+    1.5,
+    1.34
+   ],
+   "scale": [
+    1.5,
+    0.6,
+    0.08
+   ]
+  },
+  {
+   "name": "Window",
+   "kind": "box",
+   "at": [
+    -0.9,
+    1.78,
+    1.5
+   ],
+   "scale": [
+    0.7,
+    0.08,
+    0.7
+   ]
+  },
+  {
+   "name": "Rug",
+   "kind": "cone",
+   "r1": 1.0,
+   "r2": 1.0,
+   "depth": 0.03,
+   "at": [
+    0.1,
+    0.1,
+    0.075
+   ]
+  },
+  {
+   "name": "Chair",
+   "kind": "gltf",
+   "asset": "ArmChair_01",
+   "at": [
+    -1.1,
+    0.2,
+    0.06
+   ],
+   "height": 1.1,
+   "rot_z": 90
+  },
+  {
+   "name": "Table",
+   "kind": "gltf",
+   "asset": "round_wooden_table_01",
+   "at": [
+    1.05,
+    -0.95,
+    0.06
+   ],
+   "height": 0.5,
+   "rot_z": 0
+  },
+  {
+   "name": "Gnome",
+   "kind": "gltf",
+   "asset": "garden_gnome",
+   "at": [
+    0.1,
+    0.2,
+    0.09
+   ],
+   "height": 1.2,
+   "rot_z": 0
+  }
+ ]
+}

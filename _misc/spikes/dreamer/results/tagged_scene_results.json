@@ -1,0 +1,160 @@
+{
+ "errors": [],
+ "tags_with_a_mask": {
+  "walls": 0.233,
+  "floor": 0.109,
+  "rug": 0.02,
+  "fireplace": 0.076,
+  "window": 0.006,
+  "chair": 0.02,
+  "table": 0.01,
+  "gnome": 0.037
+ },
+ "tagged_claymation_025": {
+  "changed_inside_the_tags": 0.058,
+  "changed_outside_every_tag": 0.03
+ },
+ "whole_claymation_025": {
+  "changed_inside_the_tags": 0.057,
+  "changed_outside_every_tag": 0.019
+ },
+ "thing_claymation_025": {
+  "changed_inside_the_thing": 0.155,
+  "changed_outside_it": 0.004
+ },
+ "tagged_claymation_050": {
+  "changed_inside_the_tags": 0.111,
+  "changed_outside_every_tag": 0.029
+ },
+ "whole_claymation_050": {
+  "changed_inside_the_tags": 0.157,
+  "changed_outside_every_tag": 0.028
+ },
+ "thing_claymation_050": {
+  "changed_inside_the_thing": 0.185,
+  "changed_outside_it": 0.005
+ },
+ "tagged_claymation_075": {
+  "changed_inside_the_tags": 0.259,
+  "changed_outside_every_tag": 0.028
+ },
+ "whole_claymation_075": {
+  "changed_inside_the_tags": 0.285,
+  "changed_outside_every_tag": 0.163
+ },
+ "thing_claymation_075": {
+  "changed_inside_the_thing": 0.297,
+  "changed_outside_it": 0.014
+ },
+ "tagged_claymation_100": {
+  "changed_inside_the_tags": 0.309,
+  "changed_outside_every_tag": 0.031
+ },
+ "whole_claymation_100": {
+  "changed_inside_the_tags": 0.325,
+  "changed_outside_every_tag": 0.211
+ },
+ "thing_claymation_100": {
+  "changed_inside_the_thing": 0.266,
+  "changed_outside_it": 0.018
+ },
+ "seconds_claymation": 228.8,
+ "tagged_watercolor_025": {
+  "changed_inside_the_tags": 0.052,
+  "changed_outside_every_tag": 0.032
+ },
+ "whole_watercolor_025": {
+  "changed_inside_the_tags": 0.051,
+  "changed_outside_every_tag": 0.015
+ },
+ "thing_watercolor_025": {
+  "changed_inside_the_thing": 0.148,
+  "changed_outside_it": 0.004
+ },
+ "tagged_watercolor_050": {
+  "changed_inside_the_tags": 0.097,
+  "changed_outside_every_tag": 0.032
+ },
+ "whole_watercolor_050": {
+  "changed_inside_the_tags": 0.137,
+  "changed_outside_every_tag": 0.024
+ },
+ "thing_watercolor_050": {
+  "changed_inside_the_thing": 0.196,
+  "changed_outside_it": 0.005
+ },
+ "tagged_watercolor_075": {
+  "changed_inside_the_tags": 0.178,
+  "changed_outside_every_tag": 0.028
+ },
+ "whole_watercolor_075": {
+  "changed_inside_the_tags": 0.185,
+  "changed_outside_every_tag": 0.206
+ },
+ "thing_watercolor_075": {
+  "changed_inside_the_thing": 0.278,
+  "changed_outside_it": 0.013
+ },
+ "tagged_watercolor_100": {
+  "changed_inside_the_tags": 0.218,
+  "changed_outside_every_tag": 0.03
+ },
+ "whole_watercolor_100": {
+  "changed_inside_the_tags": 0.219,
+  "changed_outside_every_tag": 0.307
+ },
+ "thing_watercolor_100": {
+  "changed_inside_the_thing": 0.263,
+  "changed_outside_it": 0.018
+ },
+ "seconds_watercolor": 228.2,
+ "tagged_gouache_025": {
+  "changed_inside_the_tags": 0.058,
+  "changed_outside_every_tag": 0.029
+ },
+ "whole_gouache_025": {
+  "changed_inside_the_tags": 0.052,
+  "changed_outside_every_tag": 0.021
+ },
+ "thing_gouache_025": {
+  "changed_inside_the_thing": 0.174,
+  "changed_outside_it": 0.004
+ },
+ "tagged_gouache_050": {
+  "changed_inside_the_tags": 0.092,
+  "changed_outside_every_tag": 0.028
+ },
+ "whole_gouache_050": {
+  "changed_inside_the_tags": 0.148,
+  "changed_outside_every_tag": 0.029
+ },
+ "thing_gouache_050": {
+  "changed_inside_the_thing": 0.219,
+  "changed_outside_it": 0.005
+ },
+ "tagged_gouache_075": {
+  "changed_inside_the_tags": 0.269,
+  "changed_outside_every_tag": 0.03
+ },
+ "whole_gouache_075": {
+  "changed_inside_the_tags": 0.286,
+  "changed_outside_every_tag": 0.159
+ },
+ "thing_gouache_075": {
+  "changed_inside_the_thing": 0.295,
+  "changed_outside_it": 0.015
+ },
+ "tagged_gouache_100": {
+  "changed_inside_the_tags": 0.315,
+  "changed_outside_every_tag": 0.035
+ },
+ "whole_gouache_100": {
+  "changed_inside_the_tags": 0.317,
+  "changed_outside_every_tag": 0.202
+ },
+ "thing_gouache_100": {
+  "changed_inside_the_thing": 0.268,
+  "changed_outside_it": 0.019
+ },
+ "seconds_gouache": 225.8
+}

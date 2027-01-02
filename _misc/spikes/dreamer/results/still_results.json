@@ -1,0 +1,36 @@
+{
+ "render_size": [
+  1920,
+  1080
+ ],
+ "stills": [
+  {
+   "still": "photo",
+   "steps": 4,
+   "sent_size": [
+    1920,
+    1088
+   ],
+   "saved": "dreamer_still_photo_1920x1080.png",
+   "bytes": 3244971,
+   "capture_ms": 531.4,
+   "comfyui_ms": 7017.3,
+   "crop_save_ms": 171.8
+  },
+  {
+   "still": "oil",
+   "steps": 4,
+   "sent_size": [
+    1920,
+    1088
+   ],
+   "saved": "dreamer_still_oil_1920x1080.png",
+   "bytes": 4358514,
+   "capture_ms": 194.4,
+   "comfyui_ms": 6559.9,
+   "crop_save_ms": 179.6
+  }
+ ],
+ "errors": [],
+ "finished": true
+}

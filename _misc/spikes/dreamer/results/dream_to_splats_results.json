@@ -1,0 +1,72 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "boulder": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radiance:base": "FLOAT4",
+    "scale": "FLOAT_VECTOR",
+    "rotation": "QUATERNION"
+   },
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.5506,
+   "outline_overlap": 0.64,
+   "colour_difference": 0.145,
+   "best_score": 0.495,
+   "second_best_score": 0.491,
+   "worst_score": 0.386,
+   "turn_about_up_degrees": 235.0
+  },
+  "gnome": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radiance:base": "FLOAT4",
+    "scale": "FLOAT_VECTOR",
+    "rotation": "QUATERNION"
+   },
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0599,
+   "outline_overlap": 0.809,
+   "colour_difference": 0.188,
+   "best_score": 0.62,
+   "second_best_score": 0.615,
+   "worst_score": 0.35,
+   "turn_about_up_degrees": 220.0
+  },
+  "mushroom": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "attributes": {
+    "position": "FLOAT_VECTOR",
+    "radiance:base": "FLOAT4",
+    "scale": "FLOAT_VECTOR",
+    "rotation": "QUATERNION"
+   },
+   "points": 131072,
+   "depth_from": "ray onto Stone",
+   "scale": 0.3589,
+   "outline_overlap": 0.776,
+   "colour_difference": 0.215,
+   "best_score": 0.561,
+   "second_best_score": 0.56,
+   "worst_score": 0.396,
+   "turn_about_up_degrees": 275.0
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_3_splats_dream_camera.png",
+  "ui_4_splats_turned_75.png",
+  "ui_5_splats_behind.png",
+  "ui_6_splats_high.png"
+ ],
+ "finished": true
+}

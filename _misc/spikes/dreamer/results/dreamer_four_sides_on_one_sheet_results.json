@@ -1,0 +1,21 @@
+{
+ "prop": "chair",
+ "look": "clay",
+ "weight": 75,
+ "seconds": {
+  "four_sides_each_on_its_own": 20.9,
+  "sheet_of_four": 4.6,
+  "four_cells_sharpened": 12.3,
+  "uv_fill": 8.3
+ },
+ "sides_disagree_where_two_see_a_texel": {
+  "alone": 0.1639,
+  "sheet": 0.1542,
+  "sheet_sharpened": 0.1659
+ },
+ "texels_seen_squarely_by_two_sides": 0.4,
+ "uv": {
+  "written_by_the_four_sides": 0.812,
+  "reached_by_none": 0.188
+ }
+}

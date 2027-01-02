@@ -1,0 +1,262 @@
+{
+ "app": "5.3.0 Alpha",
+ "binary": "bforartists.exe",
+ "gpu_backend": "VULKAN",
+ "steps": {
+  "setup": {
+   "engine_before": "BLENDER_EEVEE",
+   "shading_before": "SOLID",
+   "region_px": [
+    1063,
+    693
+   ],
+   "tool": "builtin.move"
+  },
+  "poke2_engine_draws": {
+   "engine_instances": 2,
+   "view_update_calls": 1,
+   "view_draw_calls_for_10_redraws": 10,
+   "ms_per_redraw": 13.27,
+   "shading": "RENDERED",
+   "engine": "DREAMER_SPIKE"
+  },
+  "poke2_screenshot": {
+   "png": "poke2_checker_under_overlays.png",
+   "small": "poke2_checker_under_overlays_small.jpg",
+   "window_size": [
+    1280,
+    800
+   ],
+   "region": [
+    2,
+    52,
+    1063,
+    693
+   ]
+  },
+  "poke3a_capture_inside_view_draw": {
+   "ok": false,
+   "error": "RuntimeError: Nested off-screen drawing not supported"
+  },
+  "poke3b_capture_from_timer_material_preview": {
+   "shading": "MATERIAL",
+   "color_with_overlays_on": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     133.9,
+     130.6,
+     132.3
+    ],
+    "std_rgb": [
+     44.8,
+     42.3,
+     44.6
+    ],
+    "distinct_colors": 5301,
+    "share_checker_colors": 0.0,
+    "share_black": 0.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0025
+   },
+   "ok": true,
+   "capture_ms_first": 261.04,
+   "capture_ms_median_rest": 8.24,
+   "read_color_ms_median": 3.55,
+   "read_depth_ms_median": 4.26,
+   "color": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     128.2,
+     124.9,
+     127.2
+    ],
+    "std_rgb": [
+     47.8,
+     45.4,
+     47.9
+    ],
+    "distinct_colors": 3411,
+    "share_checker_colors": 0.0,
+    "share_black": 0.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0022
+   },
+   "depth": {
+    "min": 0.99851,
+    "max": 1.0,
+    "share_at_far_plane": 0.5379
+   },
+   "png_encode_and_write_ms": 29.44,
+   "png_bytes": 145335,
+   "engine_instances_created_by_the_switch": 0,
+   "view_draw_calls_during": 0
+  },
+  "poke3c_capture_from_timer_solid": {
+   "shading": "SOLID",
+   "color_with_overlays_on": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     119.7,
+     120.2,
+     120.4
+    ],
+    "std_rgb": [
+     27.2,
+     27.1,
+     27.6
+    ],
+    "distinct_colors": 2600,
+    "share_checker_colors": 0.0,
+    "share_black": 0.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0002
+   },
+   "ok": true,
+   "capture_ms_first": 0.73,
+   "capture_ms_median_rest": 0.56,
+   "read_color_ms_median": 2.36,
+   "read_depth_ms_median": 1.89,
+   "color": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     113.1,
+     113.9,
+     114.6
+    ],
+    "std_rgb": [
+     27.9,
+     28.8,
+     29.6
+    ],
+    "distinct_colors": 854,
+    "share_checker_colors": 0.0,
+    "share_black": 0.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0
+   },
+   "depth": {
+    "min": 0.99851,
+    "max": 1.0,
+    "share_at_far_plane": 0.5347
+   },
+   "engine_instances_created_by_the_switch": 0,
+   "view_draw_calls_during": 0
+  },
+  "poke3d_capture_from_timer_rendered_control": {
+   "shading": "RENDERED",
+   "color_with_overlays_on": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     91.4,
+     91.0,
+     90.5
+    ],
+    "std_rgb": [
+     21.0,
+     19.5,
+     18.8
+    ],
+    "distinct_colors": 2248,
+    "share_checker_colors": 0.0,
+    "share_black": 0.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0002
+   },
+   "ok": true,
+   "capture_ms_first": 0.37,
+   "capture_ms_median_rest": 0.32,
+   "read_color_ms_median": 3.89,
+   "read_depth_ms_median": 1.58,
+   "color": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     0.1,
+     0.1,
+     0.1
+    ],
+    "std_rgb": [
+     0.2,
+     0.2,
+     0.2
+    ],
+    "distinct_colors": 2,
+    "share_checker_colors": 0.0,
+    "share_black": 1.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0
+   },
+   "depth": {
+    "min": 1.0,
+    "max": 1.0,
+    "share_at_far_plane": 1.0
+   },
+   "engine_instances_created_by_the_switch": 0,
+   "view_draw_calls_during": 0
+  },
+  "passthrough_screenshot": {
+   "png": "passthrough_eevee_capture_under_overlays.png",
+   "small": "passthrough_eevee_capture_under_overlays_small.jpg",
+   "window_size": [
+    1280,
+    800
+   ],
+   "region": [
+    2,
+    52,
+    1063,
+    693
+   ]
+  },
+  "live_loop_capture_then_draw": {
+   "loops": 20,
+   "ms_per_loop": 40.19,
+   "fps": 24.9,
+   "engine_instances_created": 40,
+   "note": "each loop: switch to Material Preview, capture 512 px, switch back, redraw the Rendered view once"
+  },
+  "poke3e_capture_through_second_view": {
+   "helper_was": "PROPERTIES",
+   "ok": true,
+   "loops": 20,
+   "ms_per_loop_capture_read_redraw": 49.58,
+   "fps": 20.2,
+   "capture_ms_first": 99.46,
+   "capture_ms_median_rest": 12.65,
+   "read_color_ms_median": 5.32,
+   "engine_instances_created": 0,
+   "main_view_shading": "RENDERED",
+   "color": {
+    "read_via": "frombuffer",
+    "mean_rgb": [
+     128.2,
+     124.9,
+     127.2
+    ],
+    "std_rgb": [
+     47.8,
+     45.4,
+     47.9
+    ],
+    "distinct_colors": 3411,
+    "share_checker_colors": 0.0,
+    "share_black": 0.0,
+    "share_stale_green": 0.0,
+    "share_red_material": 0.0022
+   }
+  }
+ },
+ "errors": [],
+ "last_step_started": "step_quit",
+ "capture_px": [
+  512,
+  336
+ ],
+ "gpu": "NVIDIA GeForce RTX 4090",
+ "totals": {
+  "engine_instances": 46,
+  "view_update_calls": 27,
+  "view_draw_calls": 65
+ },
+ "finished": true,
+ "quit_requested": true
+}

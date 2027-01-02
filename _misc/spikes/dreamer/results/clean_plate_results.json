@@ -1,0 +1,10 @@
+{
+ "prompt": "Remove the gnome statue from this picture. Keep everything else exactly the same: the same mossy boulder with its small mushrooms in the same place and at the same size, the same trees, ground, leaves, light and painting style. Where the gnome statue was, show what is behind and under it: the rounded top of the boulder covered in thick moss, and the misty forest behind.",
+ "size": [
+  1024,
+  1024
+ ],
+ "steps": 4,
+ "seed": 11,
+ "seconds_including_model_load": 5.7
+}

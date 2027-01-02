@@ -1,0 +1,38 @@
+{
+ "prop": "chair",
+ "look": "clay",
+ "weight": 75,
+ "seconds": {
+  "four_sides_each_on_its_own": 21.1,
+  "turns": {},
+  "three_sides_led_by_turned_pictures": 21.9,
+  "three_sides_remade_by_qwen": 55.9
+ },
+ "turn_for_side": {
+  "s1": {
+   "turn": "right",
+   "outline_overlap": 0.884,
+   "runner_up": "back"
+  },
+  "s3": {
+   "turn": "back",
+   "outline_overlap": 0.834,
+   "runner_up": "back_right"
+  },
+  "s2": {
+   "turn": "back_left",
+   "outline_overlap": 0.83,
+   "runner_up": "left"
+  }
+ },
+ "qwen_side_outline_overlap": {
+  "s1": 0.734,
+  "s2": 0.527,
+  "s3": 0.528
+ },
+ "sides_disagree_where_two_see_a_texel": {
+  "alone": 0.1639,
+  "led": 0.1398,
+  "qwen": 0.2524
+ }
+}

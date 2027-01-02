@@ -1,0 +1,82 @@
+{
+ "model": "flux-2-klein-4b-fp8.safetensors",
+ "steps": 4,
+ "size": [
+  768,
+  496
+ ],
+ "scores": {
+  "seed_only": {
+   "monkey": 17.2,
+   "ball": 65.2,
+   "block": 39.7,
+   "floor": 6.5,
+   "background": 22.2
+  },
+  "prompt_fresh": {
+   "monkey": 5.9,
+   "ball": 27.7,
+   "block": 13.6,
+   "floor": 4.9,
+   "background": 13.6
+  },
+  "prompt_carry": {
+   "monkey": 3.4,
+   "ball": 16.0,
+   "block": 13.7,
+   "floor": 1.9,
+   "background": 1.5
+  },
+  "move_fresh": {
+   "monkey": 10.1,
+   "ball": 7.7,
+   "block": 4.3,
+   "floor": 2.3,
+   "background": 0.7
+  },
+  "move_carry": {
+   "monkey": 4.0,
+   "ball": 5.8,
+   "block": 4.4,
+   "floor": 1.4,
+   "background": 1.7
+  },
+  "camera_fresh": {
+   "monkey": 29.7,
+   "ball": 28.4,
+   "block": 27.1,
+   "floor": 5.7,
+   "background": 0.8
+  },
+  "camera_carry": {
+   "monkey": 5.8,
+   "ball": 6.2,
+   "block": 5.0,
+   "floor": 1.1,
+   "background": 2.2
+  }
+ },
+ "ms": {
+  "base": 80.3,
+  "seed_only": 1065.6,
+  "prompt_fresh": 1350.6,
+  "prompt_carry": 1802.0,
+  "move_fresh": 1248.0,
+  "move_carry": 1684.0,
+  "camera_base": 1691.8,
+  "camera_fresh": 1021.8,
+  "camera_carry": 1636.1
+ },
+ "prompts": {
+  "base": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "seed_only": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "prompt_fresh": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of brushed gold metal. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "prompt_carry": "Image 1 is a 3D scene. Image 2 is the finished render of the same scene from a moment ago. Only one thing changes: the blue object is now brushed gold metal. Render image 1 again with exactly the look, materials, lighting and background of image 2. The red object in image 1 is made of fluffy pink fur, soft plush toy. The blue object in image 1 is made of brushed gold metal. The green object in image 1 is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. Follow image 1 for every object's position, size and shape.",
+  "move_fresh": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "move_carry": "Image 1 is a 3D scene. Image 2 is the finished render of the same scene from a moment ago. Since then only the red object has moved and turned. Render image 1 again with exactly the look, materials, lighting and background of image 2. The red object in image 1 is made of fluffy pink fur, soft plush toy. The blue object in image 1 is made of polished chrome metal, mirror reflections. The green object in image 1 is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. Follow image 1 for every object's position, size and shape.",
+  "camera_base": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "camera_fresh": "Redraw this picture as a studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly.",
+  "camera_carry": "Image 1 is a 3D scene. Image 2 is the finished render of the same scene from a moment ago. Since then only the camera has moved a little to the side. Render image 1 again with exactly the look, materials, lighting and background of image 2. The red object in image 1 is made of fluffy pink fur, soft plush toy. The blue object in image 1 is made of polished chrome metal, mirror reflections. The green object in image 1 is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. Follow image 1 for every object's position, size and shape."
+ },
+ "note": "scores: mean difference to the previous render per region, over pixels showing the same thing in both; for the camera turn the pixels are not aligned, so those scores only compare fresh with carry"
+}

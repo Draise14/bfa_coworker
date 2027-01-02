@@ -1,0 +1,121 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "forest": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.623,
+    0.72,
+    0.68
+   ],
+   "points": 262144,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 6.2927,
+   "outline_overlap": 0.36,
+   "colour_difference": 0.088,
+   "best_score": 0.271,
+   "second_best_score": 0.271,
+   "worst_score": -1.0,
+   "turn_about_up_degrees": 280,
+   "moved_up_to_rest_on_floor": 1.54
+  },
+  "boulder": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.328,
+    0.405,
+    0.286
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.6459,
+   "outline_overlap": 0.665,
+   "colour_difference": 0.133,
+   "best_score": 0.532,
+   "second_best_score": 0.532,
+   "worst_score": 0.432,
+   "turn_about_up_degrees": 285,
+   "moved_up_to_rest_on_floor": 0.105
+  },
+  "gnome": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.309,
+    0.331,
+    0.278
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0599,
+   "outline_overlap": 0.809,
+   "colour_difference": 0.188,
+   "best_score": 0.62,
+   "second_best_score": 0.615,
+   "worst_score": 0.35,
+   "turn_about_up_degrees": 220,
+   "moved_up_to_rest_on_boulder": 0.089
+  },
+  "mushroom": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.335,
+    0.357,
+    0.34
+   ],
+   "points": 131072,
+   "depth_from": "ray onto Stone",
+   "scale": 0.3589,
+   "outline_overlap": 0.776,
+   "colour_difference": 0.215,
+   "best_score": 0.561,
+   "second_best_score": 0.56,
+   "worst_score": 0.396,
+   "turn_about_up_degrees": 275,
+   "moved_up_to_rest_on_boulder": 0.127
+  },
+  "gnome_mesh": {
+   "import": "glTF import",
+   "vertices": 355264,
+   "mean_colour_read": [
+    0.177,
+    0.245,
+    0.173
+   ],
+   "points": 355264,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.3722,
+   "outline_overlap": 0.691,
+   "colour_difference": 0.235,
+   "best_score": 0.456,
+   "second_best_score": 0.452,
+   "worst_score": 0.324,
+   "turn_about_up_degrees": 310,
+   "moved_up_to_rest_on_boulder": 0.182,
+   "moss_splats": {
+    "points": 32043,
+    "colour_attribute": "Color",
+    "domain": "CORNER",
+    "data_type": "BYTE_COLOR"
+   }
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_3_splats.png",
+  "ui_4_lit_points_with_sun.png",
+  "ui_5_lit_points_in_the_set.png",
+  "ui_6a_mesh_gnome_no_moss.png",
+  "ui_6_hybrid_mesh_and_moss.png",
+  "ui_7_hybrid_turned_75.png",
+  "ui_8_hybrid_no_set_turned_75.png",
+  "ui_9_splats_high.png",
+  "ui_10_mushroom_close.png"
+ ],
+ "finished": true
+}

@@ -1,0 +1,19 @@
+{
+ "name": "gnome",
+ "mode": "object",
+ "gaussians": 262144,
+ "ply": "gnome_splat.ply",
+ "renders": [
+  "gnome_input_00.png",
+  "gnome_render_01.png",
+  "gnome_render_02.png",
+  "gnome_render_03.png",
+  "gnome_render_04.png",
+  "gnome_render_05.png",
+  "gnome_render_06.png",
+  "gnome_render_07.png",
+  "gnome_render_08.png"
+ ],
+ "seconds_including_model_load": 17.9,
+ "ply_bytes": 17826208
+}

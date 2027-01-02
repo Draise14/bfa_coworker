@@ -1,0 +1,152 @@
+{
+ "photo": {
+  "queue": [
+   [
+    "mossy boulder",
+    0.137
+   ],
+   [
+    "gnome",
+    0.1089
+   ],
+   [
+    "tree",
+    0.0275
+   ],
+   [
+    "mushroom",
+    0.0013
+   ]
+  ],
+  "gnome": {
+   "pieces": 1,
+   "box_in_dream": [
+    347,
+    84,
+    666,
+    711
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0,
+   "seconds": 14.3,
+   "ply_bytes": 8913312
+  }
+ },
+ "clay": {
+  "queue": [
+   [
+    "gnome",
+    0.1091
+   ],
+   [
+    "tree",
+    0.1031
+   ],
+   [
+    "mossy boulder",
+    0.0997
+   ],
+   [
+    "mushroom",
+    0.0016
+   ]
+  ],
+  "gnome": {
+   "pieces": 1,
+   "box_in_dream": [
+    338,
+    105,
+    682,
+    711
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0,
+   "seconds": 14.5,
+   "ply_bytes": 8913312
+  }
+ },
+ "watercolour": {
+  "queue": [
+   [
+    "mossy boulder",
+    0.1021
+   ],
+   [
+    "gnome",
+    0.094
+   ],
+   [
+    "tree",
+    0.0907
+   ],
+   [
+    "mushroom",
+    0.001
+   ]
+  ],
+  "gnome": {
+   "pieces": 1,
+   "box_in_dream": [
+    355,
+    116,
+    633,
+    703
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0,
+   "seconds": 14.4,
+   "ply_bytes": 8913312
+  }
+ },
+ "lowpoly": {
+  "queue": [
+   [
+    "mossy boulder",
+    0.106
+   ],
+   [
+    "gnome",
+    0.0859
+   ],
+   [
+    "tree",
+    0.059
+   ],
+   [
+    "mushroom",
+    0.0012
+   ]
+  ],
+  "gnome": {
+   "pieces": 1,
+   "box_in_dream": [
+    353,
+    102,
+    632,
+    689
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0,
+   "seconds": 14.3,
+   "ply_bytes": 8913312
+  }
+ },
+ "dreams": {
+  "photo": {
+   "style": "a photograph of a real, old garden statue outdoors, natural overcast daylight, shallow depth of field, fine stone grain",
+   "seconds": 5.6
+  },
+  "clay": {
+   "style": "a stop-motion clay model, plasticine with visible fingerprints and tool marks, miniature set, soft studio light",
+   "seconds": 2.8
+  },
+  "watercolour": {
+   "style": "a watercolour and ink illustration on rough paper, loose washes, visible pencil lines",
+   "seconds": 2.7
+  },
+  "lowpoly": {
+   "style": "a low-poly video game model with flat shaded facets and a simple colour palette",
+   "seconds": 2.7
+  }
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "dream_seconds": 5.8,
+ "subject_fills_share_of_the_dream": 0.173,
+ "dream_and_blockout_outlines_overlap": 0.22,
+ "box": [
+  309,
+  185,
+  729,
+  902
+ ],
+ "flat_repaint_seconds": 5.6,
+ "outline_kept_by_the_flat_repaint": 0.976,
+ "brightness_spread": {
+  "as_dreamed": 0.381,
+  "flat_repaint": 0.16,
+  "delit": 0.298
+ },
+ "left_half_over_right_half_brightness": {
+  "as_dreamed": 0.44,
+  "flat_repaint": 0.86,
+  "delit": 0.81
+ },
+ "fine_drawing": {
+  "as_dreamed": 7.89,
+  "flat_repaint": 1.91,
+  "delit": 8.78
+ },
+ "light": {
+  "share_of_shading_explained_by_one_lamp": 0.72,
+  "towards_light_in_scene_axes": [
+   0.913,
+   0.392,
+   0.118
+  ],
+  "seen_from_the_camera": "from the right",
+  "asked_for": "from the upper left"
+ },
+ "splat_seconds_as_dreamed": 14.5,
+ "splat_seconds_flat": 13.4,
+ "splat_seconds_delit": 13.4
+}

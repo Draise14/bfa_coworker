@@ -1,0 +1,61 @@
+{
+ "views": {
+  "0": {
+   "seconds": 2.5,
+   "depth_picture_is": "depth",
+   "fit_on_ground_r2": 0.992,
+   "ground_pixels": 32410,
+   "floor_lands_off_by_m_median": 0.018,
+   "points_kept": 96327,
+   "sky_pixels": 74241
+  },
+  "1": {
+   "seconds": 1.1,
+   "depth_picture_is": "one_over_depth",
+   "fit_on_ground_r2": 0.984,
+   "ground_pixels": 54075,
+   "floor_lands_off_by_m_median": 0.052,
+   "points_kept": 76641,
+   "sky_pixels": 43347
+  },
+  "2": {
+   "seconds": 1.0,
+   "depth_picture_is": "one_over_depth",
+   "fit_on_ground_r2": 0.969,
+   "ground_pixels": 16999,
+   "floor_lands_off_by_m_median": 0.052,
+   "points_kept": 74245,
+   "sky_pixels": 37540
+  },
+  "3": {
+   "seconds": 1.1,
+   "depth_picture_is": "one_over_depth",
+   "fit_on_ground_r2": 0.813,
+   "ground_pixels": 2233,
+   "floor_lands_off_by_m_median": 0.177,
+   "points_kept": 86285,
+   "sky_pixels": 48835
+  },
+  "4": {
+   "seconds": 1.0,
+   "depth_picture_is": "one_over_depth",
+   "fit_on_ground_r2": 0.985,
+   "ground_pixels": 40826,
+   "floor_lands_off_by_m_median": 0.039,
+   "points_kept": 81972,
+   "sky_pixels": 62441
+  },
+  "5": {
+   "seconds": 1.1,
+   "depth_picture_is": "one_over_depth",
+   "fit_on_ground_r2": 0.991,
+   "ground_pixels": 66303,
+   "floor_lands_off_by_m_median": 0.04,
+   "points_kept": 80635,
+   "sky_pixels": 53577
+  }
+ },
+ "fov_degrees": 39.6,
+ "points": 496105,
+ "furthest_from_centre_m": 42.7
+}

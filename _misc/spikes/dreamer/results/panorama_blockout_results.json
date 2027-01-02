@@ -1,0 +1,34 @@
+{
+ "errors": [],
+ "renders": {
+  "pano_eevee_with_props": {
+   "seconds": 2.2,
+   "mean_colour": [
+    0.821,
+    0.889,
+    0.908
+   ],
+   "red_range": 0.698
+  },
+  "pano_eevee_stage_empty": {
+   "seconds": 1.3,
+   "mean_colour": [
+    0.822,
+    0.89,
+    0.909
+   ],
+   "red_range": 0.294
+  }
+ },
+ "application": "5.4.0 Alpha",
+ "panorama_setting_lives_on": "camera",
+ "heading_degrees": 120.6,
+ "viewpoint": [
+  3.899,
+  -6.593,
+  3.0
+ ],
+ "engines": [
+  "BLENDER_EEVEE"
+ ]
+}

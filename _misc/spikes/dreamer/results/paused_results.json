@@ -1,0 +1,43 @@
+{
+ "shots": [
+  {
+   "shot": "1_viewport"
+  },
+  {
+   "shot": "2_photo",
+   "capture_ms": 172.8,
+   "comfyui_ms": 4373.4,
+   "to_viewport_ms": 13.2,
+   "prompt": "Redraw this picture as: A studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly."
+  },
+  {
+   "shot": "3_photo_monkey_moved",
+   "capture_ms": 36.5,
+   "comfyui_ms": 918.4,
+   "to_viewport_ms": 8.6,
+   "prompt": "Redraw this picture as: A studio product photograph, soft light, shallow depth of field. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly."
+  },
+  {
+   "shot": "4_watercolor",
+   "capture_ms": 37.3,
+   "comfyui_ms": 1040.9,
+   "to_viewport_ms": 10.3,
+   "prompt": "Redraw this picture as: A light watercolor painting on textured paper, soft washes and bleeding edges. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly."
+  },
+  {
+   "shot": "5_oil_camera_turned",
+   "capture_ms": 38.4,
+   "comfyui_ms": 1132.2,
+   "to_viewport_ms": 10.3,
+   "prompt": "Redraw this picture as: A thick impasto oil painting, visible brush strokes, rich colour. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly."
+  },
+  {
+   "shot": "6_pencil_camera_turned",
+   "capture_ms": 37.4,
+   "comfyui_ms": 1044.2,
+   "to_viewport_ms": 10.2,
+   "prompt": "Redraw this picture as: A loose graphite pencil sketch on cream paper, visible hatching. The red object is made of fluffy pink fur, soft plush toy. The blue object is made of polished chrome metal, mirror reflections. The green object is made of glossy translucent plastic. Do not keep the flat red, blue and green colours. The grey ground stays a plain floor. Keep every object's position, size and shape exactly."
+  }
+ ],
+ "errors": []
+}

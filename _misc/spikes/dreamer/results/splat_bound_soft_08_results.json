@@ -1,0 +1,89 @@
+{
+ "errors": [],
+ "notes": [],
+ "items": {
+  "boulder": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.328,
+    0.405,
+    0.286
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.6459,
+   "outline_overlap": 0.665,
+   "colour_difference": 0.133,
+   "best_score": 0.532,
+   "second_best_score": 0.532,
+   "worst_score": 0.432,
+   "turn_about_up_degrees": 285,
+   "moved_up_to_rest_on_floor": 0.105
+  },
+  "gnome": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.309,
+    0.331,
+    0.278
+   ],
+   "points": 131072,
+   "depth_from": "middle of the blockout it replaces",
+   "scale": 3.0599,
+   "outline_overlap": 0.809,
+   "colour_difference": 0.188,
+   "best_score": 0.62,
+   "second_best_score": 0.615,
+   "worst_score": 0.35,
+   "turn_about_up_degrees": 220,
+   "moved_up_to_rest_on_boulder": 0.089
+  },
+  "mushroom": {
+   "import": "application PLY import",
+   "type": "GAUSSIAN_SPLAT",
+   "mean_colour_read": [
+    0.335,
+    0.357,
+    0.34
+   ],
+   "points": 131072,
+   "depth_from": "ray onto Stone",
+   "scale": 0.3589,
+   "outline_overlap": 0.776,
+   "colour_difference": 0.215,
+   "best_score": 0.561,
+   "second_best_score": 0.56,
+   "worst_score": 0.396,
+   "turn_about_up_degrees": 275,
+   "moved_up_to_rest_on_boulder": 0.127
+  }
+ },
+ "screenshots": [
+  "ui_1_blockout.png",
+  "ui_2_dream.png",
+  "ui_20_bound_at_rest.png",
+  "ui_21_hat_tilted.png",
+  "ui_22_head_turned.png",
+  "ui_23_head_turned_with_the_blockout_as_cage.png",
+  "ui_24_head_turned_from_the_side.png",
+  "ui_25_head_turned_in_the_sun.png"
+ ],
+ "bind": {
+  "falloff_m": 0.08,
+  "share_of_points_following_more_than_one_part": 0.545,
+  "points_per_part": {
+   "Hat": 60283,
+   "Head": 8858,
+   "Nose": 1921,
+   "Beard": 10317,
+   "Body": 33978,
+   "Boots": 15715
+  },
+  "gaussians_turn_with_their_part": true,
+  "furthest_point_from_its_part_m": 0.549,
+  "median_distance_m": 0.142
+ },
+ "finished": true
+}

@@ -1,0 +1,14 @@
+{
+ "errors": [],
+ "textures": [],
+ "objects": 1,
+ "vertices": 350299,
+ "faces": 685745,
+ "size": [
+  0.788,
+  0.752,
+  1.0
+ ],
+ "has_uv": false,
+ "finished": true
+}

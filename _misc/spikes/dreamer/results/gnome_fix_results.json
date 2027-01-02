@@ -1,0 +1,69 @@
+{
+ "errors": [],
+ "tags_with_a_mask": {
+  "walls": 0.233,
+  "floor": 0.107,
+  "rug": 0.021,
+  "fireplace": 0.076,
+  "window": 0.006,
+  "chair": 0.02,
+  "table": 0.01,
+  "gnome": 0.037
+ },
+ "objw_watercolor_025": {
+  "new_outline_overlap_with_his_mask": 0.934,
+  "new_outline_size_over_his_mask": 0.96,
+  "dreamt_region_px": 41685,
+  "left_as_it_was_behind_him_px": 2053,
+  "change_the_dream_made_there_and_was_not_taken": 0.099
+ },
+ "objw_watercolor_050": {
+  "new_outline_overlap_with_his_mask": 0.891,
+  "new_outline_size_over_his_mask": 0.95,
+  "dreamt_region_px": 48004,
+  "left_as_it_was_behind_him_px": 7587,
+  "change_the_dream_made_there_and_was_not_taken": 0.061
+ },
+ "objw_watercolor_075": {
+  "new_outline_overlap_with_his_mask": 0.815,
+  "new_outline_size_over_his_mask": 1.07,
+  "dreamt_region_px": 60826,
+  "left_as_it_was_behind_him_px": 16232,
+  "change_the_dream_made_there_and_was_not_taken": 0.066
+ },
+ "objw_watercolor_100": {
+  "new_outline_overlap_with_his_mask": 0.675,
+  "new_outline_size_over_his_mask": 1.48,
+  "dreamt_region_px": 84810,
+  "left_as_it_was_behind_him_px": 27157,
+  "change_the_dream_made_there_and_was_not_taken": 0.1
+ },
+ "seedfix_watercolor_1": {
+  "new_outline_overlap_with_his_mask": 0.624,
+  "new_outline_size_over_his_mask": 1.55,
+  "dreamt_region_px": 84810,
+  "left_as_it_was_behind_him_px": 23485,
+  "change_the_dream_made_there_and_was_not_taken": 0.082
+ },
+ "seedfix_watercolor_2": {
+  "new_outline_overlap_with_his_mask": 0.592,
+  "new_outline_size_over_his_mask": 1.6,
+  "dreamt_region_px": 84810,
+  "left_as_it_was_behind_him_px": 21092,
+  "change_the_dream_made_there_and_was_not_taken": 0.111
+ },
+ "seedfix_watercolor_3": {
+  "new_outline_overlap_with_his_mask": 0.542,
+  "new_outline_size_over_his_mask": 1.76,
+  "dreamt_region_px": 84810,
+  "left_as_it_was_behind_him_px": 15738,
+  "change_the_dream_made_there_and_was_not_taken": 0.099
+ },
+ "seedfix_watercolor_4": {
+  "new_outline_overlap_with_his_mask": 0.534,
+  "new_outline_size_over_his_mask": 1.4,
+  "dreamt_region_px": 84810,
+  "left_as_it_was_behind_him_px": 25969,
+  "change_the_dream_made_there_and_was_not_taken": 0.102
+ }
+}

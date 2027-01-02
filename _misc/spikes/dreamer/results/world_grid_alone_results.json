@@ -1,0 +1,175 @@
+{
+ "block_side_metres": 10.0,
+ "tiles_see_their_neighbours": false,
+ "tiles": {
+  "tile_0_0": {
+   "centre": [
+    0.0,
+    0.0
+   ],
+   "things_in_the_plan": 8,
+   "neighbours_shown": 0,
+   "dream_seconds": 7.4,
+   "dream_and_layout_outlines_overlap": 0.754,
+   "splat_seconds": 15.1,
+   "slab_turn_degrees": 0,
+   "slab_is_square_within": 0.014,
+   "scale": 11.351,
+   "way_round_chosen": 0,
+   "the_four_ways_round_outline_overlap_and_colour_difference": [
+    [
+     0.629,
+     0.102
+    ],
+    [
+     0.531,
+     0.146
+    ],
+    [
+     0.457,
+     0.152
+    ],
+    [
+     0.456,
+     0.151
+    ]
+   ],
+   "height_metres": 10.3,
+   "points": 262144,
+   "points_dropped_below_ground": 72622,
+   "points_dropped_outside_the_square": 0,
+   "ground_colour": [
+    0.38,
+    0.395,
+    0.279
+   ]
+  },
+  "tile_1_0": {
+   "centre": [
+    10.0,
+    0.0
+   ],
+   "things_in_the_plan": 7,
+   "neighbours_shown": 0,
+   "dream_seconds": 6.7,
+   "dream_and_layout_outlines_overlap": 0.849,
+   "splat_seconds": 14.4,
+   "slab_turn_degrees": 0,
+   "slab_is_square_within": 0.005,
+   "scale": 13.459,
+   "way_round_chosen": 1,
+   "the_four_ways_round_outline_overlap_and_colour_difference": [
+    [
+     0.506,
+     0.167
+    ],
+    [
+     0.517,
+     0.122
+    ],
+    [
+     0.474,
+     0.189
+    ],
+    [
+     0.474,
+     0.197
+    ]
+   ],
+   "height_metres": 12.58,
+   "points": 262144,
+   "points_dropped_below_ground": 113899,
+   "points_dropped_outside_the_square": 97,
+   "ground_colour": [
+    0.443,
+    0.445,
+    0.366
+   ]
+  },
+  "tile_0_1": {
+   "centre": [
+    0.0,
+    10.0
+   ],
+   "things_in_the_plan": 9,
+   "neighbours_shown": 0,
+   "dream_seconds": 6.9,
+   "dream_and_layout_outlines_overlap": 0.894,
+   "splat_seconds": 15.3,
+   "slab_turn_degrees": 0,
+   "slab_is_square_within": 0.032,
+   "scale": 12.286,
+   "way_round_chosen": 1,
+   "the_four_ways_round_outline_overlap_and_colour_difference": [
+    [
+     0.489,
+     0.137
+    ],
+    [
+     0.578,
+     0.108
+    ],
+    [
+     0.477,
+     0.141
+    ],
+    [
+     0.527,
+     0.139
+    ]
+   ],
+   "height_metres": 10.82,
+   "points": 262144,
+   "points_dropped_below_ground": 62647,
+   "points_dropped_outside_the_square": 134,
+   "ground_colour": [
+    0.271,
+    0.271,
+    0.229
+   ]
+  },
+  "tile_1_1": {
+   "centre": [
+    10.0,
+    10.0
+   ],
+   "things_in_the_plan": 8,
+   "neighbours_shown": 0,
+   "dream_seconds": 6.9,
+   "dream_and_layout_outlines_overlap": 0.898,
+   "splat_seconds": 14.9,
+   "slab_turn_degrees": 0,
+   "slab_is_square_within": 0.003,
+   "scale": 11.506,
+   "way_round_chosen": 1,
+   "the_four_ways_round_outline_overlap_and_colour_difference": [
+    [
+     0.55,
+     0.157
+    ],
+    [
+     0.626,
+     0.112
+    ],
+    [
+     0.466,
+     0.175
+    ],
+    [
+     0.539,
+     0.178
+    ]
+   ],
+   "height_metres": 10.64,
+   "points": 262144,
+   "points_dropped_below_ground": 52562,
+   "points_dropped_outside_the_square": 144,
+   "ground_colour": [
+    0.398,
+    0.395,
+    0.297
+   ]
+  }
+ },
+ "ground_colour_differs_between_tiles_by_at_most": 0.174
+}

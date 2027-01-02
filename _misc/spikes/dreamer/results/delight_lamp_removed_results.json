@@ -1,0 +1,44 @@
+{
+ "delight_seconds": 6.6,
+ "outline_kept_by_the_delight": 0.982,
+ "brightness_spread_within_colours_before": 0.717,
+ "brightness_spread_within_colours_after": 0.432,
+ "light": {
+  "pixels_used": 47696,
+  "ambient": -0.493,
+  "direct_strength": 2.296,
+  "share_of_shading_explained_by_one_lamp": 0.367,
+  "towards_light_in_scene_axes": [
+   0.448,
+   -0.455,
+   0.77
+  ],
+  "height_above_horizon_degrees": 50.3,
+  "seen_from_the_camera": "from the right, from above, front-lit",
+  "colour_of_the_lamp": [
+   1.0,
+   0.874,
+   0.764
+  ],
+  "colour_of_the_shade": [
+   0.981,
+   0.877,
+   1.0
+  ],
+  "lit_side_over_shaded_side": 5.1,
+  "as_ambient_plus_lamp": {
+   "ambient": 0.05,
+   "lamp": 2.326,
+   "share_of_shading_explained": -0.11
+  }
+ },
+ "brightness_spread_within_colours_after_division": 0.572,
+ "fine_detail_kept": {
+  "dream": 11.3,
+  "repainted_flat": 18.82,
+  "divided": 11.99
+ },
+ "brightness_spread_within_colours_after_lamp_removed": 0.633,
+ "splat_seconds_divided": 14.2,
+ "splat_seconds_lamp_removed": 13.4
+}

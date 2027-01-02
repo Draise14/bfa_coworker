@@ -1,0 +1,57 @@
+{
+  "runs": 30,
+  "python": "3.13.18",
+  "note": "fake server on loopback, no generation; one image uploaded per round trip",
+  "sizes": {
+    "512x512": {
+      "payload_bytes": 239374,
+      "ms": {
+        "upload": {
+          "median": 1.14,
+          "p90": 1.35
+        },
+        "submit": {
+          "median": 1.13,
+          "p90": 1.44
+        },
+        "wait": {
+          "median": 0.83,
+          "p90": 1.02
+        },
+        "fetch": {
+          "median": 0.86,
+          "p90": 1.09
+        },
+        "total": {
+          "median": 4.04,
+          "p90": 4.7
+        }
+      }
+    },
+    "1024x1024": {
+      "payload_bytes": 190655,
+      "ms": {
+        "upload": {
+          "median": 1.04,
+          "p90": 1.2
+        },
+        "submit": {
+          "median": 1.09,
+          "p90": 1.25
+        },
+        "wait": {
+          "median": 0.78,
+          "p90": 1.01
+        },
+        "fetch": {
+          "median": 0.79,
+          "p90": 0.96
+        },
+        "total": {
+          "median": 3.72,
+          "p90": 4.5
+        }
+      }
+    }
+  }
+}

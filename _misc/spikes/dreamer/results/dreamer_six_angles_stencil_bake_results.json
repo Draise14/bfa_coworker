@@ -1,0 +1,206 @@
+{
+ "prop": "chair",
+ "look": "clay",
+ "weight": 75,
+ "seconds": {
+  "angles": 44.9,
+  "uv": 10.3
+ },
+ "cameras": [
+  {
+   "camera": 0,
+   "already_finished_in_its_picture": 0.0,
+   "texels_written": 367290,
+   "texture_finished_after": 0.497
+  },
+  {
+   "camera": 1,
+   "already_finished_in_its_picture": 0.448,
+   "texels_written": 104169,
+   "texture_finished_after": 0.638
+  },
+  {
+   "camera": 2,
+   "already_finished_in_its_picture": 0.108,
+   "texels_written": 80163,
+   "texture_finished_after": 0.746
+  },
+  {
+   "camera": 3,
+   "already_finished_in_its_picture": 0.573,
+   "texels_written": 43984,
+   "texture_finished_after": 0.806
+  },
+  {
+   "camera": 4,
+   "already_finished_in_its_picture": 0.683,
+   "texels_written": 28140,
+   "texture_finished_after": 0.844
+  },
+  {
+   "camera": 5,
+   "already_finished_in_its_picture": 0.636,
+   "texels_written": 32709,
+   "texture_finished_after": 0.888
+  }
+ ],
+ "texture_finished_with_slanted_texels": 0.903,
+ "uv": {
+  "texels_of_the_thing": 739000,
+  "reached_by_no_camera": 0.097
+ },
+ "stencil_against_true_rays": {
+  "points": 3758,
+  "triangles": 5626,
+  "uv": {
+   "texels_used": 181323,
+   "claimed_twice_or_more": 0.0,
+   "claimed_by_places_over_2cm_apart": 0.0,
+   "claimed_by_places_over_10cm_apart": 0.0
+  },
+  "uv_positions_off_the_mesh_m": {
+   "median": 0.0,
+   "p99": 0.0
+  },
+  "cameras": {
+   "chair_s0": {
+    "tolerance_3cm": {
+     "stencil_says_seen": 6809,
+     "rays_say_seen": 6574,
+     "painted_but_hidden": 265,
+     "share_of_painted_that_is_hidden": 0.0389,
+     "seen_but_not_painted": 30
+    },
+    "tolerance_1cm": {
+     "stencil_says_seen": 6592,
+     "rays_say_seen": 6574,
+     "painted_but_hidden": 88,
+     "share_of_painted_that_is_hidden": 0.0133,
+     "seen_but_not_painted": 70
+    },
+    "same_texel": {
+     "stencil_says_seen": 6370,
+     "rays_say_seen": 6574,
+     "painted_but_hidden": 16,
+     "share_of_painted_that_is_hidden": 0.0025,
+     "seen_but_not_painted": 220
+    }
+   },
+   "chair_s1": {
+    "tolerance_3cm": {
+     "stencil_says_seen": 5931,
+     "rays_say_seen": 5772,
+     "painted_but_hidden": 200,
+     "share_of_painted_that_is_hidden": 0.0337,
+     "seen_but_not_painted": 41
+    },
+    "tolerance_1cm": {
+     "stencil_says_seen": 5787,
+     "rays_say_seen": 5772,
+     "painted_but_hidden": 74,
+     "share_of_painted_that_is_hidden": 0.0128,
+     "seen_but_not_painted": 59
+    },
+    "same_texel": {
+     "stencil_says_seen": 5597,
+     "rays_say_seen": 5772,
+     "painted_but_hidden": 14,
+     "share_of_painted_that_is_hidden": 0.0025,
+     "seen_but_not_painted": 189
+    }
+   },
+   "chair_s2": {
+    "tolerance_3cm": {
+     "stencil_says_seen": 2603,
+     "rays_say_seen": 2512,
+     "painted_but_hidden": 115,
+     "share_of_painted_that_is_hidden": 0.0442,
+     "seen_but_not_painted": 24
+    },
+    "tolerance_1cm": {
+     "stencil_says_seen": 2505,
+     "rays_say_seen": 2512,
+     "painted_but_hidden": 51,
+     "share_of_painted_that_is_hidden": 0.0204,
+     "seen_but_not_painted": 58
+    },
+    "same_texel": {
+     "stencil_says_seen": 2392,
+     "rays_say_seen": 2512,
+     "painted_but_hidden": 6,
+     "share_of_painted_that_is_hidden": 0.0025,
+     "seen_but_not_painted": 126
+    }
+   },
+   "chair_s3": {
+    "tolerance_3cm": {
+     "stencil_says_seen": 1895,
+     "rays_say_seen": 1781,
+     "painted_but_hidden": 137,
+     "share_of_painted_that_is_hidden": 0.0723,
+     "seen_but_not_painted": 23
+    },
+    "tolerance_1cm": {
+     "stencil_says_seen": 1787,
+     "rays_say_seen": 1781,
+     "painted_but_hidden": 49,
+     "share_of_painted_that_is_hidden": 0.0274,
+     "seen_but_not_painted": 43
+    },
+    "same_texel": {
+     "stencil_says_seen": 1649,
+     "rays_say_seen": 1781,
+     "painted_but_hidden": 3,
+     "share_of_painted_that_is_hidden": 0.0018,
+     "seen_but_not_painted": 135
+    }
+   },
+   "chair_s4": {
+    "tolerance_3cm": {
+     "stencil_says_seen": 2216,
+     "rays_say_seen": 2126,
+     "painted_but_hidden": 112,
+     "share_of_painted_that_is_hidden": 0.0505,
+     "seen_but_not_painted": 22
+    },
+    "tolerance_1cm": {
+     "stencil_says_seen": 2117,
+     "rays_say_seen": 2126,
+     "painted_but_hidden": 28,
+     "share_of_painted_that_is_hidden": 0.0132,
+     "seen_but_not_painted": 37
+    },
+    "same_texel": {
+     "stencil_says_seen": 2048,
+     "rays_say_seen": 2126,
+     "painted_but_hidden": 3,
+     "share_of_painted_that_is_hidden": 0.0015,
+     "seen_but_not_painted": 81
+    }
+   },
+   "chair_s5": {
+    "tolerance_3cm": {
+     "stencil_says_seen": 1846,
+     "rays_say_seen": 1716,
+     "painted_but_hidden": 153,
+     "share_of_painted_that_is_hidden": 0.0829,
+     "seen_but_not_painted": 23
+    },
+    "tolerance_1cm": {
+     "stencil_says_seen": 1729,
+     "rays_say_seen": 1716,
+     "painted_but_hidden": 51,
+     "share_of_painted_that_is_hidden": 0.0295,
+     "seen_but_not_painted": 38
+    },
+    "same_texel": {
+     "stencil_says_seen": 1595,
+     "rays_say_seen": 1716,
+     "painted_but_hidden": 4,
+     "share_of_painted_that_is_hidden": 0.0025,
+     "seen_but_not_painted": 125
+    }
+   }
+  }
+ }
+}

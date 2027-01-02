@@ -1,0 +1,101 @@
+{
+ "detect_seconds_including_model_load": 3.8,
+ "threshold": 0.5,
+ "found_before_tidying": 6,
+ "queue": [
+  {
+   "n": 1,
+   "thing": "mossy boulder",
+   "share_of_picture": 0.1057,
+   "box": [
+    248,
+    628,
+    794,
+    914
+   ]
+  },
+  {
+   "n": 2,
+   "thing": "tree",
+   "share_of_picture": 0.1031,
+   "box": [
+    0,
+    0,
+    325,
+    730
+   ]
+  },
+  {
+   "n": 3,
+   "thing": "gnome",
+   "share_of_picture": 0.1016,
+   "box": [
+    354,
+    121,
+    658,
+    699
+   ]
+  },
+  {
+   "n": 4,
+   "thing": "grass",
+   "share_of_picture": 0.0024,
+   "box": [
+    577,
+    865,
+    665,
+    927
+   ]
+  },
+  {
+   "n": 5,
+   "thing": "mushroom",
+   "share_of_picture": 0.0018,
+   "box": [
+    627,
+    618,
+    677,
+    673
+   ]
+  },
+  {
+   "n": 6,
+   "thing": "leaf",
+   "share_of_picture": 0.0008,
+   "box": [
+    722,
+    951,
+    771,
+    975
+   ]
+  }
+ ],
+ "splats": {
+  "mossy boulder": {
+   "pieces": 1,
+   "box_in_dream": [
+    248,
+    628,
+    795,
+    915
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0,
+   "seconds": 14.9,
+   "ply_bytes": 8913312
+  },
+  "tree": {
+   "pieces": 1,
+   "box_in_dream": [
+    0,
+    0,
+    326,
+    731
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0,
+   "seconds": 14.6,
+   "ply_bytes": 8913312
+  }
+ }
+}

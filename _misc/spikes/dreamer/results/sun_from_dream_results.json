@@ -1,0 +1,18 @@
+{
+ "pixels_used": 56951,
+ "ambient": 1.207,
+ "direct_strength": 0.55,
+ "share_of_brightness_changes_explained": 0.06,
+ "towards_light_in_camera_axes_right_up_towards_camera": [
+  0.287,
+  0.88,
+  -0.378
+ ],
+ "towards_light_in_scene_axes": [
+  -0.025,
+  0.606,
+  0.795
+ ],
+ "height_above_horizon_degrees": 52.6,
+ "seen_from_the_camera": "from the right, from above, back-lit"
+}

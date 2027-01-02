@@ -1,0 +1,12 @@
+{
+ "model": "trellis2",
+ "vertex_colours_only": true,
+ "faces": 700000,
+ "texture": 4096,
+ "seconds_including_model_load": 227.8,
+ "glb": "gnome_trellis.glb",
+ "notes": [
+  "MoGeInference 56: refine_steps not in the template, default used"
+ ],
+ "glb_bytes": 20787496
+}

@@ -1,0 +1,44 @@
+{
+ "detect_seconds_including_model_load": 2.2,
+ "threshold": 0.35,
+ "found_before_tidying": 2,
+ "queue": [
+  {
+   "n": 1,
+   "thing": "mossy boulder",
+   "share_of_picture": 0.1262,
+   "box": [
+    248,
+    588,
+    794,
+    915
+   ]
+  },
+  {
+   "n": 2,
+   "thing": "mushroom",
+   "share_of_picture": 0.0018,
+   "box": [
+    627,
+    617,
+    677,
+    674
+   ]
+  }
+ ],
+ "splats": {
+  "mossy boulder+mushroom": {
+   "pieces": 2,
+   "box_in_dream": [
+    248,
+    588,
+    795,
+    916
+   ],
+   "gaussians": 131072,
+   "holes_filled_share_of_picture": 0.0017,
+   "seconds": 14.7,
+   "ply_bytes": 8913312
+  }
+ }
+}

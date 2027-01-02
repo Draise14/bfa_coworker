@@ -1,0 +1,10 @@
+{
+ "prompt": "equirectangular 360 image, the middle of a misty forest clearing, tall old trees with mossy trunks standing all around, forest floor with fallen orange leaves and tufts of grass, pale blue-green fog between the trunks, pale sky above through the branches, soft even light, stylised cartoon illustration, hand-painted look, clean simple shapes, dark outlines",
+ "seed": 21,
+ "steps": 8,
+ "size": [
+  2048,
+  1024
+ ],
+ "seconds_including_model_load": 22.6
+}

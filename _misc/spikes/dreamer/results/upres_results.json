@@ -1,0 +1,21 @@
+{
+ "source_size": [
+  768,
+  496
+ ],
+ "target_size": [
+  1920,
+  1240
+ ],
+ "ms": {
+  "upscaler": 269.1,
+  "klein": 44.4
+ },
+ "difference_to_source": {
+  "resize": 0.04,
+  "a_different_dream_of_a_near_view": 1.45,
+  "upscaler": 0.83,
+  "klein": 5.04
+ },
+ "prompt": "Reproduce image 1 exactly as it is, at higher resolution. Same objects, same positions, same colours, same light, same framing. Only add fine surface detail and sharpness. Do not add, remove or move anything."
+}

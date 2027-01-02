@@ -1,0 +1,96 @@
+{
+ "seconds": {
+  "inkwash": 174.6,
+  "fauve": 174.7
+ },
+ "gnome_inkwash": {
+  "outline_overlap_with_the_source": 0.715,
+  "d000": {
+   "brightness_variation_kept": 1.0,
+   "colour_variation_kept": 1.0
+  },
+  "d050": {
+   "brightness_variation_kept": 1.02,
+   "colour_variation_kept": 0.84
+  },
+  "d100": {
+   "brightness_variation_kept": 1.12,
+   "colour_variation_kept": 0.78
+  }
+ },
+ "chair_inkwash": {
+  "outline_overlap_with_the_source": 0.953,
+  "d000": {
+   "brightness_variation_kept": 1.0,
+   "colour_variation_kept": 1.0
+  },
+  "d050": {
+   "brightness_variation_kept": 0.92,
+   "colour_variation_kept": 1.15
+  },
+  "d100": {
+   "brightness_variation_kept": 0.93,
+   "colour_variation_kept": 1.61
+  }
+ },
+ "table_inkwash": {
+  "outline_overlap_with_the_source": 0.914,
+  "d000": {
+   "brightness_variation_kept": 1.0,
+   "colour_variation_kept": 1.0
+  },
+  "d050": {
+   "brightness_variation_kept": 0.8,
+   "colour_variation_kept": 1.39
+  },
+  "d100": {
+   "brightness_variation_kept": 0.67,
+   "colour_variation_kept": 1.9
+  }
+ },
+ "gnome_fauve": {
+  "outline_overlap_with_the_source": 0.669,
+  "d000": {
+   "brightness_variation_kept": 1.0,
+   "colour_variation_kept": 1.0
+  },
+  "d050": {
+   "brightness_variation_kept": 1.12,
+   "colour_variation_kept": 0.85
+  },
+  "d100": {
+   "brightness_variation_kept": 1.35,
+   "colour_variation_kept": 0.85
+  }
+ },
+ "chair_fauve": {
+  "outline_overlap_with_the_source": 0.96,
+  "d000": {
+   "brightness_variation_kept": 1.0,
+   "colour_variation_kept": 1.0
+  },
+  "d050": {
+   "brightness_variation_kept": 1.03,
+   "colour_variation_kept": 0.89
+  },
+  "d100": {
+   "brightness_variation_kept": 1.11,
+   "colour_variation_kept": 0.88
+  }
+ },
+ "table_fauve": {
+  "outline_overlap_with_the_source": 0.917,
+  "d000": {
+   "brightness_variation_kept": 1.0,
+   "colour_variation_kept": 1.0
+  },
+  "d050": {
+   "brightness_variation_kept": 1.1,
+   "colour_variation_kept": 0.97
+  },
+  "d100": {
+   "brightness_variation_kept": 1.23,
+   "colour_variation_kept": 1.01
+  }
+ }
+}

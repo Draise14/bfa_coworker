@@ -1,0 +1,12 @@
+{
+ "seconds": {
+  "seams": 22.1
+ },
+ "seam_share_of_the_texture": 0.318,
+ "colour_step_across_the_seam_line": {
+  "before": 0.1296,
+  "after": 0.0665
+ },
+ "colour_step_between_neighbours_elsewhere": 0.009,
+ "seam_texels_redreamt": 0.959
+}

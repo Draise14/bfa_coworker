@@ -16,12 +16,14 @@ items = []
 for w in (W1, W2):
     for i in json.load(open(os.path.join(w, "stylised_items.json"), encoding="utf-8")):
         i["version"] = i.get("version") or ("d%03d" % i["delight"] if i["delight"] in (0, 50) else "o100")
-        items.append(i)
+        if i["name"] not in [k["name"] for k in items]:
+            items.append(i)
 rigs = {"daylight": {"sun_towards": [0.8, -0.5, 0.7], "sun_energy": 4.0, "sun_color": [1.0, 0.96, 0.9], "sun_angle_degrees": 1.0, "ambient": 0.5, "backdrop": [0.55, 0.75, 0.95]},
         "sidelamp": {"sun_energy": 0.0, "ambient": 0.06, "backdrop": [0.012, 0.014, 0.02], "point": {"at": [-2.2, -2.6, 1.2], "energy": 1600.0, "color": [1.0, 0.8, 0.55], "soft": 0.04}}}
 cam, tgt = [2.9, -4.9, 2.5], [0.1, -0.1, 0.8]
 LABEL = {"d000": "as painted", "d050": "first delight 50", "o100": "first delight 100", "r050": "refined delight 50", "r100": "refined delight 100", "sp000": "as painted, spatter kept"}
-FILES = {"dreamer_test_2c_ink_wash_and_fauve.blend": [("inkwash", "Ink wash", ["d000", "o100", "r100"]), ("fauve", "Fauve", ["d000", "o100", "r100"])],
+FILES = {"dreamer_test_2c_claymation.blend": [("clay", "Claymation", ["r050", "r100", "o100"])],
+         "dreamer_test_2c_ink_wash_and_fauve.blend": [("inkwash", "Ink wash", ["d000", "o100", "r100"]), ("fauve", "Fauve", ["d000", "o100", "r100"])],
          "dreamer_test_2c_splash_from_reference.blend": [("splash", "Splash", ["d000", "r050", "r100", "o100", "sp000"])]}
 for blend, looks in FILES.items():
     use = [i for i in items if any(i["look"] == k and i["version"] in ["d000"] + v for k, _n, v in looks)]

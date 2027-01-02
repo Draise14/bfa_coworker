@@ -43,8 +43,10 @@ LOOKS = {
 }
 LOOKS["splash"] = ("an expressive mixed-media painting: thick acrylic strokes laid with a knife in saturated red, orange, yellow, turquoise and black, "
                    "paint flung and splashed so that it bursts outward, thin black drips running down, flat patches of raw colour")
+LOOKS["clay"] = ("a claymation puppet made of plasticine: hand-modelled clay with thumb prints and tool marks, chunky rounded shapes and matte saturated "
+                 "colours, photographed on a stop-motion set")
 # which versions of each look are built: d = as painted, o = the first delighting, r = the refined delighting, sp = as painted with its spatter kept
-PLAN = {"splash": ["d000", "o100", "r050", "r100", "sp000"], "inkwash": ["r100"], "fauve": ["r100"]}
+PLAN = {"clay": ["d000", "o100", "r050", "r100"], "splash": ["d000", "o100", "r050", "r100", "sp000"], "inkwash": ["r100"], "fauve": ["r100"]}
 PROPS = {"gnome": "a garden gnome with a tall pointed hat, a long beard, a coat and boots", "chair": "a plump old armchair", "table": "a small round wooden table on one leg"}
 
 

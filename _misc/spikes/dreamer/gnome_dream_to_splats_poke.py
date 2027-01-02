@@ -1456,42 +1456,148 @@ def tick():
                 except Exception:
                     R["errors"].append("%s: %s" % (name, traceback.format_exc()[-1500:]))
                 save()
-            for pj in S["man"].get("projections", []):             # an existing thing with a dream laid on it as its texture, thrown from the dream's camera
+            for pj in S["man"].get("projections", []):             # an existing thing with dreams laid on it as its texture, each thrown from its own camera
                 try:
-                    cd = bpy.data.cameras.new("Proj_" + pj["name"])
-                    cd.lens, cd.sensor_width = float(pj["camera"].get("lens", 50.0)), 36.0
-                    pc = bpy.data.objects.new("Proj_" + pj["name"], cd)
-                    scene.collection.objects.link(pc)
-                    G["look_at"](pc, tuple(pj["camera"]["location"]), Vector(pj["camera"]["target"]))
+                    sides = pj.get("sides") or ([{"image": pj["image"], "camera": pj["camera"]}] if pj.get("image") else [])
+                    cams_p, imgs = [], []
+                    for n_s, sd in enumerate(sides):
+                        cd = bpy.data.cameras.new("Proj_%s_%d" % (pj["name"], n_s))
+                        cd.lens, cd.sensor_width = float(sd["camera"].get("lens", 50.0)), 36.0
+                        pc = bpy.data.objects.new("Proj_%s_%d" % (pj["name"], n_s), cd)
+                        scene.collection.objects.link(pc)
+                        G["look_at"](pc, tuple(sd["camera"]["location"]), Vector(sd["camera"]["target"]))
+                        cams_p.append(pc)
+                        imgs.append(bpy.data.images.load(sd["image"], check_existing=True))
                     bpy.context.view_layer.update()
-                    img = bpy.data.images.load(pj["image"], check_existing=True) if pj.get("image") else None
                     srcs = [o for o in scene.objects if o.type == 'MESH' and o.name.startswith(tuple(pj["prefixes"]))]
                     for n_o, src in enumerate(srcs):
                         ob = src.copy()
                         ob.data = src.data.copy()
                         ob.name = "%s#%d" % (pj["name"], n_o)
                         scene.collection.objects.link(ob)
-                        if img:
-                            ob.data.uv_layers.new(name="dream")
-                            md = ob.modifiers.new("Dream projection", 'UV_PROJECT')
-                            md.uv_layer, md.projector_count = "dream", 1
+                        S["obs"][ob.name] = ob
+                        if not sides:
+                            continue
+                        own_uv = ob.data.uv_layers.active.name if ob.data.uv_layers.active else None
+                        mat = bpy.data.materials.new("Dream on " + ob.name)
+                        mat.use_nodes = True
+                        nt = mat.node_tree
+                        bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+                        bsdf.inputs["Roughness"].default_value = 0.8
+                        geo = nt.nodes.new("ShaderNodeNewGeometry")
+                        sum_c = sum_w = None
+                        for n_s, (pc, img) in enumerate(zip(cams_p, imgs)):
+                            ob.data.uv_layers.new(name="dream_%d" % n_s)
+                            md = ob.modifiers.new("Dream projection %d" % n_s, 'UV_PROJECT')
+                            md.uv_layer, md.projector_count = "dream_%d" % n_s, 1
                             md.projectors[0].object = pc
                             md.aspect_x = md.aspect_y = 1.0
-                            mat = bpy.data.materials.new("Dream on " + ob.name)
-                            mat.use_nodes = True
-                            nt = mat.node_tree
                             uv = nt.nodes.new("ShaderNodeUVMap")
-                            uv.uv_map = "dream"
+                            uv.uv_map = "dream_%d" % n_s
                             tex = nt.nodes.new("ShaderNodeTexImage")
                             tex.image, tex.extension = img, 'CLIP'
-                            bsdf = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
-                            bsdf.inputs["Roughness"].default_value = 0.8
                             nt.links.new(uv.outputs["UV"], tex.inputs["Vector"])
-                            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-                            ob.data.materials.clear()
-                            ob.data.materials.append(mat)
-                        S["obs"][ob.name] = ob
-                    pc.hide_viewport = True
+                            if len(sides) == 1:
+                                sum_c = tex.outputs["Color"]
+                                break
+                            # how squarely this face looks at this side's camera: the side that sees it best paints it
+                            to = nt.nodes.new("ShaderNodeVectorMath")
+                            to.operation = 'SUBTRACT'
+                            to.inputs[0].default_value = tuple(pc.matrix_world.translation)
+                            nt.links.new(geo.outputs["Position"], to.inputs[1])
+                            nr = nt.nodes.new("ShaderNodeVectorMath")
+                            nr.operation = 'NORMALIZE'
+                            nt.links.new(to.outputs["Vector"], nr.inputs[0])
+                            dt = nt.nodes.new("ShaderNodeVectorMath")
+                            dt.operation = 'DOT_PRODUCT'
+                            nt.links.new(nr.outputs["Vector"], dt.inputs[0])
+                            nt.links.new(geo.outputs["Normal"], dt.inputs[1])
+                            mx = nt.nodes.new("ShaderNodeMath")
+                            mx.operation = 'MAXIMUM'
+                            mx.inputs[1].default_value = 0.0
+                            nt.links.new(dt.outputs["Value"], mx.inputs[0])
+                            pw = nt.nodes.new("ShaderNodeMath")
+                            pw.operation = 'POWER'
+                            pw.inputs[1].default_value = float(pj.get("sharpness", 4.0))
+                            nt.links.new(mx.outputs["Value"], pw.inputs[0])
+                            sc = nt.nodes.new("ShaderNodeVectorMath")
+                            sc.operation = 'SCALE'
+                            nt.links.new(tex.outputs["Color"], sc.inputs[0])
+                            nt.links.new(pw.outputs["Value"], sc.inputs["Scale"])
+                            if sum_c is None:
+                                sum_c, sum_w = sc.outputs["Vector"], pw.outputs["Value"]
+                            else:
+                                ac = nt.nodes.new("ShaderNodeVectorMath")
+                                ac.operation = 'ADD'
+                                nt.links.new(sum_c, ac.inputs[0])
+                                nt.links.new(sc.outputs["Vector"], ac.inputs[1])
+                                aw = nt.nodes.new("ShaderNodeMath")
+                                aw.operation = 'ADD'
+                                nt.links.new(sum_w, aw.inputs[0])
+                                nt.links.new(pw.outputs["Value"], aw.inputs[1])
+                                sum_c, sum_w = ac.outputs["Vector"], aw.outputs["Value"]
+                        if sum_w is not None:
+                            fl = nt.nodes.new("ShaderNodeMath")
+                            fl.operation = 'MAXIMUM'
+                            fl.inputs[1].default_value = 1e-4
+                            nt.links.new(sum_w, fl.inputs[0])
+                            iv = nt.nodes.new("ShaderNodeMath")
+                            iv.operation = 'DIVIDE'
+                            iv.inputs[0].default_value = 1.0
+                            nt.links.new(fl.outputs["Value"], iv.inputs[1])
+                            fin = nt.nodes.new("ShaderNodeVectorMath")
+                            fin.operation = 'SCALE'
+                            nt.links.new(sum_c, fin.inputs[0])
+                            nt.links.new(iv.outputs["Value"], fin.inputs["Scale"])
+                            sum_c = fin.outputs["Vector"]
+                        nt.links.new(sum_c, bsdf.inputs["Base Color"])
+                        ob.data.materials.clear()
+                        ob.data.materials.append(mat)
+                        if pj.get("bake_to") and own_uv:            # the thrown pictures written into one texture on the thing's own UV map
+                            eng = scene.render.engine
+                            try:
+                                ob.data.uv_layers.active = ob.data.uv_layers[own_uv]
+                                bimg = bpy.data.images.new("Baked " + ob.name, 1024, 1024)
+                                bn = nt.nodes.new("ShaderNodeTexImage")
+                                bn.image = bimg
+                                for nd in nt.nodes:
+                                    nd.select = False
+                                bn.select = True
+                                nt.nodes.active = bn
+                                scene.render.engine = 'CYCLES'
+                                scene.cycles.samples = 4
+                                for o in bpy.context.selected_objects:
+                                    o.select_set(False)
+                                ob.hide_viewport = False
+                                ob.select_set(True)
+                                bpy.context.view_layer.objects.active = ob
+                                bpy.context.view_layer.update()
+                                with bpy.context.temp_override(window=S["win"], screen=S["win"].screen, area=S["area"], region=S["region"],
+                                                               active_object=ob, object=ob, selected_objects=[ob]):
+                                    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, margin=8)
+                                bimg.filepath_raw = pj["bake_to"] % n_o
+                                bimg.file_format = 'PNG'
+                                bimg.save()
+                                ob2 = src.copy()
+                                ob2.data = src.data.copy()
+                                ob2.name = "%s_baked#%d" % (pj["name"], n_o)
+                                scene.collection.objects.link(ob2)
+                                m2 = bpy.data.materials.new("Baked dream on " + ob2.name)
+                                m2.use_nodes = True
+                                t2 = m2.node_tree.nodes.new("ShaderNodeTexImage")
+                                t2.image = bimg
+                                b2 = next(n for n in m2.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+                                b2.inputs["Roughness"].default_value = 0.8
+                                m2.node_tree.links.new(t2.outputs["Color"], b2.inputs["Base Color"])
+                                ob2.data.materials.clear()
+                                ob2.data.materials.append(m2)
+                                S["obs"][ob2.name] = ob2
+                                R.setdefault("baked", {})[ob2.name] = os.path.exists(pj["bake_to"] % n_o)
+                            except Exception:
+                                R["errors"].append("bake %s: %s" % (ob.name, traceback.format_exc()[-900:]))
+                            scene.render.engine = eng
+                    for pc in cams_p:
+                        pc.hide_viewport = True
                     R.setdefault("projections", {})[pj["name"]] = len(srcs)
                 except Exception:
                     R["errors"].append("projection %s: %s" % (pj["name"], traceback.format_exc()[-1500:]))

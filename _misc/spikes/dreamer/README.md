@@ -2939,3 +2939,34 @@ a volume as the camera pushes through, and whether the forming picture can be pr
 
 Files: `comfy/orbit_redream_round_trip.py` (`stop_after`), `comfy/orbit_redream_runner.py`,
 `comfy/forming_steps_runner.py`, `comfy/make_orbit_video.py`.
+
+### Test 2a with the views painted together: four sides on one sheet, one dream (klein 4B, nothing new installed)
+
+![Four sides on one sheet](results/dreamer_four_sides_on_one_sheet_board.jpg)
+
+**What and why.** Multi-view texture tools paint all views together with a trained add-on. The maintainer asked for
+the faster local try: the same idea with the model already in use and no add-on. The four ring captures of the
+chair go on one 2 x 2 sheet and are dreamt once; compared with each side dreamt on its own. Claymation, weight 75 %.
+
+**What came out** (one run, one seed).
+
+| | Each side on its own | One sheet | Sheet, each side sharpened |
+|---|---|---|---|
+| Time | 21 s (4 dreams) | 4.6 s (1 dream) | 12 s more |
+| The look across sides | four different chairs (patchwork, striped, brick red, red with blobs) | one chair: the same grey-green cloth with coloured clay shapes on every side | the same, crisper |
+| Two sides disagree on a texel both see squarely (mean, linear) | 0.164 | 0.154 | 0.166 |
+| Blank parts | none | none | none |
+
+- Painted together, the sides agree on **what the chair is made of**: that is the gain, and it is plain to see.
+- They do not agree on **where each mark sits**: by the numbers the sheet is hardly better than four separate
+  dreams, and a seam shows where two sides meet on the back.
+- No part is left plain: the fault of the angle-by-angle loop does not occur.
+- Each view is only 512 px on the sheet; sharpening each cell from the sheet's answer keeps the look.
+- Four level sides write 81 % of the texture (19 % reached by none; the UV-map dream closes it).
+
+**Reading.** The sheet is the fast way to one look on all sides, and the cheapest step in this direction. Marks
+that sit in the same place from every side are what the trained add-ons of the multi-view tools buy; without one,
+the way to get them is to write the best-facing side to the texture and dream the seams again on the UV map.
+
+Hands-on file: `dreamer_test_2a_four_sides_on_one_sheet.blend` (5 scenes) on the maintainer's D: drive.
+Files: `comfy/grid_views_round_trip.py`, `comfy/grid_views_runner.py`.

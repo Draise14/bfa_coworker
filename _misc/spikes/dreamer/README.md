@@ -2464,3 +2464,27 @@ Files: `results/dreamer_tag_dream_weight_and_light_board.jpg`, `results/tag_drea
 One run, 39 pictures, about 36 s for the tags of one view and 4 s for a light pass.
 
 The controls are drafted in `_misc/plan_dreamer_controls.md` (📝 Draft).
+
+### Light from the scene's own lamps: told in words written from the lamps, and shown as a lit view
+
+🔥 **Overview.** The light pass worked from a description ("night, firelight"). The maintainer asked for the same
+from the scene's lamps, with the lit source as a reference column. The scene got two lamps (a warm one in the
+fireplace, a weak cool one high from the left), the view was rendered under them as a grey model, and the light pass
+ran two ways: with a sentence written by script from the lamps' data, and with the lit grey view as a second picture.
+The sentence works: fire in the fireplace, cool light from above left, a dark room, everything in its place. The
+picture does not: the dream takes the grey of the model, not its light.
+
+| Light from the scene | What the dream got | Layout |
+|---|---|---|
+| **In words**, written from each lamp's colour, strength, kind and place ("a strong warm orange lamp burns in the fireplace, low down…; a weak cool blue light falls from the left, high above…") | the right lamps in the right places and colours, in all three looks | held at every tag dream weight |
+| **Shown**: the lit grey view as a second picture | a greyed, paler painting with faint hints of the light; not the lamps | held |
+
+- **So lamps reach the dream as words.** The sentence needs the lamp's colour, whether it is the main light, where it
+  is seen from the camera (left, right, above, low), and the tagged thing it sits in ("in the fireplace").
+- **Not carried:** exact shadow shapes. In the lit view the chair throws a large shadow on the left wall and the wall
+  is flooded warm; the dream lights the room its own way around the same lamps.
+- **Colour shift again:** under the dark, warm light the red hat goes dull or blue at high tag dream weights.
+- The table is moved left, clear of the gnome.
+
+File: `results/dreamer_light_from_scene_board.jpg`. `scene_lamps` and `render_lit_to` in the viewport script; `say()`
+in `comfy/tagged_runner.py`. One run, 36 pictures.

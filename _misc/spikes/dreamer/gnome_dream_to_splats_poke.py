@@ -1684,6 +1684,36 @@ def tick():
                             b3 = next(n for n in m3.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
                             b3.inputs["Roughness"].default_value = 0.8
                             m3.node_tree.links.new(t3.outputs["Color"], b3.inputs["Base Color"])
+                            pb = pj.get("pbr", {})                     # more maps for the same UVs: roughness, normal, ambient occlusion, height
+                            nt3 = m3.node_tree
+                            def data_tex(path):
+                                tn = nt3.nodes.new("ShaderNodeTexImage")
+                                tn.image = bpy.data.images.load(path, check_existing=True)
+                                tn.image.colorspace_settings.name = 'Non-Color'
+                                return tn
+                            if pb.get("roughness"):
+                                nt3.links.new(data_tex(pb["roughness"]).outputs["Color"], b3.inputs["Roughness"])
+                            if pb.get("normal"):
+                                nm = nt3.nodes.new("ShaderNodeNormalMap")
+                                nm.inputs["Strength"].default_value = float(pb.get("normal_strength", 1.0))
+                                nt3.links.new(data_tex(pb["normal"]).outputs["Color"], nm.inputs["Color"])
+                                nt3.links.new(nm.outputs["Normal"], b3.inputs["Normal"])
+                            if pb.get("ao"):
+                                mxn = nt3.nodes.new("ShaderNodeMix")
+                                mxn.data_type, mxn.blend_type = 'RGBA', 'MULTIPLY'
+                                mxn.inputs[0].default_value = float(pb.get("ao_strength", 1.0))
+                                nt3.links.new(t3.outputs["Color"], mxn.inputs[6])
+                                nt3.links.new(data_tex(pb["ao"]).outputs["Color"], mxn.inputs[7])
+                                nt3.links.new(mxn.outputs[2], b3.inputs["Base Color"])
+                            if pb.get("height"):                   # real relief: the mesh is divided finer and pushed along its normals by the height map
+                                sub = ob.modifiers.new("Finer", 'SUBSURF')
+                                sub.subdivision_type, sub.levels, sub.render_levels = 'SIMPLE', int(pb.get("divide", 3)), int(pb.get("divide", 3))
+                                htex = bpy.data.textures.new("Height " + ob.name, 'IMAGE')
+                                htex.image = bpy.data.images.load(pb["height"], check_existing=True)
+                                htex.image.colorspace_settings.name = 'Non-Color'
+                                dm = ob.modifiers.new("Relief", 'DISPLACE')
+                                dm.texture, dm.texture_coords, dm.mid_level, dm.strength = htex, 'UV', 0.5, float(pb.get("height_strength", 0.02))
+                                R.setdefault("relief", {})[ob.name] = {"divide": sub.levels, "strength_m": dm.strength}
                             ob.data.materials.clear()
                             ob.data.materials.append(m3)
                         if not sides:

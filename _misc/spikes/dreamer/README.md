@@ -2488,3 +2488,22 @@ picture does not: the dream takes the grey of the model, not its light.
 
 File: `results/dreamer_light_from_scene_board.jpg`. `scene_lamps` and `render_lit_to` in the viewport script; `say()`
 in `comfy/tagged_runner.py`. One run, 36 pictures.
+
+### Three dials as ladders: dream weight up to the full dream, tag bias, scene-light influence
+
+🎚️ **Overview.** After the maintainer's decisions, three controls had only their two ends tested. This grid gives each
+its steps between, in two looks (claymation, watercolour; the gouache/oil track is dropped). All three now behave as
+sliders: each step is visibly between its neighbours, and the layout holds wherever it is supposed to.
+
+| Dial | 0 % | Between | 100 % | How the steps are made |
+|---|---|---|---|---|
+| **Dream weight** | the viewport | tinted, painted, a full painting on the layout, then a directed dream with room to move | the **full dream**: no picture of the viewport at all, direction only, a composition of its own | 5, 6, 7 of 8 steps from the view; blurred view; no view |
+| **Tag bias** (dream weight 75 %) | the dream's own picture: fireplace painted at the back left | the fireplace fades from the wrong place and grows in the right one | every tag in its place | the dream's own picture first; then each tag, inside its mask, pulls it back over 5, 6, 7 or all 8 steps with the grey model as guide |
+| **Scene-light influence** (tag bias 100 %) | the direction's own light: a sunny morning | morning fades, the fire's glow and the blue dusk come in | the scene's lamps: night, fire in the fireplace, cool light from above left | the direction-lit picture first; then the lamps' sentence over 5, 6, 7 or all 8 steps |
+
+- **Scene-light influence is an even slider:** change from the morning picture 0.11, 0.19, 0.27, 0.33 (claymation).
+- **Tag bias is a real gradient** but uneven in claymation (0.09, 0.09, 0.13, 0.15 inside the tags): 25 and 50 % are close.
+- **The full dream** keeps what the direction says (room, fireplace, gnome) and lays it out afresh.
+- One dream of about a hundred failed on a dropped connection; its tag kept the picture it had.
+
+Files: `results/dreamer_three_dials_board.jpg`, `results/three_dials_results.json`. `--dials` in `comfy/tagged_scene_round_trip.py`. One run, 30 pictures.

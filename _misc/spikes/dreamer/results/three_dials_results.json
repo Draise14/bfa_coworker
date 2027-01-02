@@ -1,0 +1,73 @@
+{
+ "errors": [
+  "<urlopen error [WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond>"
+ ],
+ "tags_with_a_mask": {
+  "walls": 0.233,
+  "floor": 0.107,
+  "rug": 0.021,
+  "fireplace": 0.076,
+  "window": 0.006,
+  "chair": 0.02,
+  "table": 0.01,
+  "gnome": 0.037
+ },
+ "bias_claymation_025": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.092,
+  "changed_outside_every_tag": 0.036
+ },
+ "bias_claymation_050": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.086,
+  "changed_outside_every_tag": 0.032
+ },
+ "bias_claymation_075": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.134,
+  "changed_outside_every_tag": 0.042
+ },
+ "bias_claymation_100": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.147,
+  "changed_outside_every_tag": 0.044
+ },
+ "light_claymation_025": {
+  "changed_from_the_directions_light": 0.113
+ },
+ "light_claymation_050": {
+  "changed_from_the_directions_light": 0.186
+ },
+ "light_claymation_075": {
+  "changed_from_the_directions_light": 0.265
+ },
+ "light_claymation_100": {
+  "changed_from_the_directions_light": 0.328
+ },
+ "seconds_claymation": 226.1,
+ "bias_watercolor_025": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.107,
+  "changed_outside_every_tag": 0.065
+ },
+ "bias_watercolor_050": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.134,
+  "changed_outside_every_tag": 0.067
+ },
+ "bias_watercolor_075": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.146,
+  "changed_outside_every_tag": 0.068
+ },
+ "bias_watercolor_100": {
+  "changed_from_the_dreams_own_picture_inside_the_tags": 0.158,
+  "changed_outside_every_tag": 0.068
+ },
+ "light_watercolor_025": {
+  "changed_from_the_directions_light": 0.103
+ },
+ "light_watercolor_050": {
+  "changed_from_the_directions_light": 0.155
+ },
+ "light_watercolor_075": {
+  "changed_from_the_directions_light": 0.236
+ },
+ "light_watercolor_100": {
+  "changed_from_the_directions_light": 0.322
+ },
+ "seconds_watercolor": 205.5
+}

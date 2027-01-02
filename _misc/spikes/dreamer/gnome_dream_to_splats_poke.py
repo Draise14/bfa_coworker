@@ -1614,7 +1614,14 @@ def tick():
                 S["phase"] = "quit"
                 return 0.3
             sh = S["iface"][0]
+            win, cam = S["win"], S["cams"][0]
             sc = win.scene
+            for rg in S["area"].regions:                           # the tab exists only once the panel has been drawn
+                if rg.type == 'UI':
+                    try:
+                        rg.active_panel_category = "Dreamer"
+                    except Exception:
+                        pass
             for k, v in sh.get("params", {}).items():
                 setattr(sc, "dreamer_" + k, v)
             sc.dreamer_active = sh.get("active", "")

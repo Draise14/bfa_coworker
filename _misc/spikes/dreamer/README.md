@@ -2789,3 +2789,45 @@ sheet) applied along the normals of a subdivided mesh is the route to try.
 Hands-on file: `dreamer_test_2a_continued_sides_uv_fill_reshape.blend` (5 scenes) on the maintainer's D: drive.
 Files: `comfy/continued_sides_round_trip.py`, `comfy/continued_sides_runner.py`; `position_to`, `uv_position_to`,
 `uv_normal_to` in `prop_views`, `uv_image` and `displace` in `projections` (viewport script).
+
+### Test 2a with the texture as the carrier: six tilted cameras, a checked stencil, the rest dreamt on the UV map
+
+![Six angles, stencil bake](results/dreamer_six_angles_stencil_bake_board.jpg)
+
+**What and why.** The maintainer's procedure: capture an angle, dream on it, write it to the texture, next angle;
+six cameras tilted 45 degrees; then dream what was not written on the UV map, with the stencil's remainder as the
+mask. He also saw pictures from other angles showing behind the chair and suspected the occlusion of the stencil.
+
+**The stencil, checked** (`occlusion_check_poke.py`: 12,000 texels against true rays cast at the mesh, per camera).
+
+| Stencil | Painted texels that are really hidden |
+|---|---|
+| "a point within 3 cm shows in the camera's position picture" (the run before) | 3.1 to 8.3 % |
+| the same at 1 cm | 1.2 to 3.0 % |
+| "the camera's pixel shows this very texel" (UV pass, within 3 texels) | 0.15 to 0.25 % |
+
+He was right: the 3 cm rule let a band along every edge take the colour of what stood in front. The chair's UV map
+itself is clean (no texel is shared by two places). The same-texel stencil is used from here on.
+
+**How.** Three cameras above and three below, 45 degrees, lit by a lamp at the camera (`headlight`). For each:
+the capture shows the texture so far (pixel to texel through the UV pass), only the plain part is dreamt, and the
+dream is written through the stencil, each texel once, by the first camera that faces it squarely (0.3); texels
+seen only at a slant take the camera that faced them best.
+
+**What came out** (one run, one seed; chair, claymation, weight 75 %; angles 45 s, UV 10 s).
+
+- The machinery holds: the texture is 50 % finished after the first camera, 89 % after six, 90 % with slanted
+  texels; 10 % is reached by no camera (15 % with four level cameras) and is dreamt on the UV map.
+- The picture is worse than the run before, for two reasons of this run's own making. The lamp at the camera left
+  the captures very dark, and the dream followed: a dark chair with one orange seat instead of the patchwork. And
+  steep views from above and below are unusual pictures of a chair: the dreams there are weak, and since a texel
+  is written once and held, a disagreement between two angles stays as a hard edge (the back is half orange,
+  half dark).
+
+**Reading.** The stencil and the texture-as-carrier loop are right and measured. The cameras and the capture light
+are not: capture in the scene's ordinary light, keep a level ring for the faces people look at, and add one view
+from above and one from below only for what the ring cannot reach.
+
+Hands-on file: `dreamer_test_2a_six_angles_stencil_bake.blend` (3 scenes) on the maintainer's D: drive.
+Files: `comfy/stencil_bake_round_trip.py`, `comfy/stencil_bake_runner.py`, `occlusion_check_poke.py`; `uv_to` and
+`headlight` in `prop_views`.

@@ -3,7 +3,8 @@ from PIL import Image, ImageDraw, ImageFont
 W, H, FPS = 1280, 720, 30
 F = "/usr/share/fonts/opentype/inter/"
 font = lambda n, s: ImageFont.truetype(F + n + ".otf", s)
-BG, PANEL, ACC, ACC2, TXT, MUTE, WARM = (13, 19, 28), (22, 32, 46), (74, 155, 216), (156, 200, 240), (234, 241, 248), (143, 163, 184), (245, 166, 35)
+BG, PANEL, ACC, ACC2, TXT, MUTE, WARM = (30, 30, 30), (46, 46, 46), (92, 180, 240), (200, 200, 200), (236, 236, 236), (150, 150, 150), (242, 153, 74)
+WELL, CARD, SELECTED, TIP = (38, 38, 38), (58, 58, 58), (79, 127, 192), (152, 204, 152)
 T6, T7, TG, H3 = "/tmp/t6/", "/tmp/t7/", "/tmp/tg/", "/tmp/h3/"
 _cache = {}
 def img(path, size):
@@ -17,14 +18,14 @@ ease = lambda t: 0.5 - 0.5 * math.cos(math.pi * max(0.0, min(1.0, t)))
 def base(section, n, total=10):
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
-    d.rectangle((0, 0, W, 54), fill=(9, 13, 20))
+    d.rectangle((0, 0, W, 54), fill=WELL)
     lg = LOGO.resize((34, 34), Image.LANCZOS)
     im.paste(lg, (22, 10), lg)
     d.text((66, 16), "Bforartists", font=font("Inter-SemiBold", 20), fill=TXT)
     d.text((176, 18), "Dreamer  ·  view to dream  ·  spike, 1 Jan 2027", font=font("Inter-Regular", 16), fill=MUTE)
     for i in range(total):                                       # progress dots
         x = W - 40 - (total - 1 - i) * 18
-        d.ellipse((x - 4, 23, x + 4, 31), fill=ACC if i == n else (50, 64, 84))
+        d.ellipse((x - 4, 23, x + 4, 31), fill=ACC if i == n else CARD)
     return im, d
 
 def rounded(im, box, pic, r=14):
@@ -34,7 +35,7 @@ def rounded(im, box, pic, r=14):
 
 def slider(d, x, y, w, labels, pos, name):
     d.text((x, y - 34), name, font=font("Inter-Medium", 17), fill=MUTE)
-    d.rounded_rectangle((x, y, x + w, y + 8), 4, fill=(44, 58, 78))
+    d.rounded_rectangle((x, y, x + w, y + 8), 4, fill=CARD)
     kx = x + w * pos
     d.rounded_rectangle((x, y, kx, y + 8), 4, fill=ACC)
     for i, lab in enumerate(labels):
@@ -68,7 +69,7 @@ def ladder(n, kicker, title, text, labels, a_paths, b_paths, dial, inset=None, n
         if i > 0 and k < 1.0:
             A = Image.blend(img(a_paths[i - 1], 600), A, k)
         rounded(im, (40, 86), A)
-        d.rounded_rectangle((52, 642, 156, 672), 15, fill=(9, 13, 20))
+        d.rounded_rectangle((52, 642, 156, 672), 15, fill=WELL)
         d.text((66, 648), "claymation", font=font("Inter-Medium", 15), fill=TXT)
         x0 = 690
         d.text((x0, 86), kicker.upper(), font=font("Inter-SemiBold", 15), fill=ACC)
@@ -89,7 +90,7 @@ def ladder(n, kicker, title, text, labels, a_paths, b_paths, dial, inset=None, n
         if note and i == steps - 1:
             f = font("Inter-SemiBold", 17)
             wN = d.textlength(note, font=f) + 28
-            d.rounded_rectangle((52, 100, 52 + wN, 136), 18, fill=(9, 13, 20))
+            d.rounded_rectangle((52, 100, 52 + wN, 136), 18, fill=WELL)
             d.text((66, 108), note, font=f, fill=WARM)
         yield im
 
@@ -114,9 +115,9 @@ def card(n, lines, seconds, logo=False, small=""):
 
 def levels(n, seconds):
     rows = [("1  SCENE", "dream weight · direction · seed · scene-light influence · delight weight", ACC),
-            ("2  TAG", "direction in words · tag bias · reference + weight  (also on the world)", ACC2),
+            ("2  TAG", "direction in words · tag bias · reference + weight  (also on the world)", SELECTED),
             ("3  OBJECT / MATERIAL", "use the scene's dream weight, or its own · off = held", WARM),
-            ("4  REFERENCE", "a picture pinned to the scene or to a tag, by weight", (190, 220, 160))]
+            ("4  REFERENCE", "a picture pinned to the scene or to a tag, by weight", TIP)]
     for fi in range(int(seconds * FPS)):
         t = fi / FPS
         im, d = base("", n)

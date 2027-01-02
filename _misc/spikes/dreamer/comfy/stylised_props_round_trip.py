@@ -6,6 +6,9 @@ How far does a strong look go into 3D, and what does delighting do to it?  Per l
   ->  one splat of each.
 The props are placed where they stood and shown without lamps and under lamps by the viewport script.
 
+The refined delighting takes only the broad brightness from the flat repaint, as a gain on the painting, so every speckle and every hue of the
+painting stays.  A look can come from a reference picture (--reference): only its way of painting is asked for.
+
     python stylised_props_round_trip.py --url ... --view view.png --masks <dir> --out <dir> --comfy-output <dir>
 """
 
@@ -38,24 +41,63 @@ LOOKS = {
     "fauve": "a Fauvist oil painting in thick impasto: a loaded brush and a palette knife scraped across the form, raw unmixed colour straight from the tube "
              "(vermilion, viridian, cobalt blue, lemon yellow), rough expressive strokes that show their ridges, and heavy dark contour strokes",
 }
+LOOKS["splash"] = ("an expressive mixed-media painting: thick acrylic strokes laid with a knife in saturated red, orange, yellow, turquoise and black, "
+                   "paint flung and splashed so that it bursts outward, thin black drips running down, flat patches of raw colour")
+# which versions of each look are built: d = as painted, o = the first delighting, r = the refined delighting, sp = as painted with its spatter kept
+PLAN = {"splash": ["d000", "o100", "r050", "r100", "sp000"], "inkwash": ["r100"], "fauve": ["r100"]}
 PROPS = {"gnome": "a garden gnome with a tall pointed hat, a long beard, a coat and boots", "chair": "a plump old armchair", "table": "a small round wooden table on one leg"}
+
+
+def ply_stats(path):
+    """Opacity and size of a splat's Gaussians, read from its file."""
+    with open(path, "rb") as f:
+        names, kinds, n = [], [], 0
+        while True:
+            line = f.readline().decode("ascii", "ignore").strip()
+            if line.startswith("element vertex"):
+                n = int(line.split()[-1])
+            elif line.startswith("property"):
+                _p, k, nm = line.split()
+                names.append(nm)
+                kinds.append({"float": "<f4", "double": "<f8", "uchar": "u1", "int": "<i4", "uint": "<u4", "short": "<i2", "ushort": "<u2", "char": "i1"}[k])
+            elif line == "end_header":
+                break
+        a = np.fromfile(f, dtype=np.dtype(list(zip(names, kinds))), count=n)
+    out = {"gaussians": int(n)}
+    if "opacity" in names:
+        o = 1.0 / (1.0 + np.exp(-a["opacity"].astype(np.float64)))
+        out.update(faint_share=round(float((o < 0.3).mean()), 3), solid_share=round(float((o > 0.9).mean()), 3))
+    if "scale_0" in names:
+        sc = np.exp(np.stack([a["scale_%d" % i].astype(np.float64) for i in range(3)], 1))
+        out.update(median_size=round(float(np.median(sc.max(1))), 5), flatness=round(float(np.median(sc.min(1) / np.maximum(sc.max(1), 1e-9))), 3))
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8188")
-    ap.add_argument("--view", required=True)
-    ap.add_argument("--masks", required=True)
+    ap.add_argument("--view", default="")
+    ap.add_argument("--masks", default="")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--comfy-output", required=True)
+    ap.add_argument("--comfy-output", default="")
+    ap.add_argument("--reference", default="", help="a picture whose way of painting the 'splash' look takes")
+    ap.add_argument("--looks", default="splash,inkwash,fauve")
+    ap.add_argument("--stats-of", default="", help="only read the splats in this folder and write their numbers")
     ap.add_argument("--gaussians", type=int, default=131072)
+    ap.add_argument("--broad", type=int, default=48)
     ap.add_argument("--fine", type=int, default=24)
     ap.add_argument("--seed", type=int, default=41)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    if args.stats_of:
+        st = {os.path.basename(f)[6:-4]: ply_stats(f) for f in sorted(glob.glob(os.path.join(args.stats_of, "splat_*.ply")))}
+        json.dump(st, open(os.path.join(args.out, "splat_stats_first_run.json"), "w"), indent=1)
+        print("STATS DONE", flush=True)
+        return
     client = ComfyClient(args.url, timeout=900.0)
     png = lambda im: (lambda b: (im.save(b, format="PNG"), b.getvalue())[1])(io.BytesIO())
     view = Image.open(args.view).convert("RGB").resize((N, N), Image.LANCZOS)
+    reference = Image.open(args.reference).convert("RGB").resize((N, N), Image.LANCZOS) if args.reference else None
     R, items = {"seconds": {}}, []
 
     def dream(prompt, seed, refs):
@@ -80,7 +122,8 @@ def main():
                 pass
         return ply
 
-    for look, style in LOOKS.items():
+    for look in [k for k in args.looks.split(",") if k in LOOKS]:
+        style = LOOKS[look]
         t0 = time.perf_counter()
         strips = []
         for prop, what in PROPS.items():
@@ -88,51 +131,70 @@ def main():
             cut, box = cut_out(view, mask)
             source = Image.new("RGB", (N, N), (255, 255, 255))
             source.paste(cut, (0, 0), cut)
-            painted = dream("The picture shows %s as a plain 3D model, perhaps with parts missing where other things stood in front of it. Paint it whole, as %s. "
-                            "It is super-stylised: its outline may be redrawn boldly and its shapes exaggerated, as this way of painting wants. It stands alone, "
-                            "roughly where it is and about the same size, on a plain white background with nothing else in the picture." % (what, style),
-                            args.seed, [source])
+            if look == "splash" and reference is not None:
+                painted = dream("The first picture shows %s as a plain 3D model, perhaps with parts missing where other things stood in front of it. Paint it whole in the "
+                                "way the second picture is painted: %s. Take only the way of painting from the second picture, never what it shows: no face and no "
+                                "person. It is super-stylised: its outline may be redrawn boldly, and flung paint and drips may burst out past it. It stands alone, "
+                                "roughly where it is and about the same size, on a plain white background." % (what, style), args.seed, [source, reference])
+            else:                                                 # the first run's words, unchanged, so the same painting comes back
+                painted = dream("The picture shows %s as a plain 3D model, perhaps with parts missing where other things stood in front of it. Paint it whole, as %s. "
+                                "It is super-stylised: its outline may be redrawn boldly and its shapes exaggerated, as this way of painting wants. It stands alone, "
+                                "roughly where it is and about the same size, on a plain white background with nothing else in the picture." % (what, style),
+                                args.seed, [source])
             alpha = alpha_of(client, png(painted)).resize((N, N))
             m = np.asarray(alpha) > 127
-            # delit: the flat repaint gives the broad colour, the painting keeps its fine drawing
             flat = dream(DELIGHT % what, args.seed + 9, [painted])
             m2 = m & (np.asarray(alpha_of(client, png(flat)).resize((N, N))) > 127)
             I = (np.asarray(painted, dtype=np.float64) / 255.0) ** 2.2
             A = (np.asarray(flat, dtype=np.float64) / 255.0) ** 2.2
-            broad = np.where(m2[..., None], masked_soft(A, m2, 10), masked_soft(A, m2, 40))
             li = I @ LUMA
+            # the first delighting: broad colour from the flat repaint, fine brightness from the painting (loses speckles of another hue)
+            broad = np.where(m2[..., None], masked_soft(A, m2, 10), masked_soft(A, m2, 40))
             fine = np.where(m, li / np.maximum(masked_soft(li, m, args.fine), 1e-3), 1.0)
-            delit = np.clip(broad * np.clip(fine, 0.4, 2.0)[..., None], 0.0, 1.0)
-            versions = {0: I, 50: 0.5 * I + 0.5 * delit, 100: delit}
-            # how much of the look's own variation is left: spread of brightness and of colour inside the thing, against the painting
-            spread = lambda lin: (float(np.std((lin @ LUMA)[m])), float(np.std((lin - (lin @ LUMA)[..., None])[m])))
-            s0 = spread(I)
-            rec = {"outline_overlap_with_the_source": round(float((m & (np.asarray(cut.split()[-1]) > 127)).sum()) / max(float((m | (np.asarray(cut.split()[-1]) > 127)).sum()), 1.0), 3)}
+            first = np.clip(broad * np.clip(fine, 0.4, 2.0)[..., None], 0.0, 1.0)
+            # the refined delighting: only a broad brightness gain, read from the flat repaint, on the painting itself
+            gain = np.clip(masked_soft(A @ LUMA, m2, args.broad) / np.maximum(masked_soft(li, m, args.broad), 1e-3), 0.5, 2.0)
+            gain = np.where(m, gain, 1.0)[..., None]
+            refined = np.clip(I * gain, 0.0, 1.0)
+            # the spatter: everything that is not the white ground belongs to the thing
+            far = 255 - np.asarray(painted).min(axis=2).astype(np.int32)
+            spatter = Image.fromarray(np.maximum(np.asarray(alpha), np.where(far > 36, 255, 0)).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8))
+            versions = {"d000": (I, alpha), "o100": (first, alpha), "r050": (0.5 * I + 0.5 * refined, alpha), "r100": (refined, alpha), "sp000": (I, spatter)}
+            hp = lambda lin: lin - np.stack([masked_soft(lin[..., c], m, 6) for c in range(3)], -1)      # what is finer than about 6 px: the speckles
+            sp0 = float(np.std(hp(I)[m]))
+            sh0 = float(np.std(masked_soft(li, m, args.broad)[m]))
+            rec = {}
             row = [source, painted]
             x0, y0, x1, y1 = box
             side, cx, cy = int(max(x1 - x0, y1 - y0) * 1.25), (x0 + x1) // 2, (y0 + y1) // 2
-            for d, lin in versions.items():
+            for tag in ["d000", "o100", "r050", "r100", "sp000"]:
+                lin, al = versions[tag]
                 img = Image.fromarray((np.clip(lin, 0.0, 1.0) ** (1.0 / 2.2) * 255).astype(np.uint8))
-                white = Image.new("RGB", (N, N), (255, 255, 255))
-                white.paste(img, (0, 0), alpha)
-                row.append(white)
+                if tag != "d000":
+                    white = Image.new("RGB", (N, N), (255, 255, 255))
+                    white.paste(img, (0, 0), al)
+                    row.append(white)
+                rec[tag] = {"speckle_kept": round(float(np.std(hp(lin)[m])) / max(sp0, 1e-6), 2),
+                            "broad_shading_left": round(float(np.std(masked_soft(lin @ LUMA, m, args.broad)[m])) / max(sh0, 1e-6), 2),
+                            "colour_moved": round(float(np.abs(lin - I)[m].mean()), 3)}
+                if tag not in PLAN.get(look, []):
+                    continue
                 rgba = img.convert("RGBA")
-                rgba.putalpha(alpha)
-                name = "%s_%s_d%03d" % (prop, look, d)
+                rgba.putalpha(al)
+                name = "%s_%s_%s" % (prop, look, tag)
                 cut_path = os.path.join(args.out, "cut_%s.png" % name)
                 rgba.save(cut_path)
-                pic = view.copy()                                 # the view with this version where the prop stood: what the placing is scored against
-                pic.paste(img.resize((side, side), Image.LANCZOS), (cx - side // 2, cy - side // 2), alpha.resize((side, side), Image.LANCZOS))
+                pic = view.copy()
+                pic.paste(img.resize((side, side), Image.LANCZOS), (cx - side // 2, cy - side // 2), al.resize((side, side), Image.LANCZOS))
                 pic_path = os.path.join(args.out, "picture_%s.png" % name)
                 pic.save(pic_path)
-                sd = spread(lin)
-                rec["d%03d" % d] = {"brightness_variation_kept": round(sd[0] / max(s0[0], 1e-6), 2), "colour_variation_kept": round(sd[1] / max(s0[1], 1e-6), 2)}
                 ply = splat(name, rgba)
                 if ply:
+                    rec[tag]["splat"] = ply_stats(ply)
                     items.append({"name": name, "ply": ply, "cut": cut_path, "box": [int(v) for v in box], "picture": pic_path, "foot_on_floor": True, "rest_on": "floor",
-                                  "look": look, "prop": prop, "delight": d})
+                                  "look": look, "prop": prop, "version": tag})
             R["%s_%s" % (prop, look)] = rec
-            strip = Image.new("RGB", (384 * 5 + 16, 384), (255, 255, 255))
+            strip = Image.new("RGB", (384 * 6 + 20, 384), (255, 255, 255))
             for i, im in enumerate(row):
                 strip.paste(im.resize((384, 384), Image.LANCZOS), (i * 388, 0))
             strips.append(strip)

@@ -41,6 +41,9 @@ then `alpha_notes_surroundings_from_a_dream.md` (the numbered rules), then the R
 
 ## 🎚️ The route that held (view to dream, pictures)
 
+⏸️ **Shelved on 2027-01-02** (maintainer): view to dream is documented and not built; the project is at spike stage. Build from
+`_misc/plan_dreamer_controls.md`. The spike goes on with dream to 3D (test 2).
+
 - **Dream weight** = start from the source picture and run only the last part of the steps. Artist's 25 / 50 / 75 /
   100 % = 5 / 6 / 7 / 8 of 8 steps: near-even steps. From a finished render the low weights are the useful ones.
 - **Full weight is a directed dream with room to move**: from nothing, the view shown blurred, outlines may change, things may be added.

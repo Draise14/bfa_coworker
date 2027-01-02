@@ -1,6 +1,6 @@
 # 🎛️ Dreamer controls: what the artist turns, and what each one changes in the picture
 
-**Status**: 📝 Draft — first written 2027-01-01 from the spike in `_misc/spikes/dreamer/`; revised the same day with the maintainer's answers to the first open questions (see "Decided"). Not approved. Nothing here is built as product.
+**Status**: ⏸️ Paused — shelved by the maintainer on 2027-01-02: the project is at tier 0 (spike stage), so view to dream is not built yet. This page, with `_misc/spikes/dreamer/HANDOFF.md`, is the record to build from later. Drafted 2027-01-01 from the spike and revised with the maintainer's decisions (see "Decided"). Nothing here is built as product.
 
 **Overview.** The Dreamer turns the viewport into a dream (a painted picture of the scene) and a dream into 3D. The
 spike showed that one "strength" slider is not enough: the artist needs to say *how far* the dream may leave the
@@ -111,6 +111,16 @@ hidden parts restored, is only for building the object in 3D.
 
 - None open from the second round. To be found by building: how the two world influences (backdrop, world light) are shown to the artist, and
   whether per-object seeds survive a change of the scene's dream weight.
+
+## 🧷 Left open when shelved
+
+- **A limit on how far an object may outgrow its outline** (maintainer, 2027-01-02): at high weight the gnome sometimes grows well beyond the region
+  he is allowed (up to 1.8 times his mask in the seed test). He should be free to change his outline, within a limit the artist can trust.
+  Today the only limit is the grown region in pixels.
+- The outline of a dreamt object is read back by asking the segmenter for a word; an object it cannot name needs another way.
+- Light passes shift an object's own colours.
+- Per material (not per object) masks, and the delight weight as a dial, were never tested.
+- The panel in the interface mock-up is not wired to anything.
 
 ## 🧪 Dials: what is tested (2027-01-01)
 

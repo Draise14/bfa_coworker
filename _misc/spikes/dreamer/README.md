@@ -2874,3 +2874,10 @@ views, paints albedo in one pass and metallic/roughness in another, bakes both o
 GLB. It runs on FLUX.2 klein base 9B with UltraTex LoRAs and its own VAE, and needs ComfyUI 0.46.0 or newer. It
 would replace the angle-by-angle loop with views painted together, and gives an albedo directly. Licences of the
 9B model and the LoRAs are unread. Source: https://docs.comfy.org/tutorials/3d/ultratex
+
+**UltraTex, checked on 2027-01-02 (nothing downloaded).** Per Comfy's tutorial the shipped graph needs 13.16 GB of
+files (klein base 9B int8 9.44 GB, a distillation LoRA 1.96 GB, two UltraTex LoRAs 478 MB each, its VAE 336 MB, an
+empty-prompt file 25 MB, BiRefNet 444 MB), ComfyUI 0.46.0 or newer and template pack 0.11.115 or newer, and a mesh
+that already has UVs. The maintainer's ComfyUI is 0.37.2 with template pack 0.11.69, so it would need an update or
+a second copy. **The model weights carry the FLUX Non-Commercial License**: usable to learn from, not as a backend
+to ship. The klein 4B this spike uses is a different model; its licence is still unread here.

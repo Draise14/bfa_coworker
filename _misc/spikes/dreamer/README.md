@@ -2650,3 +2650,32 @@ a scene per look, version and light setup, with the blockout as wires.
 
 Files: `comfy/stylised_props_round_trip.py` (`--reference`, `PLAN`, `ply_stats`), `comfy/stylised_runner.py`,
 `comfy/stylised_hands_on_runner.py`.
+
+### Test 2c, third round: claymation, where the dream holds real studio light
+
+![Claymation board](results/dreamer_stylised_props_claymation_board.jpg)
+
+**What and why.** The maintainer asked for the refined delighting on claymation. Unlike the painted looks, a clay
+dream is a photograph of a puppet: it holds real soft light and contact shading, so it shows what each delighting
+removes.
+
+**What came out** (one run, one seed; gnome, chair, table).
+
+| | First delight 100 | Refined 50 | Refined 100 |
+|---|---|---|---|
+| Broad shading left (1 = as dreamt) | 1.31 / 0.94 / 0.21 | 1.10 / 0.92 / 0.87 | 1.22 / 0.99 / 0.78 |
+| Colour moved | 0.07 | 0.02 | 0.04 to 0.05 |
+| Speckle kept | 1.09 to 1.49 | 1.08 to 1.23 | 1.16 to 1.48 |
+
+- The first delighting does remove light where it is plain (the table top, the chair's shaded back) but repaints
+  colour on the way: the chair loses its blue patches and turns orange, the table pales.
+- The refined delighting keeps the clay's colour and marks, and leaves most of the light in: the chair's back stays
+  dark. Under the side lamp the three versions of the gnome are hard to tell apart.
+- All twelve clay splats are solid (faint Gaussians 0 to 1.3 %), against 4 to 15 % for the splash look: the faint
+  share follows the look more than the delighting.
+
+**Reading.** Two halves exist, not yet one tool: the first takes light and colour together, the refined takes
+neither. The next refinement to try is the first delighting's brightness with the dream's own hue and fine detail
+(a gain per pixel at a small radius, not 48 px), so shading goes and colour stays.
+
+Hands-on file: `dreamer_test_2c_claymation.blend` (5 scenes) on the maintainer's D: drive.

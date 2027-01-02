@@ -2881,3 +2881,44 @@ empty-prompt file 25 MB, BiRefNet 444 MB), ComfyUI 0.46.0 or newer and template 
 that already has UVs. The maintainer's ComfyUI is 0.37.2 with template pack 0.11.69, so it would need an update or
 a second copy. **The model weights carry the FLUX Non-Commercial License**: usable to learn from, not as a backend
 to ship. The klein 4B this spike uses is a different model; its licence is still unread here.
+
+### View to dream while the camera moves: timings, a dream pushed along, and a settling effect
+
+Film: `results/dreamer_orbit_redream.mp4` (every picture real, every wait the measured one; the interaction staged).
+Sheet: ![Orbit sheet](results/dreamer_orbit_redream_sheet.jpg) (rows: plain view, quick dream, full dream, last
+dream pushed along, dream grown from it; columns: stops 0, 1, 2, 6, 11, 12).
+
+**What and why.** The maintainer asked how the dream could behave while the viewport camera moves: drawn at low
+resolution, settling after a move, fast enough to orbit, or with a graceful unsettle and settle made of the
+picture's own pixels. The view-to-dream plan is shelved; this is one recorded poke for that record.
+
+**How.** The room (blockout gnome, CC0 chair and table), 13 camera stops 4 degrees apart. Per stop: the plain view
+and where each pixel is in the scene (`render_blockout_views` with `position_to`); a quick dream (512 px, 4 steps);
+a full dream (1024 px, 8 steps); the last stop's dream pushed into this camera with those positions; a dream
+started from the pushed picture at step 3 of 8.
+
+**What came out** (one run, RTX 4090, klein 4B fp8).
+
+| | Time |
+|---|---|
+| Quick dream, 512 px, 4 steps | 0.71 s (about 1.4 a second) |
+| Full dream, 1024 px, 8 steps | 4.49 s |
+| Dream grown from the pushed picture | 3.25 s |
+| Pushing the last dream to a new camera (plain arithmetic on the CPU) | 0.09 s |
+
+- Not real time. A redream cannot follow an orbit frame by frame.
+- Pushing the last dream along is near instant and keeps 94 % of the picture at a 4 degree step (6 % is newly
+  seen). It ghosts at outlines: a dream paints a thing a little larger than its geometry, so its paint is carried
+  onto the wall behind it.
+- Growing each stop out of the last does not steady the picture: it changes 9.3 % a stop against 7.6 % for stops
+  dreamt on their own, and it drifts (ghosts pile up, shelves and books appear by the twelfth stop).
+- The quick and the full dream do not agree with each other (other colours, other furniture), so going from one to
+  the other is a jump, not a sharpening.
+- Swirling the picture's own pixels along a curling flow is a picture effect that needs no dreaming; it covers the
+  wait and the jump.
+
+**Reading.** What fits these numbers: show the pushed dream while the camera moves, unsettle it with the swirl,
+bring in a dream on stopping, settle. Open: a quick dream that is the full dream's first steps (so it sharpens
+instead of jumping), pushing only what lies inside each thing's own outline, and never chaining more than one push.
+
+Files: `comfy/orbit_redream_round_trip.py`, `comfy/orbit_redream_runner.py`, `comfy/make_orbit_video.py`.

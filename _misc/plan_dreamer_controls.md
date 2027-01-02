@@ -121,6 +121,7 @@ hidden parts restored, is only for building the object in 3D.
 - Light passes shift an object's own colours.
 - Per material (not per object) masks, and the delight weight as a dial, were never tested.
 - The panel in the interface mock-up is not wired to anything.
+- **While the camera moves** (poked once on 2027-01-02, after shelving): a redream is not real time (0.7 s quick, 4.5 s full). What fits: the last dream pushed to the new camera while moving, an unsettle and settle effect made of the picture's own pixels, a dream on stopping. Open: the quick dream must be the full dream's first steps; pushes must not be chained. See the spike README, "View to dream while the camera moves".
 
 ## 🧪 Dials: what is tested (2027-01-01)
 

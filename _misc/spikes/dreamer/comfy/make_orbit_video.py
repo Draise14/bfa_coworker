@@ -101,34 +101,73 @@ def card(lines):
     return np.asarray(im)
 
 
+FORM_AT = [0.9, 1.4, 1.9, 2.4, 2.9, 3.7, 4.0]                      # measured: when the guess after each step could be on screen
+CAMS = json.load(open(os.path.join(SRC, "cams.json")))
+CAM0, TGT, STEP_DEG = np.array([3.899, -6.593, 3.0]), np.array([0.0, 0.0, 1.55]), 4.0
+FL = float(CAMS["o00"]["lens"]) / 36.0
+
+
+def cloud(kk):
+    """Every pixel of stop kk's finished dream as a point in the scene, with its colour."""
+    Pm = np.load(os.path.join(SRC, "pos_o%02d.npy" % kk)).astype(np.float32)
+    col = np.asarray(Image.open(os.path.join(SRC, "full_o%02d.jpg" % kk)).convert("RGB").resize((Pm.shape[1], Pm.shape[0]), Image.LANCZOS), dtype=np.float32)
+    ok = Pm[..., 3] > 0.5
+    return Pm[..., :3][ok], col[ok]
+
+
+def through(points, colours, stop, before):
+    """The points seen from anywhere on the orbit (``stop`` may lie between two stops).  Where no point lands, the frame before shows through, fading."""
+    a = np.arctan2(CAM0[1], CAM0[0]) + np.radians((stop - (R["stops"] - 1) / 2.0) * STEP_DEG)
+    loc = np.array([np.hypot(CAM0[0], CAM0[1]) * np.cos(a), np.hypot(CAM0[0], CAM0[1]) * np.sin(a), CAM0[2]])
+    f = (TGT - loc) / np.linalg.norm(TGT - loc)
+    r = np.cross(f, [0.0, 0.0, 1.0])
+    r /= np.linalg.norm(r)
+    u = np.cross(r, f)
+    d = points - loc
+    z = d @ f
+    cx = (0.5 + FL * (d @ r) / np.maximum(z, 1e-6)) * P
+    cy = (0.5 - FL * (d @ u) / np.maximum(z, 1e-6)) * P
+    order = np.argsort(-z)                                        # far points first: near ones are written over them
+    out = before * 0.90 + np.float32(WALL) * 0.10
+    for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        c, rw = (cx + dx).astype(int), (cy + dy).astype(int)
+        ok = (z > 0.05) & (c >= 0) & (c < P) & (rw >= 0) & (rw < P)
+        o = order[ok[order]]
+        out[rw[o], c[o]] = colours[o]
+    return out
+
+
 def scenes():
-    # 1
     yield "title", [card([("Dreamer: view to dream while the camera moves", 40, TEXT, True), ("a spike recording, 2 January 2027", 22, DIM, False), ("", 14, DIM, False),
                           ("Every picture is a real dream and every wait is the measured one.", 24, TEXT, False),
                           ("The interaction is staged: nothing here ran live in a viewport.", 24, ORANGE, False)])] * int(3.2 * FPS)
-    # 2: orbit a little, stop, wait for the quick dream and the full dream in real time
-    fr, hold, last = [], int(0.4 * FPS), 4
-    for kk in range(1, last + 1):
-        for i in range(hold):
-            t = (kk * hold + i) / FPS
-            fr.append(frame("Orbit, then stop", "as it could feel today", VIEW[kk], pushed(kk, t), labels=("viewport: the plain scene", "while moving: the last dream, pushed along (%.2f s)" % T_CARRY),
-                            foot="Where the new camera sees something the last dream did not, the plain view's own pixels swirl."))
-    n = int((T_FULL + 2.2) * FPS)
-    for i in range(n):
-        t = i / FPS
-        base = pushed(last, hold * last / FPS + t)
-        if t < T_LOW:
-            right, lb = base, "stopped: waiting for the quick dream"
-        elif t < T_FULL:
-            right, lb = mix(base, LOW[last], ease((t - T_LOW) / 0.25)), "quick dream: 512 px, 4 steps, after %.1f s" % T_LOW
-            right = swirl(right, 0.10 * (1 - ease((t - T_LOW) / 0.6)))
-        else:
-            u = (t - T_FULL) / 0.7
-            right, lb = swirl(mix(LOW[last], FULL[last], ease(u)), 0.22 * np.sin(np.pi * min(u, 1.0))), "full dream: 1024 px, 8 steps, after %.1f s" % T_FULL
-        fr.append(frame("Orbit, then stop", "as it could feel today", VIEW[last], right, labels=("viewport: the plain scene", lb), clock=min(t, T_FULL), bar=t / T_FULL,
-                        foot="The clock runs in real time."))
-    yield "stop", fr
-    # 3: redreaming at every stop, two ways
+    # the dream as a volume of pixels: push through it, stop, and watch the new dream form step by step
+    fr = []
+    for a, b in ((4, 8), (8, 4)):
+        pts, cols = cloud(a)
+        form = [pic("form_o%02d_s%d.jpg" % (b, jn)) for jn in range(1, 8)] + [FULL[b]]
+        at = FORM_AT + [T_FULL]
+        cur = FULL[a].copy()
+        n = int(2.8 * FPS)
+        for i in range(n):
+            stop = a + (b - a) * ease(i / (n - 1))
+            cur = through(pts, cols, stop, cur)
+            fr.append(frame("Move: the dream is a volume of pixels", "each pixel sits where the scene says it is", VIEW[int(round(stop))], cur,
+                            labels=("viewport: the plain scene", "the last dream's pixels, pushed by the scene's own geometry"),
+                            foot="Gaps open where the new camera sees what the old one did not; the frame before trails behind in them."))
+        n = int((T_FULL + 1.6) * FPS)
+        held = cur.copy()
+        for i in range(n):
+            t = i / FPS
+            right, lb = held, "stopped: the dream starts"
+            for jn, ta in enumerate(at):
+                if t >= ta:
+                    prev = held if jn == 0 else form[jn - 1]
+                    right = mix(prev, form[jn], ease((t - ta) / 0.18))
+                    lb = "the dream's own guess after step %d of 7" % (jn + 1) if jn < 7 else "the finished dream, after %.1f s" % T_FULL
+            fr.append(frame("Stop: the new dream forms", "the clock runs in real time", VIEW[b], right, labels=("viewport: the plain scene", lb), clock=min(t, T_FULL), bar=t / T_FULL,
+                            foot="These are the very pictures the dream passes through: the first is on screen after %.1f s." % FORM_AT[0]))
+    yield "volume", fr
     fr, order = [], list(range(R["stops"])) + list(range(R["stops"] - 2, 0, -1))
     ch = R["change_between_stops"]
     for rep in range(2):
@@ -138,24 +177,13 @@ def scenes():
                        foot="Growing one stop out of the last was meant to steady the picture. It drifts instead: ghosts at the outlines pile up.")
             fr += [f1] * 6
     yield "every_stop", fr
-    # 4: unsettle and settle as an effect
-    fr = []
-    for a, b in ((4, 5), (5, 6), (6, 7)):
-        n = int(2.6 * FPS)
-        for i in range(n):
-            u = i / (n - 1)
-            amt = 0.75 * np.sin(np.pi * ease(u)) ** 1.2
-            img = swirl(mix(FULL[a], FULL[b], ease((u - 0.35) / 0.3)), amt)
-            fr.append(frame("Unsettle and settle", "an effect to cover the wait", single=img, labels=("the dream's own pixels swirl as the camera moves, and come to rest as the new dream",),
-                            foot="A picture effect only, cheap enough to run every frame: it needs no dreaming."))
-    yield "swirl", fr
-    # 5
     yield "end", [card([("What was measured (RTX 4090, klein 4B)", 34, TEXT, True), ("", 10, DIM, False),
-                        ("quick dream, 512 px, 4 steps:  %.1f s   (about %.1f a second)" % (T_LOW, 1 / T_LOW), 26, TEXT, False),
                         ("full dream, 1024 px, 8 steps:  %.1f s" % T_FULL, 26, TEXT, False),
+                        ("its first guess on screen:  %.1f s, then one about every half second" % FORM_AT[0], 26, TEXT, False),
                         ("last dream pushed to a new camera:  %.2f s, no dreaming" % T_CARRY, 26, TEXT, False), ("", 10, DIM, False),
-                        ("Not real time. Interactive with a pushed picture while moving,", 24, ORANGE, False), ("a quick dream on stopping and a full dream to settle.", 24, ORANGE, False),
-                        ("The quick and the full dream do not yet agree with each other.", 24, ORANGE, False)])] * int(6.0 * FPS)
+                        ("Not real time. While moving: the last dream as a volume of pixels.", 24, ORANGE, False),
+                        ("On stopping: the new dream forms through its own steps.", 24, ORANGE, False),
+                        ("A separate quick dream (512 px, %.1f s) does not agree with the full one." % T_LOW, 24, ORANGE, False)])] * int(6.0 * FPS)
 
 
 def main():

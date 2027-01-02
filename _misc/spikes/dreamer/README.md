@@ -2921,4 +2921,21 @@ started from the pushed picture at step 3 of 8.
 bring in a dream on stopping, settle. Open: a quick dream that is the full dream's first steps (so it sharpens
 instead of jumping), pushing only what lies inside each thing's own outline, and never chaining more than one push.
 
-Files: `comfy/orbit_redream_round_trip.py`, `comfy/orbit_redream_runner.py`, `comfy/make_orbit_video.py`.
+**Second cut, after the maintainer's notes** (the swirl felt generic; he asked for pixels that stick to the scene like
+a volume as the camera pushes through, and whether the forming picture can be previewed).
+
+![The dream forming](results/dreamer_orbit_forming_steps.jpg)
+
+- **The dream as a volume of pixels.** Every pixel of the last dream is placed at its own point in the scene and
+  the points are drawn from wherever the camera is, between stops too (16 degrees in one push). Gaps open where the
+  new camera sees what the old one did not, and the frame before trails in them. No dreaming: it can run every
+  frame. This replaces the swirl in the film.
+- **The dream forming.** The full dream was run again and stopped after each step, keeping its own guess of the
+  finished picture (same seed: the very pictures it passes through). The first guess can be on screen 0.9 s after
+  stopping, then one about every half second, the finished dream at 4.5 s. Unlike the separate quick dream, each
+  guess agrees with the finished picture and sharpens into it: this answers rule 70.
+- ComfyUI can send such previews while a job runs; here they were made by re-running, which gives them in full
+  quality but costs extra and is not how a live tool would get them.
+
+Files: `comfy/orbit_redream_round_trip.py` (`stop_after`), `comfy/orbit_redream_runner.py`,
+`comfy/forming_steps_runner.py`, `comfy/make_orbit_video.py`.

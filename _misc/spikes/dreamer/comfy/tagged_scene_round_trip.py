@@ -46,6 +46,7 @@ def main():
     ap.add_argument("--seed", type=int, default=31)
     ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
     ap.add_argument("--depths", default="", help="JSON: how far each tag stands from the camera; a tag may grow over what stands behind it, never over what stands in front")
+    ap.add_argument("--no-gnome-track", action="store_true")
     ap.add_argument("--tag-weight", action="store_true", help="the tag-weight round: scene dream weight fixed, the tags' own weight laddered")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -114,15 +115,27 @@ def main():
              100: "It stays where it stands, but it is redrawn freely with character, as this look wants: its outline and proportions may change."}
 
     def tag_pass(cur, tag, words, look, scene_w, tag_w, seed):
+        """One tag dreamt inside its region.  The tag dream weight, evened out (the first ladder looked the same from 25 to 75 %):
+        25 starts from the picture as it is; from 50 the part starts from nothing with the picture as guide; 75 and 100 see the guide blurred."""
         pm = region(tag, T_GROW[tag_w], 2)
+        guide = cur if tag_w < 75 else cur.filter(ImageFilter.GaussianBlur(3 if tag_w == 75 else 8))
         return run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. Soft even light. %s Nothing else is added." % (words, look["style"], T_SAY[tag_w]),
-                   seed, [cur], start=cur, start_step=0 if tag_w == 100 else HOLD[scene_w], mask=pm)
+                   seed, [guide], start=cur, start_step=HOLD[scene_w] if tag_w == 25 else 0, mask=pm)
+
+    LIGHTS = {"even": "soft daylight from the open side of the room: one light on everything, with the gentle shadows each thing casts on the floor and on the things beside it",
+              "dream": "night: a fire burns in the fireplace and throws warm orange light and long soft shadows across the whole room and everything in it; the "
+                       "corners fall into cool blue dusk"}
+
+    def light_pass(cur, look, which):
+        """The dream-light pass: the parts were painted one by one, each in its own light.  One edit of the whole picture puts one light on
+        everything, each thing in its place.  (An edit from the picture as guide, not a start from it: that is how the lit dream kept its drawing.)"""
+        got = run("Repaint this picture with new lighting and change nothing else. The light is %s. Everything is lit by that one light, as one painting, as %s. "
+                  "Keep every shape, outline, colour patch and detail exactly where it is and exactly the same size; nothing is added and nothing is taken away."
+                  % (LIGHTS[which], look["style"]), args.seed + 50, [cur])
+        return got if got is not None else cur
 
     def unify(cur, look):
-        """One light dream over everything: the parts were painted one by one and do not sit in one light."""
-        got = run("Repaint this picture so that it is one painting, in one soft even light, as %s. Every thing stays exactly where it is and exactly the same "
-                  "size; nothing is added and nothing is taken away." % look["style"], args.seed + 50, [cur], start=cur, start_step=HOLD[25])
-        return got if got is not None else cur
+        return light_pass(cur, look, "even")
 
     if args.tag_weight:
         SCENE_W = 75
@@ -144,11 +157,13 @@ def main():
                 cur.save(os.path.join(args.out, "tw_scene_raw_%s_%03d.jpg" % (key, tw)), quality=90)
                 uni = unify(cur, look)
                 uni.save(os.path.join(args.out, "tw_scene_%s_%03d.jpg" % (key, tw)), quality=90)
+                lit = light_pass(cur, look, "dream")
+                lit.save(os.path.join(args.out, "tw_scene_lit_%s_%03d.jpg" % (key, tw)), quality=90)
                 d, du = np.abs(A(cur) - A(src)).mean(axis=2), np.abs(A(uni) - A(cur)).mean(axis=2)
                 R["tw_scene_%s_%03d" % (key, tw)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3),
                                                        "the_unifying_dream_changed": round(float(du.mean()), 3)}
             # per object: only the gnome's tag weight goes up; every other tag stays at 25
-            if before_gnome is not None and "gnome" in masks:
+            if before_gnome is not None and "gnome" in masks and not args.no_gnome_track:
                 gm = np.asarray(masks["gnome"]) > 127
                 for tw in (25, 50, 75, 100):
                     got = tag_pass(before_gnome, "gnome", TAGS[-1][1], look, SCENE_W, tw, args.seed + 7)

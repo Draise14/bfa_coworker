@@ -1,0 +1,41 @@
+{
+ "seconds": {
+  "chair_clay": 28.9,
+  "chair_splash": 29.4,
+  "table_clay": 26.3,
+  "table_splash": 29.2
+ },
+ "weight": 75,
+ "chair_clay": {
+  "side_colour_distance_from_front": [
+   0.0,
+   0.027,
+   0.009,
+   0.011
+  ]
+ },
+ "chair_splash": {
+  "side_colour_distance_from_front": [
+   0.0,
+   0.037,
+   0.01,
+   0.014
+  ]
+ },
+ "table_clay": {
+  "side_colour_distance_from_front": [
+   0.0,
+   0.02,
+   0.015,
+   0.017
+  ]
+ },
+ "table_splash": {
+  "side_colour_distance_from_front": [
+   0.0,
+   0.021,
+   0.017,
+   0.017
+  ]
+ }
+}

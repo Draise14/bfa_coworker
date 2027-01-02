@@ -2715,3 +2715,38 @@ weight at or under 75 %, or the outline and the placing go.
 Hands-on file: `dreamer_test_2a_2b_existing_props.blend` (18 scenes) on the maintainer's D: drive.
 Files: `comfy/existing_object_round_trip.py`, `comfy/existing_object_runner.py`, `prop_views` and `projections` in
 the viewport script's manifest; numbers in `results/dreamer_existing_props_results.json`.
+
+### Test 2a from all sides: four dreams thrown onto the mesh, blended by facing, and baked
+
+![Four sides and the bake](results/dreamer_four_sides_bake_board.jpg)
+
+**What and why.** One dream is one side's texture: thrown from the front only, the far side of a prop gets the front
+picture pushed through it. The maintainer asked for the far side and a bake.
+
+**How.** Each prop is rendered alone from four sides a quarter turn apart. The front is dreamt at weight 75 %, held
+in the outline. Each other side is dreamt the same way with the front dream as a second picture, asked to be the
+same remade object seen from that side. On the mesh every picture is thrown from its own camera (one UV Project
+modifier and UV layer a side); a surface takes the side that faces it most squarely (facing to the fourth power,
+in the material). That material is then baked (Cycles, diffuse colour) into one 1024 texture on the prop's own UV
+map, and a clean copy of the prop carries only that texture.
+
+**What came out** (one run, one seed; chair and table, claymation and splash; about 29 s of dreams a prop and look).
+
+- The prop is covered all round, and the look reads as one object: the sides' mean colour sits 0.01 to 0.04 from the
+  front's.
+- The bake worked on all six meshes and looks the same as the thrown material. The result is an ordinary textured
+  mesh: no dream cameras, no modifiers.
+- The other sides are not truly that side: with the front dream as a guide, the back's dream painted a front-like
+  seat inside the back's outline. On the mesh it reads as patchwork, but patterns do not carry round, and where two
+  sides disagree the blend shows a soft double image.
+- Facing alone does not know what is hidden: a surface behind another one (the far arm, under the seat) still takes
+  the picture of the side it faces.
+- The round table is the easy case and is clean all round.
+
+**Reading.** Several sides and a bake turn 2a into a finished, ordinary asset. Still to do for patterns that carry
+round: dream each next side over a render of what is already on the mesh, and leave hidden surfaces out of a throw.
+
+Hands-on file: `dreamer_test_2a_four_sides_baked.blend` (7 scenes) on the maintainer's D: drive; the baked textures
+are beside the run's work folder (`baked_<prop>_<look>_<n>.png`).
+Files: `comfy/multi_side_texture_round_trip.py`, `comfy/multi_side_texture_runner.py`; `projections` with `sides`
+and `bake_to` in the viewport script's manifest.

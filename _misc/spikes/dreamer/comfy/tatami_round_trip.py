@@ -56,6 +56,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--unet", default="Qwen-Image-Edit-2509_fp8_e4m3fn.safetensors")
     ap.add_argument("--size", type=int, default=1024)
+    ap.add_argument("--maps", default="", help="only these maps, comma separated")
+    ap.add_argument("--tag", default="", help="a word added to the output names, to keep several inputs apart")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     client = ComfyClient(args.url, timeout=1800.0)
@@ -64,24 +66,24 @@ def main():
     src.save(b, format="PNG")
     R = {"unet": args.unet, "seconds": {}, "maps": {}}
     tiles = [src]
-    for name in MAPS:
+    for name in (args.maps.split(",") if args.maps else MAPS):
         t = time.perf_counter()
         try:
             data, _t = timed_job(client, job(args.unet, name), {"dreamer_tatami_in.png": b.getvalue()})
             im = Image.open(io.BytesIO(data))
             im = im.convert("RGB") if name in ("basecolor", "normal") else im.convert("L")
-            im.save(os.path.join(args.out, "tatami_%s.png" % name))
+            im.save(os.path.join(args.out, "tatami_%s%s.png" % (name, args.tag)))
             a = np.asarray(im, dtype=np.float64) / 255.0
             R["maps"][name] = {"mean": round(float(a.mean()), 3), "spread": round(float(a.std()), 3)}
             tiles.append(im.convert("RGB"))
         except Exception as e:
             R["maps"][name] = {"failed": repr(e)[:400]}
         R["seconds"][name] = round(time.perf_counter() - t, 1)
-        json.dump(R, open(os.path.join(args.out, "tatami_results.json"), "w"), indent=1)
+        json.dump(R, open(os.path.join(args.out, "tatami_results%s.json" % args.tag), "w"), indent=1)
     sheet = Image.new("RGB", (516 * len(tiles) - 4, 512), (0, 0, 0))
     for i, im in enumerate(tiles):
         sheet.paste(im.resize((512, 512), Image.LANCZOS), (i * 516, 0))
-    sheet.save(os.path.join(args.out, "tatami_maps.jpg"), quality=90)
+    sheet.save(os.path.join(args.out, "tatami_maps%s.jpg" % args.tag), quality=90)
     print(json.dumps(R), flush=True)
     print("TATAMI DONE", flush=True)
 

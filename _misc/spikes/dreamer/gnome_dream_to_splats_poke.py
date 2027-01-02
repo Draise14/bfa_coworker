@@ -883,6 +883,63 @@ def pose(what, scene):
     bpy.context.view_layer.update()
 
 
+IFACE = [("Scene", [("direction", "Dream direction"), ("dream_weight", "Dream weight"), ("seed", "Seed"), ("scene_light", "Scene-light influence"),
+                    ("delight_weight", "Delight weight")]),
+         ("Tag: fireplace, walls, rug…", [("tag_direction", "Tag direction"), ("tag_bias", "Tag bias"), ("reference", "Reference"), ("reference_weight", "Reference weight")]),
+         ("Object: Gnome", [("use_scene_weight", "Use scene dream weight"), ("object_weight", "Own dream weight"), ("object_seed", "Own seed")]),
+         ("World", [("world_direction", "World direction"), ("world_backdrop", "Backdrop influence"), ("world_light", "World-light influence")])]
+
+
+class DREAMER_PT_mock(bpy.types.Panel):
+    """A mock-up for the spike: the controls as drafted, showing the settings of the dream in the viewport.  Nothing here is wired to a dream."""
+    bl_label = "Dreamer (mock-up)"
+    bl_idname = "DREAMER_PT_mock"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Dreamer"
+
+    def draw(self, context):
+        sc = context.scene
+        for title, rows in IFACE:
+            box = self.layout.box()
+            box.label(text=title)
+            for key, label in rows:
+                row = box.row()
+                row.alert = sc.dreamer_active == key               # the control this picture is about
+                row.prop(sc, "dreamer_" + key, text=label)
+
+
+def interface_setup(cam):
+    pct = lambda d=0.0: bpy.props.FloatProperty(min=0.0, max=100.0, default=d, subtype='PERCENTAGE', precision=0)
+    T = bpy.types.Scene
+    T.dreamer_active = bpy.props.StringProperty()
+    T.dreamer_direction = bpy.props.StringProperty(default="a cozy hobbit-hole room, watercolour")
+    T.dreamer_dream_weight, T.dreamer_scene_light, T.dreamer_delight_weight = pct(75.0), pct(), pct()
+    T.dreamer_seed, T.dreamer_object_seed = bpy.props.IntProperty(default=31), bpy.props.IntProperty(default=38)
+    T.dreamer_tag_direction = bpy.props.StringProperty(default="a stone fireplace with a mantel")
+    T.dreamer_tag_bias, T.dreamer_reference_weight = pct(100.0), pct()
+    T.dreamer_reference = bpy.props.StringProperty(default="(none)")
+    T.dreamer_use_scene_weight = bpy.props.BoolProperty(default=True)
+    T.dreamer_object_weight = pct(75.0)
+    T.dreamer_world_direction = bpy.props.StringProperty(default="a starry night over hills")
+    T.dreamer_world_backdrop, T.dreamer_world_light = pct(), pct()
+    bpy.utils.register_class(DREAMER_PT_mock)
+    sp = S["space"]
+    sp.show_region_ui = True
+    sp.shading.type = 'SOLID'
+    sp.overlay.show_overlays = True
+    for rg in S["area"].regions:
+        if rg.type == 'UI':
+            try:
+                rg.active_panel_category = "Dreamer"
+            except Exception as ex:
+                R["notes"].append("sidebar tab could not be chosen: " + str(ex)[:100])
+    bg = cam.data.background_images.new()
+    bg.alpha, bg.display_depth = 1.0, 'FRONT'
+    cam.data.show_background_images = True
+    S["iface_bg"] = bg
+
+
 def screenshot(name):
     win = S["win"]
     with bpy.context.temp_override(window=win, screen=win.screen, area=S["area"], region=S["region"]):
@@ -1281,6 +1338,11 @@ def tick():
                     R.setdefault("blockout_views_rendered", {})[vw["name"]] = os.path.exists(vw["to"])
                     bpy.data.objects.remove(vc)
                 scene.camera = cam
+            if S["man"].get("interface"):                          # the dreams shown in the viewport, with a panel of the controls beside them
+                interface_setup(cam)
+                S["iface"] = list(S["man"]["interface"])
+                S["phase"] = "iface_set"
+                return 1.5
             if not S["man"].get("dream"):                          # only the blockout was asked for
                 R["finished"] = True
                 save()
@@ -1545,6 +1607,33 @@ def tick():
             if S.get("wait"):
                 return S["wait"]
             return 4.0 if lights else 1.5
+        if ph == "iface_set":
+            if not S["iface"]:
+                R["finished"] = True
+                save()
+                S["phase"] = "quit"
+                return 0.3
+            sh = S["iface"][0]
+            sc = win.scene
+            for k, v in sh.get("params", {}).items():
+                setattr(sc, "dreamer_" + k, v)
+            sc.dreamer_active = sh.get("active", "")
+            bg = S["iface_bg"]
+            if sh.get("picture"):
+                bg.image = bpy.data.images.load(sh["picture"], check_existing=True)
+                cam.data.show_background_images = True
+            else:
+                cam.data.show_background_images = False        # dream weight 0: the viewport itself
+            through(cam)
+            for ar in win.screen.areas:
+                ar.tag_redraw()
+            S["phase"] = "iface_take"
+            return 0.7
+        if ph == "iface_take":
+            sh = S["iface"].pop(0)
+            screenshot(sh["name"])
+            S["phase"] = "iface_set"
+            return 0.1
         if ph == "capture_set":
             if not S["capture"]:
                 S["space"].overlay.show_overlays = True

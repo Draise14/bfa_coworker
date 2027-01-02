@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from comfy_client import ComfyClient                              # noqa: E402
 from reference_transfer_round_trip import LOOKS                  # noqa: E402
 from round_trip_real import timed_job                             # noqa: E402
+from segment_and_splat_round_trip import detect, fill_holes   # noqa: E402
 from style_weight_round_trip import N, job                       # noqa: E402
 
 HOLD = {25: 3, 50: 2, 75: 1, 100: 0}
@@ -47,6 +48,7 @@ def main():
     ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
     ap.add_argument("--depths", default="", help="JSON: how far each tag stands from the camera; a tag may grow over what stands behind it, never over what stands in front")
     ap.add_argument("--no-gnome-track", action="store_true")
+    ap.add_argument("--gnome-fix", action="store_true", help="the gnome's dream weight and seeds again, put back by depth: over what stands behind him, under what stands in front")
     ap.add_argument("--others", action="store_true", help="seed per object, reference weight, and the world tag (backdrop, world light)")
     ap.add_argument("--refs", default="", help="folder with world_<look>.jpg and sheet_<look>.jpg")
     ap.add_argument("--dials", action="store_true", help="three dials as ladders: dream weight up to the full dream, tag bias, scene-light influence")
@@ -211,7 +213,7 @@ def main():
         print("DIALS DONE", flush=True)
         return
 
-    if args.others:
+    if args.others or args.gnome_fix:
         STEP = {25: 3, 50: 2, 75: 1, 100: 0}
         SET = [t for t in ("walls", "floor", "rug", "fireplace", "window") if t in masks]
         set_mask = np.zeros((N, N), dtype=np.float32)
@@ -240,6 +242,62 @@ def main():
             got = run("In this picture of a 3D scene, paint the marked part as %s, painted as %s. Soft even light. It stays exactly where the grey model has it and "
                       "exactly that size. Nothing else is added." % (TAGS[-1][1], look["style"]), seed, [src], start=cur, start_step=0, mask=region("gnome", 9, 2))
             return got if got is not None else cur
+
+        def put_back_by_depth(before, g, grow):
+            """The dreamt gnome put back by depth.  Dreaming him in a grown region repaints whatever else lies in it (the chair behind him), and
+            pasting the whole region back let the chair come out in front of him, or changed.  So: his outline is read from the dream; only that
+            outline (and where he stood) is taken from the dream, laid over what stands behind him; what stands in front of him was never
+            dreamt and stays on top."""
+            rec = {}
+            try:
+                client.upload_image("dreamer_seg_in.png", png(g))
+                got = [mm for _w, mm in detect(client, ["gnome"], 0.5)]
+            except Exception:
+                got = []
+            old = np.asarray(masks["gnome"]) > 127
+            allowed = np.asarray(region("gnome", grow, 0)) > 127
+            if got:
+                new = fill_holes(max(got, key=lambda mm: int(mm.sum())))
+                new = np.asarray(Image.fromarray((new * 255).astype(np.uint8)).resize((N, N))) > 127
+                rec["new_outline_overlap_with_his_mask"] = round(float((new & old).sum()) / max(float((new | old).sum()), 1.0), 3)
+                rec["new_outline_size_over_his_mask"] = round(float(new.sum()) / max(float(old.sum()), 1.0), 2)
+                take = (new & allowed) | old
+            else:
+                rec["outline_not_found"] = True
+                take = allowed
+            d = np.abs(A(g) - A(before)).mean(axis=2)
+            rec["dreamt_region_px"] = int(allowed.sum())
+            rec["left_as_it_was_behind_him_px"] = int((allowed & ~take).sum())
+            rec["change_the_dream_made_there_and_was_not_taken"] = round(float(d[allowed & ~take].mean()) if (allowed & ~take).any() else 0.0, 3)
+            show = Image.fromarray((take * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1.5))
+            out = before.copy()
+            out.paste(g, (0, 0), show)
+            return out, rec
+
+        if args.gnome_fix:
+            for key, look in looks.items():
+                S0, G0 = args.seed, args.seed + 7
+                before = build(look, S0, G0, upto_gnome=True)
+                before.save(os.path.join(args.out, "objw_%s_000.jpg" % key), quality=92)
+                for w in (25, 50, 75, 100):
+                    g = tag_pass(before, "gnome", TAGS[-1][1], look, 75, w, G0)
+                    if g is None:
+                        continue
+                    g.save(os.path.join(args.out, "objw_raw_%s_%03d.jpg" % (key, w)), quality=92)
+                    out, rec = put_back_by_depth(before, g, T_GROW[w])
+                    out.save(os.path.join(args.out, "objw_%s_%03d.jpg" % (key, w)), quality=92)
+                    R["objw_%s_%03d" % (key, w)] = rec
+                for n_s in (1, 2, 3, 4):
+                    g = tag_pass(before, "gnome", TAGS[-1][1], look, 75, 100, G0 + 100 * n_s)
+                    if g is None:
+                        continue
+                    out, rec = put_back_by_depth(before, g, T_GROW[100])
+                    out.save(os.path.join(args.out, "seedfix_%s_%d.jpg" % (key, n_s)), quality=92)
+                    R["seedfix_%s_%d" % (key, n_s)] = rec
+                json.dump(R, open(os.path.join(args.out, "gnome_fix_results.json"), "w"), indent=1)
+            print(json.dumps(R), flush=True)
+            print("GNOME FIX DONE", flush=True)
+            return
 
         for key, look in looks.items():
             t0 = time.perf_counter()

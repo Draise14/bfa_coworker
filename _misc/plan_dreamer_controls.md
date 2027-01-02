@@ -29,7 +29,7 @@ from the camera, so a part may grow over what stands behind it and never over wh
 | **Dream weight** | how far the whole picture leaves the viewport | 0 %: the viewport. 25 %: the viewport, tinted. 50 %: surfaces painted, props held. 75 %: a full painting on the viewport's layout. 100 %: a directed dream with room to move (outlines change, fitting things are added) | ✅ "dream weight from a half-finished scene" board. Finished props hold at low weight; grey boxes need less weight and are guessed |
 | **Dream direction** | what the scene is painted as: subject and look, in words | text | ✅ three looks (claymation, watercolour, gouache/oil) hold the layout |
 | **Variation** | another dream of the same settings | seed | 📝 not tested as a control |
-| **Dream light** | the light of the finished dream, as one light on everything in its place | words ("night, firelight"); later: the scene's own lamps in words | ✅ as an edit of the unlit dream (drawing kept 0.97 to 0.99). 🚧 as a pass after tag dreams: in test |
+| **Dream light** | the light of the finished dream, as one light on everything in its place | words ("night, firelight"); later: the scene's own lamps in words | ✅ as an edit of the unlit dream (drawing kept 0.97 to 0.99), and as a light pass after tag dreams ("tag dream weight and light" board). ⚠️ repaints untagged background; strong light shifts colours |
 | **Delight weight** | how much of the dream's own light is taken out before it becomes 3D | 0 %: the dream as painted (light baked in). 100 %: unlit, ready for lamps | 🚧 the two ends work (baked, and unlit then relit); the dial between them is not built. ⚠️ at 100 % it also removes painterly looks |
 
 Rule: below 100 % dream weight nothing is invented. Invention is what 100 % is for.
@@ -38,7 +38,7 @@ Rule: below 100 % dream weight nothing is invented. Invention is what 100 % is f
 
 | Control | What it changes in the picture | Range | Spike evidence |
 |---|---|---|---|
-| **Tag dream weight** | how far that tagged part may be stylised and outgrow its outline, on top of the scene's dream weight | 25 %: keeps its outline. 50 %: outline softens. 75 %: stylised, leans and bulges. 100 %: redrawn with character | 🚧 "a tag's own weight" board: layout holds at every step; first ladder looked alike from 25 to 75 %, an evened one is in test |
+| **Tag dream weight** | how far that tagged part may be stylised and outgrow its outline, on top of the scene's dream weight | 25 %: keeps its outline. 50 %: outline softens. 75 %: stylised, leans and bulges. 100 %: redrawn with character | ✅ "tag dream weight and light" board: four distinct steps once evened out; layout holds at every step |
 | **Tag direction** | what that part is: "the only fireplace", "plastered wall, nothing against it" | text per tag | ✅ inside the tag's mask it binds the word to the place (no second fireplace). ❌ the same words in the scene's one prompt do not |
 
 Cost today: one dream per tag (about 4 s each), then one light pass, so that the parts sit in one light.

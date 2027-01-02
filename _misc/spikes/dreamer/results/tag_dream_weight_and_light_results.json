@@ -1,0 +1,76 @@
+{
+ "errors": [],
+ "tags_with_a_mask": {
+  "walls": 0.233,
+  "floor": 0.109,
+  "rug": 0.02,
+  "fireplace": 0.076,
+  "window": 0.006,
+  "chair": 0.02,
+  "table": 0.01,
+  "gnome": 0.037
+ },
+ "tw_scene_claymation_025": {
+  "changed_inside_the_tags": 0.231,
+  "changed_outside_every_tag": 0.027,
+  "the_unifying_dream_changed": 0.098
+ },
+ "tw_scene_claymation_050": {
+  "changed_inside_the_tags": 0.305,
+  "changed_outside_every_tag": 0.031,
+  "the_unifying_dream_changed": 0.112
+ },
+ "tw_scene_claymation_075": {
+  "changed_inside_the_tags": 0.301,
+  "changed_outside_every_tag": 0.032,
+  "the_unifying_dream_changed": 0.111
+ },
+ "tw_scene_claymation_100": {
+  "changed_inside_the_tags": 0.296,
+  "changed_outside_every_tag": 0.041,
+  "the_unifying_dream_changed": 0.104
+ },
+ "seconds_claymation": 283.7,
+ "tw_scene_watercolor_025": {
+  "changed_inside_the_tags": 0.151,
+  "changed_outside_every_tag": 0.028,
+  "the_unifying_dream_changed": 0.171
+ },
+ "tw_scene_watercolor_050": {
+  "changed_inside_the_tags": 0.2,
+  "changed_outside_every_tag": 0.027,
+  "the_unifying_dream_changed": 0.178
+ },
+ "tw_scene_watercolor_075": {
+  "changed_inside_the_tags": 0.2,
+  "changed_outside_every_tag": 0.03,
+  "the_unifying_dream_changed": 0.181
+ },
+ "tw_scene_watercolor_100": {
+  "changed_inside_the_tags": 0.186,
+  "changed_outside_every_tag": 0.042,
+  "the_unifying_dream_changed": 0.169
+ },
+ "seconds_watercolor": 281.3,
+ "tw_scene_gouache_025": {
+  "changed_inside_the_tags": 0.251,
+  "changed_outside_every_tag": 0.03,
+  "the_unifying_dream_changed": 0.109
+ },
+ "tw_scene_gouache_050": {
+  "changed_inside_the_tags": 0.316,
+  "changed_outside_every_tag": 0.034,
+  "the_unifying_dream_changed": 0.146
+ },
+ "tw_scene_gouache_075": {
+  "changed_inside_the_tags": 0.323,
+  "changed_outside_every_tag": 0.038,
+  "the_unifying_dream_changed": 0.137
+ },
+ "tw_scene_gouache_100": {
+  "changed_inside_the_tags": 0.323,
+  "changed_outside_every_tag": 0.062,
+  "the_unifying_dream_changed": 0.123
+ },
+ "seconds_gouache": 283.0
+}

@@ -2430,3 +2430,37 @@ a blurred guide), and give the unifying dream more weight inside the tags' edges
 
 Files: `results/dreamer_tag_weight_board.jpg`, `results/tag_weight_results.json`. `--tag-weight` and `--depths` in
 `comfy/tagged_scene_round_trip.py`. One run, 39 pictures.
+
+### Tag dream weight, evened out; and the light pass: one dream light on everything in its place
+
+💡 **Overview.** Two follow-ups. The maintainer named the control "tag dream weight" (the name used from here on),
+and its first ladder looked the same from 25 to 75 %, so it is evened out. And the unifying dream that did nothing
+is replaced by a light pass: one edit of the whole picture that puts one light on everything, each thing staying in
+its place, once as even daylight and once as a dream light (night, firelight). Both now work. The ladder has four
+different steps, and the light pass turns the patchwork of tag dreams into one lit picture without moving anything.
+
+**Tag dream weight, evened out** (scene dream weight held at 75 %)
+
+| Tag dream weight | The part starts from | Sees as guide | Seen |
+|---|---|---|---|
+| 25 % | the picture as it is | the picture | tidy, every outline kept |
+| 50 % | nothing | the picture | parts redrawn in place, the fireplace grows stones |
+| 75 % | nothing | the picture, a little blurred | stylised: shapes lean, stones bulge |
+| 100 % | nothing | the picture, blurred | redrawn with character: the gnome's head, eyes and hat change |
+
+**The light pass** (change it makes to the picture: 0.10 to 0.18; the old unifying dream made 0.02)
+
+- **Even daylight:** shadows of the things fall on floor and walls, the parts sit in one light. This is the pass to
+  run after tag dreams by default.
+- **Dream light (night, firelight):** the fire glows and lights the room, corners go blue, everything stays where it
+  is at every tag dream weight.
+- **How:** an edit with the picture as guide, starting from nothing (the way the lit dream kept its drawing), not a
+  low-weight start from the picture.
+- **What it also does:** it repaints what no tag covers (the backdrop becomes paper or a wall; once a window was
+  added at the left edge), and strong light shifts colours (the red hat goes dark in the claymation night).
+  It should be held to the tags' union, and colour shift is what a delight step would later have to undo.
+
+Files: `results/dreamer_tag_dream_weight_and_light_board.jpg`, `results/tag_dream_weight_and_light_results.json`.
+One run, 39 pictures, about 36 s for the tags of one view and 4 s for a light pass.
+
+The controls are drafted in `_misc/plan_dreamer_controls.md` (📝 Draft).

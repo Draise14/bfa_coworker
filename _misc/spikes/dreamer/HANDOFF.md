@@ -13,7 +13,8 @@ then `alpha_notes_surroundings_from_a_dream.md` (the numbered rules), then the R
 | What | Where | Note |
 |---|---|---|
 | The log, one section per poke, with numbers | `README.md` (about 2,300 lines, in the order things happened) | later sections correct earlier ones; trust the later |
-| Rules learned, numbered | `alpha_notes_surroundings_from_a_dream.md` | 26 rules by 2027-01-01 |
+| Rules learned, numbered | `alpha_notes_surroundings_from_a_dream.md` | 41 rules by 2027-01-01 |
+| The controls, drafted | `_misc/plan_dreamer_controls.md` (📝 Draft) | scene, tag, object and reference levels |
 | Other people's work read for ideas, and the maintainer's ideas | `research_dream_to_3d.md` | includes: Kiri Engine's add-on is inspiration only |
 | Boards (labelled pictures), videos, numbers | `results/` | one board per poke from "the stages" onwards |
 | Image-server scripts | `comfy/*.py` | each one throwaway; `*_runner.py` = one whole run on the maintainer's PC |
@@ -94,7 +95,8 @@ requests only, never merged by the agent.
 | 5 | Dream variation by seed | 📝 not tested as a control (every poke used fixed seeds) |
 | 6 | Dream light, or delight, by weight | 📝 not built: the splat material has a dial between "as painted" and "takes lamps"; delighting is on or off |
 
-| 7 | A tag's own weight, on top of the dream weight (added 2027-01-01) | 🚧 exists: layout holds at every step, depth order between props works; 25 to 75 % look alike, needs evening out |
+| 7 | Tag dream weight, on top of the dream weight (added 2027-01-01) | ✅ four distinct steps after evening out; layout holds; depth order between props works |
+| 8 | Light pass after tag dreams (even light, or dream light) | ✅ one light on everything in its place; 🚧 also repaints untagged background, shifts colours under strong light |
 
 Rule for all of them: nothing is invented below 100 %.
 

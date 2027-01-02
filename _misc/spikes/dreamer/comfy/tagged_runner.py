@@ -59,7 +59,33 @@ M = os.path.join(D, "masks")
 os.makedirs(M, exist_ok=True)
 TAGGED = {"walls": ["Wall"], "floor": ["Room floor"], "rug": ["Rug"], "fireplace": ["Fireplace", "Chimney", "Mantel"], "window": ["Window"], "chair": ["Chair"],
           "table": ["Table"], "gnome": ["Gnome"]}
-json.dump({"blockout": spec, "render_blockout_to": os.path.join(D, "view.png"), "blockout_no_shadows": os.path.join(D, "view_no_shadows.png"),
+import math
+TURN = math.radians(spec.get("turn_degrees", 0.0))
+at = lambda x, y, z: [round(x * math.cos(TURN) - y * math.sin(TURN), 3), round(x * math.sin(TURN) + y * math.cos(TURN), 3), z]
+# the scene's own lamps: a fire in the fireplace, and a cool light high from the left of the view
+LAMPS = [{"name": "Fire lamp", "type": "POINT", "at": at(0.7, 1.2, 0.4), "energy": 1500.0, "color": [1.0, 0.45, 0.12], "soft": 0.08, "near": "the fireplace"},
+         {"name": "Moon lamp", "type": "SUN", "towards": [-0.75, -0.45, 0.7], "energy": 1.2, "color": [0.45, 0.6, 1.0]}]
+CAM = (3.899, -6.593, 3.0)
+
+
+def say(lp):
+    """A lamp's data as a sentence: its colour, how strong, where it is seen from the dream camera."""
+    r, g, b = lp["color"]
+    hue = "warm orange" if r > b * 1.5 and g < 0.7 else "warm yellow" if r > b * 1.3 else "cool blue" if b > r * 1.3 else "white"
+    fwd = [-CAM[0], -CAM[1]]
+    n = math.hypot(*fwd)
+    right = (fwd[1] / n, -fwd[0] / n)                             # the camera's right, seen from above
+    if lp["type"] == "SUN":
+        d = lp["towards"]
+        side = d[0] * right[0] + d[1] * right[1]
+        where = "from the %s, %s" % ("right" if side > 0.2 else "left" if side < -0.2 else "front", "high above" if d[2] > 0.6 else "low" if d[2] < 0.25 else "from above")
+        return "a %s %s light falls %s over everything and throws shadows away from it" % ("weak" if lp["energy"] < 2 else "strong", hue, where)
+    return "a strong %s lamp burns %s, low down: it is the main light, it lights what faces it and throws long shadows away from it" % (hue, "in " + lp["near"] if lp.get("near") else "in the room")
+
+
+LIGHT_WORDS = "The room is otherwise dark. " + "; ".join(say(lp) for lp in LAMPS) + "."
+print("LIGHT WORDS", LIGHT_WORDS, flush=True)
+json.dump({"blockout": spec, "scene_lamps": LAMPS, "render_lit_to": os.path.join(D, "view_lit.png"), "render_blockout_to": os.path.join(D, "view.png"), "blockout_no_shadows": os.path.join(D, "view_no_shadows.png"),
            "render_masks": [{"prefixes": v, "to": os.path.join(M, "mask_%s.png" % k)} for k, v in TAGGED.items()], "items": []},
           open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8"), indent=1)
 subprocess.run([EXE, "--factory-startup", "--enable-event-simulate", "--window-geometry", "80", "80", "1280", "800", "--python", os.path.join(L, "gnome_dream_to_splats_poke.py"),
@@ -88,7 +114,8 @@ for _ in range(150):
         time.sleep(1)
 if os.path.exists(os.path.join(D, "view_no_shadows.png")):
     subprocess.run([sys.executable, "-B", os.path.join(S, "tagged_scene_round_trip.py"), "--url", URL, "--source", os.path.join(D, "view_no_shadows.png"),
-                    "--masks", M, "--out", os.path.join(D, "dreams"), "--depths", os.path.join(D, "depths.json"), "--tag-weight"])
+                    "--masks", M, "--out", os.path.join(D, "dreams"), "--depths", os.path.join(D, "depths.json"), "--tag-weight", "--no-gnome-track",
+                    "--scene-light-words", LIGHT_WORDS, "--lit-view", os.path.join(D, "view_lit.png")])
 subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq %d -or $_.ParentProcessId -eq %d } | "
                 "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (PID, PID)])
 print("RUNNER DONE", flush=True)

@@ -1218,6 +1218,30 @@ def tick():
                     if ev is not None:
                         scene.eevee.use_shadows = ev
                     R["no_shadow_render"] = {"lamps": was, "renderer_switch_was": ev}
+                if S["man"].get("scene_lamps") and S["man"].get("render_lit_to"):   # the view lit by the scene's own lamps: the reference for "light from scene"
+                    hidden = [o for o in scene.objects if o.type == 'LIGHT' and not o.hide_render]
+                    for o in hidden:
+                        o.hide_render = True
+                    made = []
+                    for lp in S["man"]["scene_lamps"]:
+                        ld = bpy.data.lights.new(lp["name"], lp.get("type", 'POINT'))
+                        ld.energy, ld.color = float(lp["energy"]), tuple(lp["color"])
+                        lo = bpy.data.objects.new(lp["name"], ld)
+                        scene.collection.objects.link(lo)
+                        if ld.type == 'SUN':
+                            G["look_at"](lo, tuple(TARGET + Vector(lp["towards"]).normalized() * 10.0), TARGET)
+                        else:
+                            lo.location = lp["at"]
+                            ld.shadow_soft_size = float(lp.get("soft", 0.1))
+                        made.append(lo)
+                    bpy.context.view_layer.update()
+                    scene.render.filepath = S["man"]["render_lit_to"]
+                    bpy.ops.render.render(write_still=True)
+                    for lo in made:
+                        bpy.data.objects.remove(lo)
+                    for o in hidden:
+                        o.hide_render = False
+                    R["lit_view_rendered"] = os.path.exists(S["man"]["render_lit_to"])
                 masks = list(S["man"].get("render_masks", [])) + ([S["man"]["render_mask"]] if S["man"].get("render_mask") else [])
                 for rm in masks:                                   # where one tagged thing shows in that picture: everything else holds it out
                     pre = tuple(rm.get("prefixes", [rm.get("prefix", "")]))

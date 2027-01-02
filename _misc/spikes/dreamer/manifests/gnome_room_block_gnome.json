@@ -129,8 +129,8 @@
    "kind": "gltf",
    "asset": "round_wooden_table_01",
    "at": [
-    1.25,
-    -1.15,
+    0.9,
+    -1.5,
     0.06
    ],
    "height": 0.5,

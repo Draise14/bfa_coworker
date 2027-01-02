@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--only-thing", action="store_true", help="only the gnome-alone track")
     ap.add_argument("--depths", default="", help="JSON: how far each tag stands from the camera; a tag may grow over what stands behind it, never over what stands in front")
     ap.add_argument("--no-gnome-track", action="store_true")
+    ap.add_argument("--scene-light-words", default="", help="the scene's own lamps, said in words (written from the lamps' data)")
+    ap.add_argument("--lit-view", default="", help="the view as a grey model lit by the scene's own lamps: a second guide for the light pass")
     ap.add_argument("--tag-weight", action="store_true", help="the tag-weight round: scene dream weight fixed, the tags' own weight laddered")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -137,11 +139,24 @@ def main():
     def unify(cur, look):
         return light_pass(cur, look, "even")
 
+    lit_view = Image.open(args.lit_view).convert("RGB").resize((N, N), Image.LANCZOS) if args.lit_view else None
+    if args.scene_light_words:
+        LIGHTS["scene_words"] = args.scene_light_words
+
+    def light_from_picture(cur, look):
+        """Light from the scene, shown not told: the same view as a grey model under the scene's lamps is the second picture."""
+        got = run("The first picture is a painting of a room. The second picture shows the same room as a plain grey model, lit by its lamps. Repaint the first "
+                  "picture with the lighting of the second and change nothing else: light comes from the same places, with the same colours, and shadows fall "
+                  "the same way. It stays the painting it is, as %s. Keep every shape, outline, colour patch and detail of the first picture exactly where it "
+                  "is and exactly the same size; nothing is added and nothing is taken away." % look["style"], args.seed + 51, [cur, lit_view])
+        return got if got is not None else cur
+
     if args.tag_weight:
         SCENE_W = 75
         for key, look in LOOKS.items():
             t0 = time.perf_counter()
-            im = run("Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (WHAT, look["style"], hold), args.seed, [src], start=src, start_step=HOLD[SCENE_W])
+            im = None if args.scene_light_words else run("Repaint this picture of a 3D scene as %s, painted as %s. Soft even light. %s" % (WHAT, look["style"], hold),
+                                                         args.seed, [src], start=src, start_step=HOLD[SCENE_W])
             if im is not None:
                 im.save(os.path.join(args.out, "tw_scene_%s_000.jpg" % key), quality=90)
             before_gnome = None
@@ -155,10 +170,16 @@ def main():
                     got = tag_pass(cur, tag, words, look, SCENE_W, tw, args.seed + n_t)
                     cur = got if got is not None else cur
                 cur.save(os.path.join(args.out, "tw_scene_raw_%s_%03d.jpg" % (key, tw)), quality=90)
-                uni = unify(cur, look)
-                uni.save(os.path.join(args.out, "tw_scene_%s_%03d.jpg" % (key, tw)), quality=90)
-                lit = light_pass(cur, look, "dream")
-                lit.save(os.path.join(args.out, "tw_scene_lit_%s_%03d.jpg" % (key, tw)), quality=90)
+                uni = cur if args.scene_light_words else unify(cur, look)
+                if not args.scene_light_words:
+                    uni.save(os.path.join(args.out, "tw_scene_%s_%03d.jpg" % (key, tw)), quality=90)
+                if args.scene_light_words:
+                    light_pass(cur, look, "scene_words").save(os.path.join(args.out, "tw_scene_lamps_words_%s_%03d.jpg" % (key, tw)), quality=90)
+                    if lit_view is not None:
+                        light_from_picture(cur, look).save(os.path.join(args.out, "tw_scene_lamps_picture_%s_%03d.jpg" % (key, tw)), quality=90)
+                else:
+                    lit = light_pass(cur, look, "dream")
+                    lit.save(os.path.join(args.out, "tw_scene_lit_%s_%03d.jpg" % (key, tw)), quality=90)
                 d, du = np.abs(A(cur) - A(src)).mean(axis=2), np.abs(A(uni) - A(cur)).mean(axis=2)
                 R["tw_scene_%s_%03d" % (key, tw)] = {"changed_inside_the_tags": round(float(d[tagged_any].mean()), 3), "changed_outside_every_tag": round(float(d[~tagged_any].mean()), 3),
                                                        "the_unifying_dream_changed": round(float(du.mean()), 3)}

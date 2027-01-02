@@ -2573,3 +2573,39 @@ beforehand, and the sliders are not wired to anything.
 `interface` in the viewport script's manifest; `put_back_by_depth()` and `--gnome-fix` in
 `comfy/tagged_scene_round_trip.py`; `comfy/make_viewport_video.py`. One run each (a first interface run stopped on
 a mistake of mine in the script).
+
+### Test 2c: super-stylised props in 3D, at delight 0, 50 and 100 (ink wash with bleed, Fauvist impasto)
+
+![Test 2c board](results/dreamer_stylised_props_board.jpg)
+
+**What and why.** The maintainer's test 2c: how far does a strong look go into 3D, how is it delit, and how does it
+look with and without delighting? Two looks he named: a watercolour ink wash with much bleed, and a Fauvist oil in
+scraped impasto with rough expressive strokes. Three props from the half-finished room: the blockout gnome and the
+CC0 armchair and round table.
+
+**How.** Each prop is cut from the shadowless view by its scene mask, dreamt alone and whole in the look on white
+(outline free to be redrawn), and its outline read back (BiRefNet). Three versions of that painting: as painted
+(delight 0), delit (the flat repaint gives the broad colour, the painting keeps its fine drawing; delight 100) and
+the linear half-way mix (delight 50). One splat each (131,072 Gaussians), placed where the prop stood, shown with
+its own colour and under two lamp setups.
+
+**What came out** (one run, one seed; 18 splats, about 175 s a look for pictures and splats).
+
+| Question | Ink wash with bleed | Fauvist impasto |
+|---|---|---|
+| Does the look reach 3D? | Partly. Washes, blooms and pooled pigment sit on the surfaces. Drips that hang from the chair and table became geometry. | Yes, strongly. Raw colour patches and stroke direction sit on the surfaces and wrap round the form. |
+| What is lost on the way? | The bleed past the outline: spatter, the stained paper and the feathered edge are cut with the background. The thing gets a hard edge. | The ridges: impasto relief is only painted, the surface is smooth. A palette knife was dreamt lying on the table (the words leaked into the subject). |
+| Delight 100 | Ink pools fade (table keeps 0.67 of its brightness variation); the chair drifts green (colour variation 1.61 of the painting: a hue shift, not a gain). | The arbitrary colour is "corrected": the gnome's blue and yellow beard turns cream, his green coat red. The look is the casualty. |
+| Delight 50 | Softer, still reads as wash. | Reads as a faded print of the painting. |
+| Relit at delight 0 | Holds. Real lamps shade it and cast shadows; little painted light fights them. | Holds. Painted white highlights stay put when the lamp moves, but read as paint. |
+
+Placing: outline overlap of the placed splats with their pictures 0.66 to 0.79. The dreamt gnome overlaps the
+blockout gnome's outline by 0.67 to 0.72, the finished props by 0.91 to 0.96: a blockout leaves more room to redraw.
+
+**Reading.** For a look this strong, painted light is a small part of what the painting holds, and the delighting
+step cannot tell a Fauve's arbitrary colour or an ink pool from light, so it removes the look. Delight 0 relit is
+the best of the three here. The delight dial is therefore worth having per look, with a low default for painterly
+looks. What bleeds past the outline needs another carrier than the thing's own splat.
+
+Files: `comfy/stylised_props_round_trip.py`, `comfy/stylised_runner.py`, `hide_prefixes` in the viewport script's
+manifest; numbers in `results/dreamer_stylised_props_results.json`.

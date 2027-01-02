@@ -106,7 +106,7 @@ requests only, never merged by the agent.
 
 Rule for all of them: nothing is invented below 100 %.
 
-## 🧪 Test 2, as the maintainer set it (not run yet)
+## 🧪 Test 2, as the maintainer set it (2c run on 2027-01-02; 2a and 2b not run)
 
 Three looks (claymation, watercolour, gouache/oil); subject a chair or table (finished model) or the gnome (blockout).
 
@@ -114,6 +114,10 @@ Three looks (claymation, watercolour, gouache/oil); subject a chair or table (fi
 - **2b. Existing object to dreamt splat, by weight**, delit, then relit.
 - **2c. A super-stylised dream of the props, in 3D.** Broad strokes, strong stylised outlines (scraped brushes, bleeding ink wash). How far does a
   look go into 3D? How is it delit? How does it look with and without delighting?
+  **Run once** (ink wash with bleed, Fauvist impasto; gnome, chair, table; delight 0, 50, 100): the looks reach 3D on
+  the surfaces, delighting removes the look (arbitrary colour and ink pools are taken for light), delight 0 relit
+  holds, and what bleeds past the outline is lost. Board `results/dreamer_stylised_props_board.jpg`, README section
+  "Test 2c".
 
 ## 🧱 Dream to 3D: what the spike explored, in short
 

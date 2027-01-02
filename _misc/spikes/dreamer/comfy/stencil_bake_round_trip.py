@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--sides", type=int, default=6)
     ap.add_argument("--square", type=float, default=0.3, help="how squarely a camera must face a texel to be the one that writes it")
     ap.add_argument("--texels", type=float, default=3.0, help="how near the camera's pixel must be to the texel, in texels, to count as showing it")
+    ap.add_argument("--no-reference", action="store_true", help="later angles get no second picture: only the capture with the texture so far, and words")
     ap.add_argument("--seed", type=int, default=41)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -92,6 +93,11 @@ def main():
                         "same soft even light with no cast shadows. Keep its shape, its outline, its size and its place exactly. Plain white background." % (what, style),
                         [src], src, hold(inside), STEP[args.weight])
             first = pic
+        elif args.no_reference:                                  # the maintainer's finding: a second picture from another side is copied, not turned
+            pic = dream("The picture shows %s, an existing 3D model, seen from this side. Part of its surface has already been remade as %s; the rest is still the plain "
+                        "original. Remake the plain parts in the same way, as this side of the object really looks from here: new patches, colours and marks of the same "
+                        "kind, carrying on from the finished parts across their edges, in the same soft even light with no cast shadows. Keep its shape, its outline, its "
+                        "size and its place exactly. Plain white background." % (what, style), [start], start, hold(inside & ~fin), STEP[args.weight])
         else:
             pic = dream("The first picture shows %s, an existing 3D model, seen from another side. Part of its surface has already been remade as %s; the rest is still the "
                         "plain original. The second picture shows the same remade object from another side. Remake the plain parts so that the whole object is made the "

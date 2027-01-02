@@ -18,10 +18,17 @@ EXE = r"C:\3D_Stuff\Bforartists 5.3.1\bforartists.exe"
 URL = "http://127.0.0.1:8199"
 os.makedirs(D, exist_ok=True)
 clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("BLENDER_", "OCIO", "PYTHON", "BFA"))}
+SET = sys.argv[8] if len(sys.argv) > 8 else "tilted"
+REFERENCE = (sys.argv[9] if len(sys.argv) > 9 else "reference") == "reference"
 T45 = math.sqrt(0.5)
 AZ0 = math.atan2(-0.85, 0.5)                                       # the side the room's dream camera looks from
-FROM = [(T45 * math.cos(AZ0 + math.radians(d)), T45 * math.sin(AZ0 + math.radians(d)), up * T45)
-        for d, up in ((0, 1), (120, 1), (240, 1), (60, -1), (180, -1), (300, -1))]      # three from above, three from below, all tilted 45 degrees
+if SET == "ring":                                                  # a level ring for the faces people look at, then one from above and one from below
+    FROM = [(0.5, -0.85, 0.35), (0.85, 0.5, 0.35), (-0.85, -0.5, 0.35), (-0.5, 0.85, 0.35), (0.15, -0.25, 1.0), (0.15, -0.25, -1.0)]
+    HEAD = [None, None, None, None, None, 6.0]                     # only the view from below needs its own lamp
+else:                                                              # three from above, three from below, all tilted 45 degrees
+    FROM = [(T45 * math.cos(AZ0 + math.radians(d)), T45 * math.sin(AZ0 + math.radians(d)), up * T45)
+            for d, up in ((0, 1), (120, 1), (240, 1), (60, -1), (180, -1), (300, -1))]
+    HEAD = [3.0] * 6
 
 
 def spec():
@@ -46,7 +53,7 @@ V = os.path.join(D, "views")
 os.makedirs(V, exist_ok=True)
 pv = [{"name": "%s_s%d" % (PROP, n), "prefixes": [PROP.capitalize()], "from": list(FROM[n]), "to": os.path.join(V, "prop_%s_s%d.png" % (PROP, n)),
        "position_to": os.path.join(V, "pos_%s_s%d.npy" % (PROP, n)),
-       "uv_to": os.path.join(V, "uvp_%s_s%d.npy" % (PROP, n)), "headlight": 3.0} for n in range(len(FROM))]
+       "uv_to": os.path.join(V, "uvp_%s_s%d.npy" % (PROP, n)), "headlight": HEAD[n]} for n in range(len(FROM))]
 pv[0].update(uv_position_to=os.path.join(V, "uv_pos_%s.npy" % PROP), uv_normal_to=os.path.join(V, "uv_nrm_%s.npy" % PROP))
 first = viewport(os.path.join(D, "view_a"), {"blockout": spec(), "render_blockout_to": os.path.join(V, "room.png"), "prop_views": pv})
 cams = first.get("prop_views", {})
@@ -65,7 +72,7 @@ print("STENCIL CHECKED", os.path.exists(os.path.join(D, "occlusion_check.json"))
 ready = len(cams) == len(FROM) and all(v.get("uv") for v in cams.values()) and cams[PROP + "_s0"].get("uv_position_to") and cams[PROP + "_s0"].get("uv_normal_to")
 if ready:
     subprocess.run([sys.executable, "-B", os.path.join(S, "stencil_bake_round_trip.py"), "--url", URL, "--views", V, "--cams", os.path.join(D, "cams.json"), "--out", D,
-                    "--prop", PROP, "--look", LOOK])
+                    "--prop", PROP, "--look", LOOK] + ([] if REFERENCE else ["--no-reference"]))
 subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq %d -or $_.ParentProcessId -eq %d } | "
                 "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % (PID, PID)])
 print("IMAGE SERVER STOPPED", flush=True)

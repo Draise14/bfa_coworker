@@ -1,0 +1,64 @@
+{
+ "unet": "Qwen-Image-Edit-2509_fp8_e4m3fn.safetensors",
+ "seconds": {
+  "basecolor": 6.5,
+  "roughness": 5.6,
+  "normal": 5.3,
+  "height": 5.9,
+  "ao": 4.9
+ },
+ "maps": {
+  "basecolor": {
+   "mean": 0.306,
+   "spread": 0.216
+  },
+  "roughness": {
+   "mean": 0.399,
+   "spread": 0.111
+  },
+  "normal": {
+   "mean": 0.665,
+   "spread": 0.235
+  },
+  "height": {
+   "mean": 0.828,
+   "spread": 0.136
+  },
+  "ao": {
+   "mean": 0.946,
+   "spread": 0.051
+  }
+ },
+ "base_colour_as_a_delight_on_dream_pictures": {
+  "chair_clay": {
+   "broad_shading_left": 0.61,
+   "speckle_kept": 0.62,
+   "colour_moved": 0.063
+  },
+  "chair_splash": {
+   "broad_shading_left": 0.69,
+   "speckle_kept": 0.66,
+   "colour_moved": 0.077
+  },
+  "gnome_clay": {
+   "broad_shading_left": 0.7,
+   "speckle_kept": 0.66,
+   "colour_moved": 0.071
+  },
+  "gnome_splash": {
+   "broad_shading_left": 0.64,
+   "speckle_kept": 0.65,
+   "colour_moved": 0.101
+  },
+  "table_clay": {
+   "broad_shading_left": 0.77,
+   "speckle_kept": 0.72,
+   "colour_moved": 0.069
+  },
+  "table_splash": {
+   "broad_shading_left": 0.76,
+   "speckle_kept": 0.67,
+   "colour_moved": 0.085
+  }
+ }
+}

@@ -3049,3 +3049,71 @@ little, and where it changes much it cannot be trusted. A model made for the job
 thing to try; see the Tatami base colour test below.
 
 Files: `comfy/stylised_props_round_trip.py` (`j050`, `j100`, `--versions`, `--small`).
+
+### Another model for sides that agree: the front dream turned by Qwen Image Edit 2511 (multiple-angles LoRA)
+
+![Qwen turn](results/dreamer_qwen_turn_board.jpg)
+
+**What and why.** The angles do not agree on what to paint. The maintainer asked to try another model. Qwen Image
+Edit 2511 with its multiple-angles LoRA and a four-step LoRA were already on his PC (licences unread). Only a
+camera phrase is sent; no node pack was installed.
+
+**How.** The front dream of the chair (klein, claymation, weight 75 %) is turned to seven named angles (13 to 20 s
+each). Two uses were tried: (a) each ring side is dreamt by klein as before, held in the mesh's outline, with the
+matching turned picture as its guide; which turned picture belongs to which side is settled by laying outlines on
+each other at one common size; (b) Qwen itself remakes each side from the plain capture and the front dream, no
+angle names.
+
+**What came out** (one run, one seed).
+
+- **The turned pictures are one object.** The same patchwork chair from seven sides, patches and buttons carried
+  round: the agreement every test before lacked.
+- They are not on the mesh's outline and their angles sit about 20 degrees off this ring's cameras (the best
+  matches were right, back-left and back, at 0.83 to 0.88 outline overlap), so they cannot be thrown onto the mesh
+  as they are.
+- (a) As guides they help: two sides that see a texel squarely disagree by 0.140, against 0.164 for sides dreamt
+  on their own and 0.154 for the one-sheet dream. The best so far, but far from the turned pictures' own agreement:
+  klein follows the guide's kind of surface and repaints the layout.
+- (b) Does not work for writing to the mesh: Qwen turns and rescales the chair (outline overlap 0.53 to 0.73),
+  so its pictures land off the surface (0.252).
+- A first run matched the turned pictures to the wrong sides (outlines stretched to the same box all look alike)
+  and gave no gain; the matching was redone at one common size.
+
+**Reading.** A model that keeps an object the same from every side exists on this machine. What is missing is the
+bridge from its free pictures to the mesh's exact outline. Ways to try: its pictures at the ring's true angles
+(finer angle control), or as the start of a dream held to the outline at a low weight rather than as a second
+picture.
+
+### Tatami: material maps from a finished texture, and its base colour as a delight
+
+![Tatami](results/dreamer_tatami_board.jpg)
+
+**What and why.** Comfy's Tatami turns a texture into base colour, normal, height, roughness and ambient
+occlusion (Apache 2.0 per Comfy). The maintainer asked for it to be installed.
+
+**Installed** (2027-01-02, to the maintainer's Z models folder, 9.3 GB): five LoRAs (1.7 GB each), three Marigold
+VAEs (254 MB each), three conditioning files. Comfy's page asks for ComfyUI 0.49; the maintainer's copy (version
+file 0.37.2) already has the nodes it needs except the seamless-tiling ones, which a UV sheet does not want. It
+runs on the Qwen-Image-Edit-2509 fp8 file already there, so the 20.5 GB int8 file was not fetched. The joining
+of the nodes and the settings follow Comfy's published template (one step a map).
+
+**What came out** (one run).
+
+- Five maps in 5 to 9 s each. On the chair, roughness, normal and ambient occlusion give the surface a response
+  to light that a colour texture alone does not have. Relief from the height map (mesh divided three times, 2 cm)
+  shows, and opens cracks along UV seams.
+- The texture it read was the weakest of this run (the one written from Qwen's off-outline sides), by a mistake
+  in the run script; the maps show what Tatami does, not a finished chair.
+- **As a delight on dream pictures** (six prop dreams, claymation and splash): the base colour map leaves 0.61 to
+  0.77 of the broad shading, moves colour by 0.06 to 0.10 and keeps the look's colours; it softens fine detail
+  (0.62 to 0.72 of the speckle kept). That is more light removed with the look kept than the refined (about 0.8
+  to 1.2 left) or the joined delighting, at 6 s a picture. It was made for flat textures, not for pictures of
+  things: a first reading only.
+
+**Reading.** Tatami fills two gaps at once: the maps a texture needs to be a material, and a delight that is a
+model's job rather than arithmetic. Next: its base colour as the delight before a splat is made, and its maps on
+a texture that is worth it.
+
+Hands-on file: `dreamer_test_2a_qwen_turn_and_tatami.blend` (scenes for each texture and for the maps) on the
+maintainer's D: drive. Files: `comfy/qwen_turn_round_trip.py`, `comfy/tatami_round_trip.py`,
+`comfy/qwen_turn_tatami_runner.py`; `pbr` in `projections` (viewport script).

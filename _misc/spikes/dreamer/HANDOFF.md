@@ -129,6 +129,11 @@ Three looks (claymation, watercolour, gouache/oil); subject a chair or table (fi
   paint. One sheet of four sides gives one look but not the same marks; mending seams only softens them. **Deferred by the
   maintainer: try other models and LoRAs later.** Candidates: Qwen Image Edit 2511 with its multiple-angles LoRA (already on
   his PC), MV-Adapter (SDXL), UltraTex (klein 9B, non-commercial weights: to learn from only). Licences unread.
+  **Tried the same day:** Qwen's turned pictures are one object from seven sides (the agreement that was missing) but sit off
+  the mesh's outline; as guides they give the best agreement so far (0.140 against 0.164), still far from enough. **Tatami
+  is installed** on the maintainer's PC (Z models folder, 9.3 GB, runs on his present ComfyUI with the 2509 fp8 base): five
+  material maps from a texture in about 6 s each, and its base colour works as a delight on dream pictures (first reading).
+  The joined delighting is a small step only.
 - **2c. A super-stylised dream of the props, in 3D.** Broad strokes, strong stylised outlines (scraped brushes, bleeding ink wash). How far does a
   look go into 3D? How is it delit? How does it look with and without delighting?
   **Run once** (ink wash with bleed, Fauvist impasto; gnome, chair, table; delight 0, 50, 100): the looks reach 3D on

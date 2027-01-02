@@ -118,6 +118,9 @@ Three looks (claymation, watercolour, gouache/oil); subject a chair or table (fi
   the surfaces, delighting removes the look (arbitrary colour and ink pools are taken for light), delight 0 relit
   holds, and what bleeds past the outline is lost. Board `results/dreamer_stylised_props_board.jpg`, README section
   "Test 2c".
+  **Second round:** a refined delighting (a broad brightness gain on the painting; speckles and hue kept, little light
+  removed) and a third look taken from a reference picture. Board `results/dreamer_stylised_props_refined_delight_board.jpg`;
+  hands-on files `dreamer_test_2c_*.blend` on the maintainer's D: drive.
 
 ## 🧱 Dream to 3D: what the spike explored, in short
 

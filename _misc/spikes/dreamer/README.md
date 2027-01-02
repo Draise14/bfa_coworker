@@ -2609,3 +2609,44 @@ looks. What bleeds past the outline needs another carrier than the thing's own s
 
 Files: `comfy/stylised_props_round_trip.py`, `comfy/stylised_runner.py`, `hide_prefixes` in the viewport script's
 manifest; numbers in `results/dreamer_stylised_props_results.json`.
+
+### Test 2c, second round: a refined delighting, and a look taken from a reference picture
+
+![Refined delighting board](results/dreamer_stylised_props_refined_delight_board.jpg)
+
+**What and why.** The maintainer saw that delighting removed the paint speckles and made the splats' self shadows
+fuzzier, and asked for the delighting to be matured a little, plus one more look taken from a picture he supplied
+(an expressive portrait in flung acrylic, splashes and drips; the picture itself is not kept in this repository).
+
+**How.** The first delighting rebuilt the picture from the flat repaint's broad colour times the painting's fine
+*brightness*, so speckles of another hue and the painter's colour were thrown away. The refined one takes only a
+broad brightness gain from the flat repaint (48 px, held between 0.5 and 2) and applies it to the painting itself:
+every speckle and every hue stays. The new look ("splash") is dreamt with the reference as a second picture, only
+its way of painting asked for. A fifth version keeps every non-white pixel as part of the thing (spatter kept).
+
+**What came out** (one run, one seed).
+
+| Measure (inside the thing, against the painting) | First delight 100 | Refined 50 | Refined 100 |
+|---|---|---|---|
+| Speckle kept (detail finer than about 6 px), nine props | 0.72 to 0.95 | 0.99 to 1.15 | 1.01 to 1.33 |
+| Colour moved (mean, linear) | 0.09 to 0.17 | 0.02 to 0.04 | 0.04 to 0.08 |
+| Faint Gaussians (opacity under 0.3) in the splash splats | 9.7 to 14.6 % | 5.6 to 6.2 % | 5.3 to 6.7 % (as painted 4.5 to 6.5 %) |
+
+- The refined delighting keeps the look: the Fauve gnome keeps his blue and yellow beard and green coat, the ink
+  wash keeps its pools, the splash keeps its colour.
+- It removes little: broad shading left is 0.56 to 0.86 on chairs and tables but 1.17 to 1.68 on the gnomes, where
+  the flat repaint changed whole regions (so the gain follows a repaint, not light). It is a gentle evening, not a
+  true delight.
+- The first delighting gives splats with more faint Gaussians in 7 of 9 cases across both runs, which fits the
+  fuzzier self shadows the maintainer saw. Not shown to be the cause: an earlier test of removing faint Gaussians
+  did not change the shadows.
+- On the splash look the first delighting failed outright: the gnome's splat came out wrong and was misplaced.
+- The splash look reaches 3D on the surfaces. The spatter round the thing was kept by the outline reader even
+  without the extra version; in 3D it becomes a flat sheet behind the thing, right from the dream's camera only.
+
+Hands-on files (on the maintainer's D: drive, `build/dreamer_spike/hands_on/`):
+`dreamer_test_2c_ink_wash_and_fauve.blend` (10 scenes) and `dreamer_test_2c_splash_from_reference.blend` (7 scenes),
+a scene per look, version and light setup, with the blockout as wires.
+
+Files: `comfy/stylised_props_round_trip.py` (`--reference`, `PLAN`, `ply_stats`), `comfy/stylised_runner.py`,
+`comfy/stylised_hands_on_runner.py`.

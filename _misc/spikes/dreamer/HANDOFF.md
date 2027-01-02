@@ -124,6 +124,11 @@ Three looks (claymation, watercolour, gouache/oil); subject a chair or table (fi
   **Maintainer, for the record:** the albedo needs a delight like the splats got; each angle is now its own but blank areas
   on new angles still fail; the UV-map dream of unreached areas worked nicely. Candidate for views painted together:
   ComfyUI's UltraTex template (mesh plus one reference picture to baked albedo and metallic/roughness; not installed).
+  **Where dream to mesh stands (2027-01-02, maintainer's reading):** the camera system works (capture, stencil checked against
+  rays, write to texture, UV-map dream of unreached parts, seam mask). What does not: the angles do not agree on what to
+  paint. One sheet of four sides gives one look but not the same marks; mending seams only softens them. **Deferred by the
+  maintainer: try other models and LoRAs later.** Candidates: Qwen Image Edit 2511 with its multiple-angles LoRA (already on
+  his PC), MV-Adapter (SDXL), UltraTex (klein 9B, non-commercial weights: to learn from only). Licences unread.
 - **2c. A super-stylised dream of the props, in 3D.** Broad strokes, strong stylised outlines (scraped brushes, bleeding ink wash). How far does a
   look go into 3D? How is it delit? How does it look with and without delighting?
   **Run once** (ink wash with bleed, Fauvist impasto; gnome, chair, table; delight 0, 50, 100): the looks reach 3D on

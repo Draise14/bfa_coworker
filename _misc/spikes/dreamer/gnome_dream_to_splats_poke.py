@@ -1418,6 +1418,9 @@ def tick():
                 except Exception:
                     R["errors"].append("%s: %s" % (name, traceback.format_exc()[-1500:]))
                 save()
+            for o in scene.objects:                                # blockout things that the made things replace
+                if S["man"].get("hide_prefixes") and o.name.startswith(tuple(S["man"]["hide_prefixes"])) and o.name not in S["obs"]:
+                    o.hide_viewport = True
             for grp in S["man"].get("splice", []):                 # one splat out of the splats of several sides
                 try:
                     R.setdefault("splice", {})[grp["name"]] = splice(grp, {it["name"]: it for it in S["man"]["items"]})

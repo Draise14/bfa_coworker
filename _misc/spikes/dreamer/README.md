@@ -2857,3 +2857,20 @@ turned to the new angle. A model that turns a picture to a named camera angle (Q
 multiple-angles LoRA; both are already on the maintainer's PC, licences unread) is the candidate for the latter.
 
 Hands-on file: `dreamer_test_2a_ring_no_reference_stencil_bake.blend` (3 scenes) on the maintainer's D: drive.
+
+### For the record, from the maintainer (2027-01-02), on dream to mesh
+
+- **The albedo that gets built needs a delight**, as was done for the splats: the texture written from the dreams
+  should hold colour, not the dream's light.
+- **Each angle is now its own in the look**, but **blank areas on new camera angles still do not work**: parts stay
+  plain.
+- **The texture on the areas no camera hit worked out quite nicely** (the dream on the UV map through the
+  stencil's remainder).
+- His question: a multi-view system or template from ComfyUI instead of one dream an angle?
+
+**Candidate found, not installed, not tested:** ComfyUI's UltraTex template ("UltraTex: Texture a 3D Model").
+Per Comfy's documentation it textures an untextured mesh from one reference image: it renders the mesh from six
+views, paints albedo in one pass and metallic/roughness in another, bakes both onto the mesh's UVs and saves a PBR
+GLB. It runs on FLUX.2 klein base 9B with UltraTex LoRAs and its own VAE, and needs ComfyUI 0.46.0 or newer. It
+would replace the angle-by-angle loop with views painted together, and gives an albedo directly. Licences of the
+9B model and the LoRAs are unread. Source: https://docs.comfy.org/tutorials/3d/ultratex

@@ -32,7 +32,8 @@ WORDS = ("The picture shows a cosy little room as a rough 3D scene: a small gnom
          "Paint this very view as %s. Every thing stays where it is and as large as it is, seen from this same camera." % LOOK)
 
 
-def job(prompt, seed, refs, size, steps, start=None, start_step=0):
+def job(prompt, seed, refs, size, steps, start=None, start_step=0, stop_after=None):
+    """``stop_after``: stop that many steps in and give the dream's own guess of the finished picture at that point (what a live preview shows)."""
     wf = klein("flux-2-klein-4b-fp8.safetensors", steps, seed, refs, size, size, prompt)
     if start:
         wf["s0"] = {"class_type": "LoadImage", "inputs": {"image": start}}
@@ -40,6 +41,10 @@ def job(prompt, seed, refs, size, steps, start=None, start_step=0):
         wf["s2"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": ["12", 0], "step": int(start_step)}}
         wf["15"]["inputs"]["latent_image"] = ["s1", 0]
         wf["15"]["inputs"]["sigmas"] = ["s2", 1]
+    if stop_after is not None:
+        wf["s3"] = {"class_type": "SplitSigmas", "inputs": {"sigmas": wf["15"]["inputs"]["sigmas"], "step": int(stop_after)}}
+        wf["15"]["inputs"]["sigmas"] = ["s3", 0]
+        wf["16"]["inputs"]["samples"] = ["15", 1]
     return wf
 
 

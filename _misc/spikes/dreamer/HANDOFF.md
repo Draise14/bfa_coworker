@@ -117,6 +117,10 @@ Three looks (claymation, watercolour, gouache/oil); subject a chair or table (fi
   `results/dreamer_existing_props_*_board.jpg`, README section "Tests 2a and 2b".
   **2a from all sides:** four dreams thrown onto the mesh, blended by facing, baked into one texture: works, patterns do
   not carry round yet. Board `results/dreamer_four_sides_bake_board.jpg`.
+  **2a continued:** sides carried on from each other through the scene's own positions (patterns now carry round), unseen
+  texels dreamt on the UV map, reshaping by estimated depth (not usable). Board
+  `results/dreamer_continued_sides_uv_fill_reshape_board.jpg`. Candidates noted, not installed: Comfy Tatami (texture to PBR
+  maps, Apache 2.0) and TRELLIS.2 (image to PBR mesh, native in ComfyUI).
 - **2c. A super-stylised dream of the props, in 3D.** Broad strokes, strong stylised outlines (scraped brushes, bleeding ink wash). How far does a
   look go into 3D? How is it delit? How does it look with and without delighting?
   **Run once** (ink wash with bleed, Fauvist impasto; gnome, chair, table; delight 0, 50, 100): the looks reach 3D on

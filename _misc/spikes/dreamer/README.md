@@ -2750,3 +2750,42 @@ Hands-on file: `dreamer_test_2a_four_sides_baked.blend` (7 scenes) on the mainta
 are beside the run's work folder (`baked_<prop>_<look>_<n>.png`).
 Files: `comfy/multi_side_texture_round_trip.py`, `comfy/multi_side_texture_runner.py`; `projections` with `sides`
 and `bake_to` in the viewport script's manifest.
+
+### Test 2a continued: sides that carry on from each other, hidden spots dreamt on the UV map, and a reshaping
+
+![Continued sides, UV fill, reshaping](results/dreamer_continued_sides_uv_fill_reshape_board.jpg)
+
+**What and why.** In the four-side bake each side was dreamt alone and filled its picture its own way. The
+maintainer asked for sides that continue each other, for hidden spots dreamt directly on the UV map, and for a try
+at reshaping the existing mesh by displacement. One prop (the chair), one look (claymation), weight 75 %.
+
+**How.** The viewport script now also writes, for each side, where every pixel is in the scene (`position_to`), and
+for the prop's own UV map where every texel is and which way it faces (`uv_position_to`, `uv_normal_to`). With
+those a picture is carried from one camera to another in plain arithmetic, knowing what each camera really sees
+(a point counts as seen if that camera's picture shows a point within 3 cm of it).
+1. **Sides:** front first; each next side (quarter, three quarters, back) starts from what the finished sides
+   already show of it, held, and only the rest is dreamt.
+2. **UV map:** every texel takes the side that sees it and faces it best. Texels no camera saw are dreamt on the UV
+   map itself, started from nearby seen colour, everything else held.
+3. **Reshaping:** the depth of the front dream and of the plain front picture (MoGe, both fitted to the true depth)
+   are subtracted; the mesh points the front camera sees move along its line of sight by that much.
+
+**What came out** (one run, one seed; dreams 31 s, UV 12 s, depth 2 s).
+
+| Part | Result |
+|---|---|
+| Sides carried on | Works. 40 %, 19 % and 48 % of the second, third and last side came over from finished sides, and the patches now continue round the chair. Hidden parts are no longer painted through. |
+| UV map | Four cameras see 85 % of the chair's texels; 15 % are seen by none (deep in the seat, between arm and cushion, underside). |
+| Unseen texels dreamt on the UV map | Works mechanically and leaves no bare spots. In this run the dream stayed close to the spread colour it started from: no better than spreading neighbours in, no worse. |
+| Reshaping by estimated depth | Not usable as it stands. The estimator is 3.5 cm off the true depth (rms) while dream and source differ by 2.5 cm: the signal is under the noise. At its own size the change is barely visible; three times as far it tears the legs. The chair has 3,758 points, too few for relief. |
+
+**Reading.** Carrying pictures between cameras with the scene's own positions is the piece that makes several sides
+one texture; it belongs in the design. Dreaming on the UV map is a sound way to close what cameras cannot reach;
+its quality wants a flat-texture-aware model or more sides (top, underside). Reshaping should not come from an
+estimated depth of one view: a height map made from the finished texture (Comfy's Tatami turns a flat texture into
+base colour, normal, height, roughness and ambient occlusion, Apache 2.0; not installed here, not tested on a UV
+sheet) applied along the normals of a subdivided mesh is the route to try.
+
+Hands-on file: `dreamer_test_2a_continued_sides_uv_fill_reshape.blend` (5 scenes) on the maintainer's D: drive.
+Files: `comfy/continued_sides_round_trip.py`, `comfy/continued_sides_runner.py`; `position_to`, `uv_position_to`,
+`uv_normal_to` in `prop_views`, `uv_image` and `displace` in `projections` (viewport script).
